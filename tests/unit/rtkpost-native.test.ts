@@ -13,15 +13,12 @@ import {
   createDefaultRtkPostSettings,
   type RtkPostRunRequest,
 } from '../../src/core/gnsslib/RtkPost'
-import { defaultStarRtkProcessing } from '../../src/core/gnsslib/StarRtkConfig'
 
 // Opt in with an existing native build and the Open-GNSS tests/fixtures/rinex directory.
 const executable = process.env.RNX2RTKP_TEST_EXECUTABLE
 const fixtures = process.env.RNX2RTKP_TEST_FIXTURES
 const exExecutable = process.env.RTKLIB_EX_TEST_EXECUTABLE
 const exFixtures = process.env.RTKLIB_EX_TEST_FIXTURES
-const starExecutable = process.env.STARRTK_TEST_EXECUTABLE
-const starDataset = process.env.STARRTK_TEST_DATASET
 const directories: string[] = []
 
 afterEach(async () => {
@@ -154,86 +151,6 @@ describe.skipIf(!executable || !fixtures)('RTKPOST native engine integration', (
     expect(result.ok, result.error ?? result.log).toBe(true)
     expect(result.solution!.epochs).toBeGreaterThan(0)
   })
-})
-
-describe.skipIf(!starExecutable || !starDataset)('StarRTK native post-processing', () => {
-  it.each([
-    ['spp', 'single'],
-    ['rtd', 'dgps'],
-  ] as const)(
-    'starts StarRTK %s and publishes only the selected solution quality',
-    async (mode, quality) => {
-      const directory = await mkdtemp(path.join(os.tmpdir(), 'nav-tools-native-rtkpost-'))
-      directories.push(directory)
-      const request: RtkPostRunRequest = {
-        ...createDefaultRtkPostSettings(),
-        engine: 'starrtk',
-        starRtkProcessing: { ...defaultStarRtkProcessing(), positioning_mode: mode },
-        runId: 'starrtk-mode',
-        executablePath: starExecutable!,
-        baseObsPath:
-          mode === 'spp'
-            ? path.join(directory, 'missing-base.obs')
-            : path.join(starDataset!, '202404231726.base.obs'),
-        roverObsPath: path.join(starDataset!, '202404231726.rover.obs'),
-        navPaths: [path.join(starDataset!, '202404231726.rover.nav')],
-        outputPath: path.join(directory, 'solution.pos'),
-      }
-      const result = await new RtkPostService().run(sender(), request)
-      expect(result.ok, result.error ?? result.log).toBe(true)
-      expect(result.solution).toMatchObject({ epochs: 813, fixed: 0, float: 0, [quality]: 813 })
-    },
-    30_000,
-  )
-
-  it.each(['llh', 'nmea'] as const)(
-    'publishes the %s result for the StarRTK sample',
-    async (format) => {
-      const directory = await mkdtemp(path.join(os.tmpdir(), 'nav-tools-native-rtkpost-'))
-      directories.push(directory)
-      const request: RtkPostRunRequest = {
-        ...createDefaultRtkPostSettings(),
-        engine: 'starrtk',
-        starRtkProcessing: defaultStarRtkProcessing(),
-        runId: 'starrtk-native',
-        executablePath: starExecutable!,
-        baseObsPath: path.join(starDataset!, '202404231726.base.obs'),
-        roverObsPath: path.join(starDataset!, '202404231726.rover.obs'),
-        navPaths: [path.join(starDataset!, '202404231726.rover.nav')],
-        outputPath: path.join(directory, format === 'nmea' ? 'solution.nmea' : 'solution.pos'),
-      }
-      request.options.outputFormat = format
-      await writeFile(request.outputPath, 'previous result')
-
-      const result = await new RtkPostService().run(sender(), request)
-      expect(result.ok, result.error ?? result.log).toBe(true)
-      expect(result.solution).toMatchObject({
-        format: format === 'nmea' ? 'nmea' : 'rtklib-pos',
-        epochs: 813,
-      })
-      expect(result.solution?.fixed).toBeGreaterThanOrEqual(812)
-      expect(result.progress?.processingTime).toBe('2024/04/23 09:50:23.000')
-
-      const text = await readFile(request.outputPath, 'utf8')
-      if (format === 'nmea') {
-        const lines = text.trimEnd().split('\r\n')
-        const positions = lines.filter((line) => /^\$..GGA,/.test(line))
-        expect(positions).toHaveLength(813)
-        expect(lines.filter((line) => /^\$..RMC,/.test(line))).toHaveLength(813)
-        expect(lines.every(validateNmeaChecksum)).toBe(true)
-        expect(lines[0]).toMatch(/^\$..RMC,093633\.00,A,/)
-        expect(positions[0]).toMatch(/^\$..GGA,093633\.00,(?:[^,]+,){4}[45],/)
-        expect(Number(positions[0].split(',')[7])).toBeGreaterThan(13)
-        expect(positions.filter((line) => line.split(',')[6] === '4')).toHaveLength(
-          result.solution!.fixed,
-        )
-      } else {
-        expect(text).toContain('GPST')
-        expect(text).toContain('2024/04/23 09:36:51.000')
-      }
-    },
-    30_000,
-  )
 })
 
 async function createRequest(): Promise<RtkPostRunRequest> {

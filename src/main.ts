@@ -46,5 +46,5 @@ app.mount('#app').$nextTick(() => {
 })
 
 window.addEventListener('beforeunload', () => {
-  removeCurrDevice()
+  removeCurrDevice({ clearWorkspace: true })
 })

@@ -37,6 +37,8 @@ export type TerminalLaunchSpec =
   | {
       kind: 'local'
       localShell: LocalShellKind
+      /** PowerShell 快启默认跳过启动脚本,仅在明确选择时加载 */
+      loadPowerShellProfile?: boolean
       cwd?: string
       label?: string
     }
@@ -64,6 +66,7 @@ export interface TerminalCreateRequest {
   rows: number
   cwd?: string
   localShell?: LocalShellKind
+  loadPowerShellProfile?: boolean
   wslDistro?: string
   sshProfile?: SshConnectionProfile
   sshSecrets?: SshConnectionSecrets
@@ -74,6 +77,8 @@ export interface TerminalSessionInfo {
   kind: TerminalSessionKind
   title: string
   status: 'connecting' | 'ready' | 'closed' | 'error'
+  /** PowerShell 尚未发出首个提示符,且已经超过启动等待时间 */
+  startupDelayed?: boolean
   sshConnectionId?: string
   profileId?: string
   scrollback?: string

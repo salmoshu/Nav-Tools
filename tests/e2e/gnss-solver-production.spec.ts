@@ -13,7 +13,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
       })
       const labels =
         locale === 'zh-CN'
-          ? { realtime: '实时解算', inputs: '输入', options: '处理选项', common: '常用' }
+          ? { realtime: '实时解算', inputs: '输入', options: '算法配置', common: '常用' }
           : { realtime: 'Real-time', inputs: 'Inputs', options: 'Options', common: 'Common' }
       try {
         const panel = await openSolver(page, initialMode, true, locale)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { RtkSolutionParser } from '@/core/gnsslib/RtkSolution'
+import { RtkSolutionParser, rtkSolutionUtcTimeMs } from '@/core/gnsslib/RtkSolution'
 
 describe('Open-GNSS/RTKLIB solution parser', () => {
   it('parses the calendar-time LLH format emitted by rnx2rtkp', () => {
@@ -16,6 +16,7 @@ describe('Open-GNSS/RTKLIB solution parser', () => {
 
     expect(solution).toMatchObject({
       time: '2024/04/26 03:21:26.000',
+      timeSystem: 'gpst',
       latitude: 39.980744192,
       longitude: 116.47666278,
       height: 63.7868,
@@ -31,6 +32,26 @@ describe('Open-GNSS/RTKLIB solution parser', () => {
       ratio: 0,
       format: 'llh',
     })
+  })
+
+  it.each([
+    ['gpst', '2024/10/16 00:00:10.250', '2024-10-15T23:59:52.250Z'],
+    ['gpst', '2016/10/16 06:46:12.000', '2016-10-16T06:45:55.000Z'],
+    ['jst', '2024/10/16 00:00:10.000', '2024-10-15T15:00:10.000Z'],
+    ['utc', '2024/10/16 06:45:54.000', '2024-10-16T06:45:54.000Z'],
+  ] as const)('uses the declared %s clock for comparison', (timeSystem, time, utc) => {
+    expect(rtkSolutionUtcTimeMs({ time, timeSystem })).toBe(Date.parse(utc))
+  })
+
+  it('uses the solution header over the observation metadata when both clocks appear', () => {
+    const parser = new RtkSolutionParser()
+    parser.addLine('% obs start : 2024/10/16 06:46:11.0 GPST')
+    const row = '2024/10/16 06:45:54.000 39.98 116.47 63.7 1 20'
+    expect(parser.addLine(row)?.timeSystem).toBeUndefined()
+    parser.addLine('% UTC latitude(deg) longitude(deg) height(m) Q ns')
+    const solution = parser.addLine(row)!
+    expect(solution.timeSystem).toBe('utc')
+    expect(rtkSolutionUtcTimeMs(solution)).toBe(Date.UTC(2024, 9, 16, 6, 45, 54))
   })
 
   it('uses Open-GNSS headers to parse XYZ and converts it to LLH', () => {

@@ -265,6 +265,32 @@ describe('WebGLSatelliteTimeSeriesRenderer', () => {
     expect(gl.drawArrays).toHaveBeenCalledWith(gl.LINE_STRIP, 0, 3)
   })
 
+  it('draws only the configured geometry for line-only and point-only series', () => {
+    const gl = createMockWebGLContext()
+    const renderer = new WebGLSatelliteTimeSeriesRenderer()
+    renderer.init(createMockCanvasWebGL(gl))
+    renderer.setPointDiameter(6)
+    renderer.addSeries('line', [0.54, 0.54, 0.54, 0.9], 'line')
+    renderer.addSeries('fix', [0, 128 / 255, 0, 1], 'points')
+    renderer.addSeries('float', [1, 165 / 255, 0, 1], 'points')
+    renderer.setSeriesData('line', new Float32Array([0, 0, 1, 1, 2, 2]))
+    renderer.setSeriesData('fix', new Float32Array([1, 1, 2, 2]))
+    renderer.setSeriesData('float', new Float32Array([0, 0]))
+
+    renderer.render()
+
+    expect(gl.drawArrays.mock.calls).toEqual([
+      [gl.LINE_STRIP, 0, 3],
+      [gl.POINTS, 0, 2],
+      [gl.POINTS, 0, 1],
+    ])
+    expect(gl.uniform4fv.mock.calls.map(([, color]) => color)).toEqual([
+      [0.54, 0.54, 0.54, 0.9],
+      [0, 128 / 255, 0, 1],
+      [1, 165 / 255, 0, 1],
+    ])
+  })
+
   it('uses bufferSubData for within-capacity data replacement (no extra bufferData)', () => {
     const gl = createMockWebGLContext()
     const canvas = createMockCanvasWebGL(gl)
@@ -477,6 +503,32 @@ describe('CanvasSatelliteTimeSeriesRenderer', () => {
     renderer.render()
     expect(ctx.arc).not.toHaveBeenCalled()
     expect(ctx.fill).not.toHaveBeenCalled()
+  })
+
+  it('keeps the grey connection while painting the first epoch only in its own color', () => {
+    const paints: Array<[number, string]> = []
+    ctx.fill.mockImplementation(() => {
+      paints.push([ctx.arc.mock.lastCall?.[0], ctx.fillStyle])
+    })
+    renderer.setViewport(-0.5, 2.5, -1, 3)
+    renderer.setPointDiameter(6)
+    renderer.addSeries('line', [0.54, 0.54, 0.54, 0.9], 'line')
+    renderer.addSeries('fix', [0, 128 / 255, 0, 1], 'points')
+    renderer.addSeries('float', [1, 165 / 255, 0, 1], 'points')
+    renderer.setSeriesData('line', new Float32Array([0, 0, 1, 1, 2, 2]))
+    renderer.setSeriesData('fix', new Float32Array([1, 1, 2, 2]))
+    renderer.setSeriesData('float', new Float32Array([0, 0]))
+
+    renderer.render()
+
+    expect(ctx.stroke).toHaveBeenCalledTimes(1)
+    expect(ctx.strokeStyle).toBe('rgba(138, 138, 138, 0.9)')
+    expect(ctx.lineTo).toHaveBeenCalledTimes(2)
+    expect(paints).toEqual([
+      [150, 'rgba(0, 128, 0, 1)'],
+      [250, 'rgba(0, 128, 0, 1)'],
+      [50, 'rgba(255, 165, 0, 1)'],
+    ])
   })
 })
 

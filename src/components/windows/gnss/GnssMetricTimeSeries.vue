@@ -104,7 +104,8 @@ import {
   subscribeMetricViewport,
   type MetricViewportBroadcast,
 } from './metricViewportSync'
-import { splitSeriesByQuality } from '@/core/gnss/QualitySeries'
+import { groupPointsByQuality } from '@/core/gnss/QualitySeries'
+import { TRACK_TIME_TOLERANCE_MS } from '@/core/gnss/DualTrack'
 import {
   findNearestMetricOverlaySample,
   findNearestTimeIndex,
@@ -120,8 +121,9 @@ import type {
   SatelliteTimeSeriesRenderer,
 } from '@/core/render/SatelliteTimeSeriesRenderer'
 import { FIX_STATUS_QUALITIES, fixStatusColor, normalizeFixStatusQuality } from './fixStatusColors'
+import { drawCurrentTrackMarker } from './drawCurrentTrackMarker'
 
-type MetricField = 'E' | 'N' | 'U' | 'SPEED' | 'SATS_USED'
+type MetricField = 'E' | 'N' | 'U' | 'SPEED' | 'SATS_USED' | 'HORIZONTAL_ERROR'
 
 /**
  * x 视口跨图表联动：左键平移与右键 x 伸缩经模块级广播通道（metricViewportSync）
@@ -133,6 +135,8 @@ type MetricField = 'E' | 'N' | 'U' | 'SPEED' | 'SATS_USED'
 /** 点线图形态：线用中性灰（细），点用系列色（粗，保留质量分色） */
 const POINT_LINE_LINE_COLOR: [number, number, number, number] = [0.54, 0.54, 0.54, 0.9]
 const POINT_LINE_LINE_WIDTH_PX = 1
+const PRIMARY_LINE_ID = 'primary-line'
+const REFERENCE_LINE_ID = 'reference-line'
 /** 尺寸滑杆（与偏差图一致的 5~20）映射到点直径 */
 const POINT_LINE_POINT_DIAMETER_PX = 6
 const TRACKING_LIVE_WINDOW_EPOCHS = 40
@@ -153,14 +157,16 @@ const props = withDefaults(
     xScrollbar?: boolean
     referencePoints?: readonly MetricOverlaySample[]
     referenceTimeOffset?: number
+    sourceOverride?: NumericEpochStore | null
     referenceColor?: string
     referenceColors?: Readonly<Record<number, string>>
     referenceLabel?: string
     primaryLabel?: string
     differenceLabel?: string
     differenceColor?: string
+    differenceOnly?: boolean
     primaryVisible?: boolean
-    /** 双轨迹共享的选中历元；null 表示继续使用时间线或最新点。 */
+    /** 双轨迹共享的选中历元，使用参考轨迹投影前的时钟。 */
     selectedTimeMs?: number | null
     expandable?: boolean
     expanded?: boolean
@@ -181,6 +187,7 @@ const props = withDefaults(
     primaryLabel: 'Main',
     differenceLabel: 'Main − Ref',
     differenceColor: '#f56c6c',
+    differenceOnly: false,
     primaryVisible: true,
     selectedTimeMs: null,
     expandable: false,
@@ -204,6 +211,7 @@ const fileTimeline = scopedDisplay?.timeline ?? useFileTimeline()
 const { chartTheme, resolvedTheme } = useTheme()
 
 function getPrimarySourceStore(): NumericEpochStore {
+  if (props.sourceOverride) return props.sourceOverride
   if (props.field === 'SATS_USED') return satelliteCountEpochHistory.value
   return props.field === 'SPEED' ? speedEpochHistory.value : positionEpochHistory.value
 }
@@ -250,6 +258,21 @@ const orderedReferencePoints = computed(() =>
     .map((sample, index) => ({ sample, index }))
     .sort((left, right) => left.sample.timeMs - right.sample.timeMs || left.index - right.index)
     .map(({ sample }) => sample),
+)
+const selectionTimeMs = computed(() => {
+  if (props.selectedTimeMs !== null) return props.selectedTimeMs + props.referenceTimeOffset
+  const store = sourceStore.value
+  if (!fileTimeline.active.value || fileTimeline.indexing.value || !store.length) return null
+  return store.getTimestamp(0) + fileTimeline.elapsedFor(store)
+})
+const selectedReference = computed(() =>
+  selectionTimeMs.value === null
+    ? null
+    : findNearestMetricOverlaySample(
+        orderedReferencePoints.value,
+        selectionTimeMs.value - props.referenceTimeOffset,
+        TRACK_TIME_TOLERANCE_MS,
+      ),
 )
 
 const containerRef = ref<HTMLDivElement | null>(null)
@@ -314,16 +337,9 @@ function pointDiameterForSize(size: number): number {
 
 /** 跟随目标索引：回放优先使用时间线，实时流可使用双轨迹共享的选中历元。 */
 function trackingTargetIndex(): number {
-  const store = sourceStore.value
-  if (store.length === 0) return -1
-  if (fileTimeline.active.value) {
-    const index = store.findNearestElapsedTime(fileTimeline.elapsedFor(store))
-    if (index >= 0) return index
-  }
-  if (props.selectedTimeMs !== null) {
-    return findNearestTimeIndex(sourceTimes.value, props.selectedTimeMs)
-  }
-  return store.length - 1
+  return selectionTimeMs.value === null
+    ? sourceStore.value.length - 1
+    : findNearestTimeIndex(sourceTimes.value, selectionTimeMs.value)
 }
 
 /** 跟踪视口同时容纳主、参考当前点；只有单轨迹才沿用原来的边界钳制。 */
@@ -340,25 +356,16 @@ function applyTrackingViewport(): void {
       ? viewport.value.end - viewport.value.start
       : Math.min(store.length, TRACKING_LIVE_WINDOW_EPOCHS)
   const targets = [target]
-  if (orderedReferencePoints.value.length > 0 && sourceTimes.value[target] !== undefined) {
-    const targetTime = sourceTimes.value[target]
-    const reference =
-      !fileTimeline.active.value && props.selectedTimeMs === null
-        ? {
-            sample: orderedReferencePoints.value.at(-1)!,
-            index: orderedReferencePoints.value.length - 1,
-          }
-        : findNearestMetricOverlaySample(
-            orderedReferencePoints.value,
-            targetTime - props.referenceTimeOffset,
-          )
-    if (reference) {
-      const index = fractionalEpochIndex(
-        sourceTimes.value,
-        reference.sample.timeMs + props.referenceTimeOffset,
-      )
-      if (index !== null && Number.isFinite(index)) targets.push(index)
-    }
+  const reference =
+    selectionTimeMs.value === null
+      ? orderedReferencePoints.value.at(-1)
+      : selectedReference.value?.sample
+  if (reference) {
+    const index = fractionalEpochIndex(
+      sourceTimes.value,
+      reference.timeMs + props.referenceTimeOffset,
+    )
+    if (index !== null && Number.isFinite(index)) targets.push(index)
   }
   if (targets.length > 1) {
     const minimum = Math.min(...targets)
@@ -403,6 +410,14 @@ function qualitySeriesId(quality: number): string {
 
 function referenceSeriesId(quality: number): string {
   return `reference-quality-${quality}`
+}
+
+function primarySeriesColor(quality: number): string {
+  return props.differenceOnly ? props.differenceColor : fixStatusColor(quality)
+}
+
+function primaryLineColor(): SatelliteSeriesColor {
+  return props.differenceOnly ? hexToRgba(props.differenceColor) : POINT_LINE_LINE_COLOR
 }
 
 function referenceSeriesColor(quality: number): SatelliteSeriesColor {
@@ -513,16 +528,23 @@ function renderChart(): void {
     renderer.render()
     renderedRange = paddedRange(null)
     yRangeOverride = null
-    headingColor.value = fixStatusColor(0)
+    headingColor.value = primarySeriesColor(0)
     drawAxes()
     return
   }
 
   const start = Math.max(0, Math.floor(viewport.value.start))
-  const replayEnd =
-    fileTimeline.active.value && fileTimeline.mode.value === 'replay'
-      ? store.findNearestElapsedTime(fileTimeline.elapsedMilliseconds.value)
-      : store.length - 1
+  const replayingFile = fileTimeline.active.value && fileTimeline.mode.value === 'replay'
+  const selectedTime = selectionTimeMs.value
+  let replayEnd = replayingFile ? trackingTargetIndex() : store.length - 1
+  if (
+    replayingFile &&
+    props.differenceOnly &&
+    selectedTime !== null &&
+    store.getTimestamp(replayEnd) - selectedTime > TRACK_TIME_TOLERANCE_MS
+  ) {
+    replayEnd -= 1
+  }
   const end = Math.min(replayEnd, Math.max(start, Math.ceil(viewport.value.end) - 1))
   if (end < start) {
     renderer.clear()
@@ -538,33 +560,46 @@ function renderChart(): void {
     end,
     Math.max(64, Math.floor(width * 2)),
   )
-  const qualityGeometry = primaryVisible.value
-    ? splitSeriesByQuality(extracted.points, extracted.segments, (epochIndex) =>
+  // Keep chronological connections separate from markers so a quality transition
+  // cannot paint either endpoint in its neighbour's colour.
+  const primaryPoints = primaryVisible.value
+    ? groupPointsByQuality(extracted.points, (epochIndex) =>
         normalizeFixStatusQuality(store.getValue('QUALITY', epochIndex)),
       )
-    : new Map()
-  for (const quality of FIX_STATUS_QUALITIES) {
-    const geometry = qualityGeometry.get(quality)
+    : null
+  if (primaryVisible.value) {
     renderer.setSeriesData(
-      qualitySeriesId(quality),
-      new Float32Array(geometry?.points ?? []),
-      new Uint32Array(geometry?.segments ?? []),
+      PRIMARY_LINE_ID,
+      new Float32Array(extracted.points),
+      new Uint32Array(extracted.segments),
     )
+  } else {
+    renderer.clearSeries(PRIMARY_LINE_ID)
   }
 
   const reference = projectMetricOverlay(
     sourceTimes.value,
     props.referencePoints,
     props.referenceTimeOffset,
-    start,
-    end,
+    viewport.value.start,
+    viewport.value.end,
+    replayingFile && selectedTime !== null
+      ? selectedTime - props.referenceTimeOffset + TRACK_TIME_TOLERANCE_MS
+      : Infinity,
+  )
+  renderer.setSeriesData(
+    REFERENCE_LINE_ID,
+    new Float32Array(reference.line.points),
+    new Uint32Array(reference.line.segments),
   )
   for (const quality of FIX_STATUS_QUALITIES) {
-    const geometry = reference.byQuality.get(quality)
+    renderer.setSeriesData(
+      qualitySeriesId(quality),
+      new Float32Array(primaryPoints?.get(quality) ?? []),
+    )
     renderer.setSeriesData(
       referenceSeriesId(quality),
-      new Float32Array(geometry?.points ?? []),
-      new Uint32Array(geometry?.segments ?? []),
+      new Float32Array(reference.pointsByQuality.get(quality) ?? []),
     )
   }
 
@@ -653,7 +688,7 @@ function drawAxes(): void {
 
   if (store.length > 0 && viewport.value.end > viewport.value.start) {
     const headingIndex = trackingTargetIndex()
-    headingColor.value = fixStatusColor(
+    headingColor.value = primarySeriesColor(
       normalizeFixStatusQuality(store.getValue('QUALITY', headingIndex)),
     )
 
@@ -681,15 +716,13 @@ function drawAxes(): void {
       context.fillText(store.formatTime(index), x, layout.top + plotHeight + 9)
     }
 
-    const selectionTimeMs = fileTimeline.active.value
-      ? store.getTimestamp(headingIndex)
-      : props.selectedTimeMs
-    if (selectionTimeMs !== null && Number.isFinite(selectionTimeMs)) {
-      const primaryIndex = findNearestTimeIndex(sourceTimes.value, selectionTimeMs)
-      const reference = findNearestMetricOverlaySample(
-        orderedReferencePoints.value,
-        selectionTimeMs - props.referenceTimeOffset,
-      )
+    if (selectionTimeMs.value !== null) {
+      const primaryIndex =
+        props.selectedTimeMs !== null &&
+        Math.abs(store.getTimestamp(headingIndex) - selectionTimeMs.value) > TRACK_TIME_TOLERANCE_MS
+          ? -1
+          : headingIndex
+      const reference = selectedReference.value
       const referenceIndex = reference
         ? fractionalEpochIndex(
             sourceTimes.value,
@@ -705,7 +738,7 @@ function drawAxes(): void {
           const x = layout.left + plotWidth * ratio
           const cursorColor =
             primaryVisible.value && primaryIndex >= 0
-              ? fixStatusColor(normalizeFixStatusQuality(store.getValue('QUALITY', primaryIndex)))
+              ? primarySeriesColor(normalizeFixStatusQuality(store.getValue('QUALITY', primaryIndex)))
               : props.referenceColor
           context.strokeStyle = cursorColor
           context.lineWidth = 1.5
@@ -727,19 +760,13 @@ function drawAxes(): void {
           Math.max(Number.EPSILON, renderedRange.max - renderedRange.min)
         const x = layout.left + plotWidth * xRatio
         const y = layout.top + plotHeight * (1 - Math.max(0, Math.min(1, yRatio)))
-        context.fillStyle = color
-        context.strokeStyle = '#ffffff'
-        context.lineWidth = 1.5
-        context.beginPath()
-        context.arc(x, y, 4, 0, Math.PI * 2)
-        context.fill()
-        context.stroke()
+        drawCurrentTrackMarker(context, x, y, 8, color, dpr)
       }
       if (primaryVisible.value && primaryIndex >= 0) {
         drawMarker(
           primaryIndex,
           store.getValue(props.field, primaryIndex),
-          fixStatusColor(normalizeFixStatusQuality(store.getValue('QUALITY', primaryIndex))),
+          primarySeriesColor(normalizeFixStatusQuality(store.getValue('QUALITY', primaryIndex))),
         )
       }
       if (reference && referenceIndex !== null) {
@@ -1032,6 +1059,7 @@ function handleMouseMove(event: MouseEvent): void {
   const reference = findNearestMetricOverlaySample(
     orderedReferencePoints.value,
     timeMs - props.referenceTimeOffset,
+    TRACK_TIME_TOLERANCE_MS,
   )
   hoverValue.value = primaryVisible.value ? store.getValue(props.field, index) : null
   hoverReferenceValue.value = reference?.sample.value ?? null
@@ -1057,7 +1085,7 @@ function handlePointClick(event: MouseEvent): void {
     event.detail !== 1 ||
     Math.hypot(event.clientX - dragStartX, event.clientY - dragStartY) > 3 ||
     (event.target instanceof Element && event.target.closest('.metric-x-scrollbar')) ||
-    orderedReferencePoints.value.length === 0
+    (!props.differenceOnly && orderedReferencePoints.value.length === 0)
   ) {
     return
   }
@@ -1093,7 +1121,7 @@ function handlePointClick(event: MouseEvent): void {
   if (primaryValue !== null) {
     const point = screenPoint(index, primaryValue)
     candidates.push({
-      timeMs: store.getTimestamp(index),
+      timeMs: store.getTimestamp(index) - props.referenceTimeOffset,
       distance: Math.hypot(mouseX - point.x, mouseY - point.y),
     })
   }
@@ -1179,6 +1207,17 @@ watch(
     scheduleRender()
   },
 )
+watch(
+  () => [props.differenceOnly, props.differenceColor],
+  () => {
+    renderer?.setSeriesColor(PRIMARY_LINE_ID, primaryLineColor())
+    for (const quality of FIX_STATUS_QUALITIES) {
+      renderer?.setSeriesColor(qualitySeriesId(quality), hexToRgba(primarySeriesColor(quality)))
+    }
+    clearHover()
+    resetLayout()
+  },
+)
 
 // 文件载入后退出跟随并展示全部历元；实时数据仍保留原有的跟随窗口语义。
 watch(
@@ -1230,13 +1269,14 @@ onMounted(() => {
   if (plotCanvasRef.value) {
     renderer = createSatelliteTimeSeriesRenderer(plotCanvasRef.value)
     rendererKind.value = renderer.kind
+    renderer.addSeries(PRIMARY_LINE_ID, primaryLineColor(), 'line')
+    renderer.addSeries(REFERENCE_LINE_ID, POINT_LINE_LINE_COLOR, 'line')
     for (const quality of FIX_STATUS_QUALITIES) {
-      renderer.addSeries(qualitySeriesId(quality), hexToRgba(fixStatusColor(quality)))
-      renderer.addSeries(referenceSeriesId(quality), referenceSeriesColor(quality))
+      renderer.addSeries(qualitySeriesId(quality), hexToRgba(primarySeriesColor(quality)), 'points')
+      renderer.addSeries(referenceSeriesId(quality), referenceSeriesColor(quality), 'points')
     }
     // 点线图：细灰线勾连续性，粗点按质量分色承载信息（尺寸滑杆可调）
     renderer.setLineWidth(POINT_LINE_LINE_WIDTH_PX)
-    renderer.setLineOverrideColor(POINT_LINE_LINE_COLOR)
     renderer.setPointDiameter(pointDiameterForSize(props.pointSize))
   }
   resizeObserver = new ResizeObserver(resizeLayers)

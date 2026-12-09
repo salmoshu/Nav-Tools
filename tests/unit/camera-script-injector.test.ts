@@ -224,18 +224,33 @@ describe('CameraScriptInjector 多文件生命周期', () => {
     expect(ssh.connect).not.toHaveBeenCalled()
   })
 
-  it('只导入一个功能包时报明确错误,不落回 .sh 校验', async () => {
-    const paths = await createFiles(['e-wagon-0.5.3-aarch64-20261026_0845.tar.gz'])
+  it.each([
+    {
+      name: 'host',
+      file: 'e-wagon-0.5.3-aarch64-20261026_0845.tar.gz',
+      selected: (paths: string[]) => ({ hostPath: paths[0] }),
+    },
+    {
+      name: 'lidar',
+      file: 'e-wagon-lidar-1.3.2-aarch64-20261026_0846.tar.gz',
+      selected: (paths: string[]) => ({ lidarPath: paths[0] }),
+    },
+  ])('支持单独部署 $name 功能包', async ({ file, selected }) => {
+    const paths = await createFiles([file])
     const ssh = new FakeSsh()
-    const deployer = { run: vi.fn(), stop: vi.fn() }
+    const deployer = { run: vi.fn(async () => undefined), stop: vi.fn() }
     const injector = new CameraScriptInjector(() => ssh.client, deployer)
     const events: CameraScriptEvent[] = []
 
-    await expect(injector.run(request(paths), (event) => events.push(event))).rejects.toThrow(
-      '部署需要同时导入 host 与 lidar 两个功能包',
+    await injector.run(request(paths), (event) => events.push(event))
+
+    expect(deployer.run).toHaveBeenCalledWith(
+      expect.objectContaining({ host: '192.0.2.14' }),
+      selected(paths),
+      expect.any(Function),
     )
-    expect(deployer.run).not.toHaveBeenCalled()
     expect(ssh.connect).not.toHaveBeenCalled()
+    expect(events.at(-1)).toMatchObject({ type: 'state', state: 'success' })
   })
 
   it('成对包之外的多余文件忽略并在输出中说明', async () => {
@@ -258,7 +273,7 @@ describe('CameraScriptInjector 多文件生命周期', () => {
 
     expect(events).toContainEqual({
       type: 'output',
-      text: '[提示] 仅部署 host/lidar 两个功能包，其余 1 个文件已忽略\n',
+      text: '[提示] 仅部署所选 host/lidar 功能包，其余 1 个文件已忽略\n',
     })
     expect(deployer.run).toHaveBeenCalledWith(
       expect.objectContaining({ host: '192.0.2.14' }),

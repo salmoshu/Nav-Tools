@@ -1,298 +1,111 @@
-import { expect, test, type Locator } from '@playwright/test'
-import { parse as parseYaml } from 'yaml'
+import { expect, test } from '@playwright/test'
+import { parse } from 'yaml'
 import { openSolver } from './support/gnssSolver'
 
-async function selectStarCategory(panel: Locator, category: string, label: string) {
-  const navigation = panel.locator(`.options-category[data-category="${category}"]`)
-  if (await navigation.isVisible()) {
-    await navigation.click()
-    return
-  }
-  await panel.locator('.options-category-picker .el-select').click()
-  await panel.page().getByRole('option', { name: label, exact: true }).click()
-}
-
-test('loads StarRTK post options without changing input or output paths', async ({ page }) => {
+test('loads, edits, saves and runs a scoped StarRTK-OG YAML with rover-only post-processing', async ({ page }) => {
   const panel = await openSolver(page, 'post')
   const engineRow = panel.locator('.file-row').filter({ hasText: 'Processing engine' })
   await engineRow.locator('.el-select').click()
-  await page.getByRole('option', { name: 'StarRTK', exact: true }).click()
-  const before = await panel
-    .locator('.processing-view .file-row input')
-    .evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value))
+  await page.getByRole('option', { name: 'StarRTK-OG', exact: true }).click()
+  await panel.locator('.file-row').filter({ hasText: 'Executable' }).locator('input')
+    .fill('/tools/StarRTK-OG.exe')
   await panel.getByRole('tab', { name: 'Options', exact: true }).click()
-  await page.evaluate(async () => {
-    const { parseStarRtkConfig } = await import('/src/core/gnsslib/StarRtkConfig.ts')
-    const config = parseStarRtkConfig(`
-processing:
-  base_static: false
-  rover_static: true
-  single_epoch: true
-  combine_frequencies: true
-  weighting: signal_strength
-  min_snr_dbhz: 25
-  frequencies:
-    gps: [false, true, true]
-    beidou: [true, true, false]
-    glonass: [true, false, true]
-    galileo: [false, false, true]
-    qzss: [true, false, false]
-  trace_directory: C:/yaml/diagnostics
-post:
-  base_observations: C:/changed/base.obs
-  rover_observations: C:/changed/rover.obs
-  navigation: C:/changed/rover.nav
-  solution_file: C:/changed/output.nmea
-  solution_format: nmea
-`)
-    window.electronAPI.openFileDialog = async () => ['C:/yaml/starrtk.yaml']
-    window.electronAPI.starRtkReadConfig = async () => config
+  await expect(panel.locator('.solver-config-heading code')).toHaveText('.yaml')
+  await expect(panel.getByTestId('starrtk-og-options')).toBeVisible()
+
+  const source = [
+    '# Local rover processing profile',
+    'positioning: {pos1-posmode: kinematic}',
+    'rtk: {pos2-snrmask_L1: 35}',
+    'postprocess:',
+    '  positioning: {pos1-posmode: single}',
+    '  spp: {pos3-spp-mode: ekf, pos3-snrmask_L1: 15}',
+    '  inputs: {rover: rover.obs, navigation: rover.nav, solution: result.pos}',
+    'realtime:',
+    '  positioning: {pos1-posmode: static}',
+    '',
+  ].join('\n')
+  await page.evaluate((config) => {
+    window.electronAPI.openFileDialog = async () => ['C:/profiles/og.yml']
+    window.electronAPI.rtkPostReadConfig = async () => config
     window.electronAPI.rtkPostSaveConfig = async (request) => {
-      Reflect.set(window, '__exportStarRtkPost', request.content)
-      return 'C:/yaml/exported-post.yaml'
+      Reflect.set(window, '__exportStarRtkOg', request)
+      return 'C:/profiles/og-saved.yaml'
     }
-  })
-  await expect(panel.getByRole('button', { name: 'Load YAML', exact: true })).toHaveCSS('font-size', '12px')
-  await expect(panel.getByRole('button', { name: 'Save YAML', exact: true })).toHaveCSS('font-size', '12px')
+  }, source)
   await panel.getByRole('button', { name: 'Load YAML', exact: true }).click()
-  await selectStarCategory(panel, 'observations', 'Observations & signals')
-  await expect(panel.getByRole('checkbox', { name: 'QZSS Frequency 1' })).toBeChecked()
-  await expect(panel.getByRole('checkbox', { name: 'GPS Frequency 1' })).not.toBeChecked()
-  await expect(panel.getByTestId('starrtk-min-snr').locator('input')).toHaveValue('25')
-  await selectStarCategory(panel, 'output', 'Output & diagnostics')
-  await expect(panel.getByTestId('starrtk-trace-directory')).toHaveValue('C:/yaml/diagnostics')
+  await expect(panel.locator('.ex-config-path')).toHaveText('C:/profiles/og.yml')
+  await panel.getByText('StarRTK-OG YAML', { exact: true }).click()
+  const editor = panel.getByTestId('starrtk-yaml-editor')
+  await expect(editor).toHaveValue(source)
+  await editor.fill('positioning: [')
+  await expect(panel.getByRole('button', { name: 'Save YAML', exact: true })).toBeDisabled()
+  await editor.fill(source)
 
-  await panel.getByRole('tab', { name: 'Inputs', exact: true }).click()
-  const after = await panel
-    .locator('.processing-view .file-row input')
-    .evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value))
-  expect(after.slice(0, -1)).toEqual(before.slice(0, -1))
-  expect(after.at(-1)).toBe('/data/rover.starrtk.nmea')
-
-  const base = panel
-    .locator('.processing-view .file-row')
-    .filter({ hasText: 'RINEX OBS: Base station' })
-  await expect(base.locator('input')).toHaveValue('/data/base.obs')
-  await panel.getByRole('tab', { name: 'Options', exact: true }).click()
-  await selectStarCategory(panel, 'positioning', 'Positioning & stations')
-  await panel.getByTestId('starrtk-positioning-mode').click()
-  await page.getByRole('option', { name: 'SPP (single point)', exact: true }).click()
-  await panel.getByRole('tab', { name: 'Inputs', exact: true }).click()
-  await expect(base).toHaveCount(0)
-  await expect(panel.locator('.nav-hint')).toContainText('No base OBS is needed')
-  await panel.getByRole('tab', { name: 'Options', exact: true }).click()
-  await selectStarCategory(panel, 'positioning', 'Positioning & stations')
-  await panel.getByTestId('starrtk-positioning-mode').click()
-  await page.getByRole('option', { name: 'RTD (pseudorange differential)', exact: true }).click()
-  await expect(panel.locator('.star-options [data-category="ambiguity"]')).toHaveCount(0)
-  await expect(panel.locator('.star-options [data-category="filtering"]')).toHaveCount(0)
-  await selectStarCategory(panel, 'quality_control', 'Quality control')
-  await expect(panel.getByTestId('starrtk-dgnss-max-rms').locator('input')).toBeEnabled()
-  await expect(panel.getByTestId('starrtk-dgnss')).toHaveCount(0)
+  const search = panel.getByPlaceholder('Search StarRTK-OG options')
+  await search.fill('pos3-snrmask_L1')
+  const sppSnr = panel.locator('[data-ex-option="pos3-snrmask_L1"] input')
+  await expect(sppSnr).toHaveValue('15')
+  await sppSnr.fill('17')
+  await sppSnr.press('Tab')
+  await search.fill('pos2-snrmask_L1')
+  await expect(panel.locator('[data-ex-option="pos2-snrmask_L1"] input')).toHaveValue('35')
   await panel.getByRole('button', { name: 'Save YAML', exact: true }).click()
-  const exported = parseYaml(await page.evaluate(() => Reflect.get(window, '__exportStarRtkPost')))
-  expect(exported).toMatchObject({
-    processing: {
-      positioning: { positioning_mode: 'rtd' },
-      observations: { min_snr_dbhz: 25 },
-      output: { trace_directory: 'C:/yaml/diagnostics' },
-    },
-    post: { base_observations: '/data/base.obs', solution_format: 'nmea' },
-  })
+  const saved = await page.evaluate(() => Reflect.get(window, '__exportStarRtkOg'))
+  const exported = parse(saved.content)
+  expect(saved.format).toBe('yaml')
+  expect(saved.content).toContain('# Local rover processing profile')
+  expect(exported.postprocess.spp).toMatchObject({ 'pos3-snrmask_L1': 17, 'pos3-spp-mode': 'ekf' })
+  expect(exported.postprocess.inputs.rover).toBe('C:/profiles/rover.obs')
+  expect(exported.realtime.positioning['pos1-posmode']).toBe('static')
+  await expect(panel.locator('.ex-config-path')).toHaveText('C:/profiles/og-saved.yaml')
+
   await panel.getByRole('tab', { name: 'Inputs', exact: true }).click()
-  await expect(base.locator('input')).toHaveValue('/data/base.obs')
+  await expect(panel.locator('.file-row').filter({ hasText: 'RINEX OBS: Base station' })).toHaveCount(0)
+  await panel.getByRole('button', { name: 'Execute', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, '__solverPostRequest')?.engine))
+    .toBe('starrtk')
+  const request = await page.evaluate(() => Reflect.get(window, '__solverPostRequest'))
+  expect(request.starRtkParameters).toMatchObject({
+    'pos1-posmode': 'single', 'pos3-spp-mode': 'ekf', 'pos3-snrmask_L1': '17',
+  })
+  expect(request.roverObsPath).toBe('C:/profiles/rover.obs')
+  expect(request.navPaths).toEqual(['C:/profiles/rover.nav'])
+  await page.evaluate(() => Reflect.get(window, '__solverCompletePost')({ count: 2 }))
 })
 
-test('round trips StarRTK realtime NMEA and processing options', async ({ page }) => {
+test('uses the real-time YAML override and starts a single RTCM3 rover input', async ({ page }) => {
   const panel = await openSolver(page, 'realtime')
-  const engineRow = panel.locator('.file-row').filter({ hasText: 'Real-time engine' })
-  await engineRow.locator('.el-select').click()
-  await page.getByRole('option', { name: 'StarRTK', exact: true }).click()
-  await panel.getByLabel('.pos', { exact: true }).fill('/data/live.pos')
-  const streamPaths = panel.locator('.stream-section .stream-path input')
-  const before = await streamPaths.evaluateAll((inputs) =>
-    inputs.map((input) => (input as HTMLInputElement).value),
-  )
+  await panel.locator('.file-row').filter({ hasText: 'Real-time engine' }).locator('.el-select').click()
+  await page.getByRole('option', { name: 'StarRTK-OG', exact: true }).click()
+  await panel.locator('.file-row').filter({ hasText: 'Executable' }).locator('input')
+    .fill('/tools/StarRTK-OG.exe')
+  await expect(panel.locator('.stream-section')).toHaveCount(2)
   await panel.getByRole('tab', { name: 'Options', exact: true }).click()
-  await page.evaluate(async () => {
-    const { parseStarRtkConfig } = await import('/src/core/gnsslib/StarRtkConfig.ts')
-    const config = parseStarRtkConfig(`
-processing:
-  positioning: { base_static: false, rover_static: true, single_epoch: false }
-  observations:
-    combine_frequencies: false
-    weighting: signal_strength
-    min_snr_dbhz: 27
-    frequencies:
-      gps: [false, true, false]
-      beidou: [true, false, false]
-      glonass: [false, false, false]
-      galileo: [true, false, false]
-      qzss: [true, true, false]
-  ambiguity:
-    fix_hold: { variance_cycles: 1e-9 }
-    ratio: { nominal: 1.05, minimum: 1.001, maximum: 3.125 }
-  quality_control:
-    dgnss: { enabled: true, max_float_rms_m: 0.004, max_dgnss_rms_m: 0.051 }
-  filtering:
-    float_hold: { max_duration_s: 0.04 }
-    spp_filter: { enabled: true, acceleration_noise_mps2: 0.8, max_gap_s: 6.5 }
-  output: { trace_directory: "C:/yaml/realtime-log" }
-realtime:
-  rover: { type: file, path: "C:/changed/rover.rtcm3::T::x20" }
-  base: { type: tcp_client, path: "127.0.0.1:9999" }
-  solution_file: C:/changed/live.nmea
-  solution_format: nmea
-  cycle_ms: 250
-  max_base_age_s: 2.5
-`)
-    window.electronAPI.openFileDialog = async () => ['C:/yaml/realtime.yaml']
-    window.electronAPI.starRtkReadConfig = async () => config
-    window.electronAPI.rtkPostSaveConfig = async (request) => {
-      Reflect.set(window, '__exportStarRtkRealtime', request.content)
-      return 'C:/yaml/exported.yaml'
-    }
-  })
+  const source = [
+    'positioning: {pos1-posmode: kinematic}',
+    'realtime:',
+    '  positioning: {pos1-posmode: single}',
+    '  spp: {pos3-spp-mode: ekf}',
+    '  streams: {inpstr1-type: file, inpstr1-path: rover.rtcm3, inpstr1-format: rtcm3}',
+    '  server: {reference-week: 2311, reference-sow: 207411}',
+    '',
+  ].join('\n')
+  await page.evaluate((config) => {
+    window.electronAPI.openFileDialog = async () => ['C:/profiles/live.yaml']
+    window.electronAPI.rtkPostReadConfig = async () => config
+  }, source)
   await panel.getByRole('button', { name: 'Load YAML', exact: true }).click()
-  await selectStarCategory(panel, 'output', 'Output & diagnostics')
-  await expect(panel.getByTestId('starrtk-trace-directory')).toHaveValue('C:/yaml/realtime-log')
-  await selectStarCategory(panel, 'observations', 'Observations & signals')
-  await expect(panel.getByRole('checkbox', { name: 'QZSS Frequency 1' })).toBeChecked()
-  await expect(panel.getByRole('checkbox', { name: 'GPS Frequency 1' })).not.toBeChecked()
-  const snrLimit = panel.getByTestId('starrtk-min-snr').locator('input')
-  await expect(snrLimit).toHaveValue('27')
-  await snrLimit.fill('0')
-  await snrLimit.press('Tab')
-  await selectStarCategory(panel, 'filtering', 'Filtering & continuity')
-  const sppFilter = panel.getByTestId('starrtk-spp-filter')
-  const maximumGap = panel.getByTestId('starrtk-spp-filter-max_gap_s').locator('input')
-  await expect(sppFilter.getByRole('switch')).toBeChecked()
-  await expect(maximumGap).toHaveValue('6.5')
-  await sppFilter.click()
-  await expect(maximumGap).toBeDisabled()
-  await sppFilter.click()
-  await expect(maximumGap).toBeEnabled()
-  await maximumGap.fill('7.25')
-  await maximumGap.press('Tab')
-  await selectStarCategory(panel, 'positioning', 'Positioning & stations')
-  await expect(
-    panel
-      .locator('.options-field-grid > label')
-      .filter({ hasText: 'Read cycle (ms)' })
-      .locator('input'),
-  ).toHaveValue('250')
-  await expect(
-    panel
-      .locator('.options-field-grid > label')
-      .filter({ hasText: 'Maximum base age (s)' })
-      .locator('input'),
-  ).toHaveValue('2.5')
-  await selectStarCategory(panel, 'ambiguity', 'Ambiguity fixing')
-  await expect(panel.getByTestId('starrtk-ratio-nominal').locator('input')).toHaveValue('1.05')
-  await expect(panel.getByTestId('starrtk-variance-cycles').locator('input')).toHaveValue('1e-9')
-  await panel.getByRole('button', { name: 'Save YAML', exact: true }).click()
-  const exported = parseYaml(
-    await page.evaluate(() => Reflect.get(window, '__exportStarRtkRealtime')),
-  )
-  expect(exported).toMatchObject({
-    processing: {
-      observations: {
-        min_snr_dbhz: 0,
-        frequencies: { gps: [false, true, false], qzss: [true, true, false] },
-      },
-      ambiguity: {
-        fix_hold: { variance_cycles: 1e-9 },
-        ratio: { nominal: 1.05, minimum: 1.001, maximum: 3.125 },
-      },
-      quality_control: {
-        dgnss: { enabled: true, max_float_rms_m: 0.004, max_dgnss_rms_m: 0.051 },
-      },
-      filtering: {
-        float_hold: { max_duration_s: 0.04 },
-        spp_filter: { enabled: true, acceleration_noise_mps2: 0.8, max_gap_s: 7.25 },
-      },
-    },
-    realtime: {
-      solution_file: '/data/live.nmea',
-      solution_format: 'nmea',
-      cycle_ms: 250,
-      max_base_age_s: 2.5,
-      rover: { type: 'tcp_client', path: before[0] },
-      base: { type: 'tcp_client', path: before[1] },
-    },
-  })
-
+  await expect(panel.locator('.ex-config-path')).toHaveText('C:/profiles/live.yaml')
+  await expect(panel.getByText('Maximum base age (s)', { exact: true })).toHaveCount(0)
   await panel.getByRole('tab', { name: 'Inputs', exact: true }).click()
-  await expect(panel.getByLabel('.nmea', { exact: true })).toHaveValue('/data/live.nmea')
-  const after = await streamPaths.evaluateAll((inputs) =>
-    inputs.map((input) => (input as HTMLInputElement).value),
-  )
-  expect(after).toEqual(before)
-
-  await panel.getByRole('tab', { name: 'Options', exact: true }).click()
-  await selectStarCategory(panel, 'positioning', 'Positioning & stations')
-  await panel.getByTestId('starrtk-positioning-mode').click()
-  await page.getByRole('option', { name: 'SPP (single point)', exact: true }).click()
-  await expect(panel.locator('.star-options [data-category="quality_control"]')).toHaveCount(0)
-  await expect(panel.locator('.star-options [data-category="filtering"]')).toHaveCount(1)
-  await panel.getByRole('button', { name: 'Save YAML', exact: true }).click()
-  const sppExport = parseYaml(
-    await page.evaluate(() => Reflect.get(window, '__exportStarRtkRealtime')),
-  )
-  expect(sppExport.processing.positioning.positioning_mode).toBe('spp')
-  expect(sppExport.realtime.rover.path).toBe(before[0])
-  expect(sppExport.realtime.base).toBeUndefined()
-  await panel.getByRole('tab', { name: 'Inputs', exact: true }).click()
-  await expect(streamPaths).toHaveCount(1)
-  await expect(streamPaths.first()).toHaveValue(before[0])
-})
-
-test('organizes StarRTK options with search, categories, and collapsible groups', async ({
-  page,
-}) => {
-  const panel = await openSolver(page, 'post')
-  const engineRow = panel.locator('.file-row').filter({ hasText: 'Processing engine' })
-  await engineRow.locator('.el-select').click()
-  await page.getByRole('option', { name: 'StarRTK', exact: true }).click()
-  await panel.getByRole('tab', { name: 'Options', exact: true }).click()
-  const options = panel.locator('.star-options')
-  const search = options.getByRole('textbox', { name: 'Search parameter names or config keys' })
-  await search.fill('processing.trace_directory')
-  await expect(options.locator('.options-heading h3')).toHaveText('Search results · 1')
-  await expect(panel.getByTestId('starrtk-trace-directory')).toBeVisible()
-  await search.fill('processing.filtering.spp_filter.max_gap_s')
-  await expect(options.locator('.options-heading h3')).toHaveText('Search results · 1')
-  await expect(panel.getByTestId('starrtk-spp-filter-max_gap_s')).toBeVisible()
-  await search.fill('processing.observations.frequencies.galileo')
-  await expect(options.locator('.options-heading h3')).toHaveText('Search results · 1')
-  await expect(panel.getByRole('row', { name: /Galileo/ })).toBeVisible()
-  await expect(panel.getByRole('checkbox', { name: 'Galileo Frequency 1' })).toBeChecked()
-  await options.getByRole('button', { name: 'Back to category', exact: true }).click()
-
-  await selectStarCategory(panel, 'ambiguity', 'Ambiguity fixing')
-  await expect(panel.getByTestId('starrtk-ambiguity-mode')).toBeVisible()
-  for (const [field, value] of [
-    ['starrtk-min-fixed-epochs', '1'],
-    ['starrtk-min-elevation', '15'],
-  ]) {
-    const control = panel.getByTestId(field)
-    await expect(control.locator('input')).toHaveValue(value)
-    const spacing = await control.evaluate((element) => {
-      const input = element.querySelector('input')!.getBoundingClientRect()
-      const decrease = element.querySelector('.el-input-number__decrease')!.getBoundingClientRect()
-      const increase = element.querySelector('.el-input-number__increase')!.getBoundingClientRect()
-      return { left: input.left - decrease.right, right: increase.left - input.right }
-    })
-    expect(spacing.left).toBeGreaterThanOrEqual(4)
-    expect(spacing.right).toBeGreaterThanOrEqual(4)
-    await control.locator('.el-input-number__increase').click()
-    await expect(control.locator('input')).toHaveValue(String(Number(value) + 1))
-    await control.locator('.el-input-number__decrease').click()
-    await expect(control.locator('input')).toHaveValue(value)
-  }
-  const ratioGroup = options.locator('.options-group').filter({ hasText: 'Ratio options' })
-  await ratioGroup.locator('.options-group-toggle').click()
-  await expect(panel.getByTestId('starrtk-ratio-nominal')).toHaveCount(0)
-  await ratioGroup.locator('.options-group-toggle').click()
-  await expect(panel.getByTestId('starrtk-ratio-nominal')).toBeVisible()
+  await expect(panel.locator('.stream-section')).toHaveCount(1)
+  await expect(panel.locator('.stream-section .stream-path input')).toHaveValue('C:/profiles/rover.rtcm3')
+  await panel.getByRole('button', { name: 'Start', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, '__solverLiveRequest')?.engine))
+    .toBe('starrtk')
+  const request = await page.evaluate(() => Reflect.get(window, '__solverLiveRequest'))
+  expect(request.inputs).toMatchObject([{ type: 'file', path: 'C:/profiles/rover.rtcm3', format: 'rtcm3' }])
+  expect(request.starRtkParameters).toMatchObject({ 'pos1-posmode': 'single', 'pos3-spp-mode': 'ekf' })
+  expect(request.starRtkReference).toEqual({ week: 2311, secondsOfWeek: 207411 })
 })

@@ -16,7 +16,7 @@ import {
 } from '@/core/gnss/SatelliteDetailEpochStore'
 import type { SppObservations } from '@/core/gnss/RtcmSppSession'
 import { SnrHistoryStore } from '@/core/gnss/SnrHistoryStore'
-import { RtkSolutionParser, type RtkSolution } from '@/core/gnsslib/RtkSolution'
+import { RtkSolutionParser, rtkSolutionUtcTimeMs, type RtkSolution } from '@/core/gnsslib/RtkSolution'
 import { t } from '@/i18n'
 
 // Keep object-heavy legacy histories bounded; reuse the same count as a roughly
@@ -42,7 +42,7 @@ const snrHistory = shallowRef(new SnrHistoryStore())
 const positionEpochHistory = shallowRef(new NumericEpochStore(['E', 'N', 'U', 'QUALITY']))
 const speedEpochHistory = shallowRef(new NumericEpochStore(['SPEED', 'QUALITY']))
 const mapPositionEpochHistory = new NumericEpochStore(
-  ['LONGITUDE', 'LATITUDE', 'QUALITY'],
+  ['LONGITUDE', 'LATITUDE', 'QUALITY', 'UTC_TIME'],
   { valuePrecision: 'float64' },
 )
 const statusEpochHistory = shallowRef(
@@ -298,6 +298,7 @@ function appendMapPositionEpoch(
   longitude: number,
   latitude: number,
   quality: number,
+  utcTimeMs?: number | null,
 ): void {
   if (!time || !isFinite(longitude) || !isFinite(latitude)) return
   mapPositionEpochHistory.append(
@@ -306,6 +307,7 @@ function appendMapPositionEpoch(
       LONGITUDE: longitude,
       LATITUDE: latitude,
       QUALITY: quality,
+      UTC_TIME: utcTimeMs,
     },
     { replaceLast: true },
   )
@@ -1071,7 +1073,13 @@ export function useNmea() {
     gnssStore.status.altitude = solution.height
     gnssStore.status.altitudeMsl = solution.height
     gnssStore.status.satsUsed = String(solution.satellites)
-    appendMapPositionEpoch(solution.time, solution.longitude, solution.latitude, quality)
+    appendMapPositionEpoch(
+      solution.time,
+      solution.longitude,
+      solution.latitude,
+      quality,
+      solution.timeSystem ? rtkSolutionUtcTimeMs(solution) : null,
+    )
     appendStatusEpoch(solution.time)
   }
 

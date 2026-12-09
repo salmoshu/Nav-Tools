@@ -38,7 +38,7 @@ describe('GNSS deviation position and speed views', () => {
   it('uses the WebGL time-series renderer and pixel-bounded LOD', () => {
     expect(metric).toContain('createSatelliteTimeSeriesRenderer')
     expect(metric).toContain('store.extractSeries')
-    expect(metric).toContain('splitSeriesByQuality')
+    expect(metric).toContain('groupPointsByQuality')
     expect(metric).toContain('FIX_STATUS_QUALITIES')
     expect(metric).toContain('fixStatusColor(quality)')
     expect(metric).toContain('OVERVIEW_RENDER_INTERVAL_MS = 1_000')
@@ -90,7 +90,7 @@ describe('GNSS deviation position and speed views', () => {
     expect(source).toContain('getTimelinePositionPoint')
     expect(source).toContain('history.findNearestElapsedTime(fileTimeline.elapsedFor(history))')
     expect(metric).toContain('useFileTimeline')
-    expect(metric).toContain('store.findNearestElapsedTime(fileTimeline.elapsedMilliseconds.value)')
+    expect(metric).toContain('store.getTimestamp(0) + fileTimeline.elapsedFor(store)')
     expect(metric).toContain("store.getValue('QUALITY', primaryIndex)")
   })
 

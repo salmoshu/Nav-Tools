@@ -212,6 +212,7 @@ import { settingsSectionForComponent } from '@/core/settings/ComponentSettings'
 import { getPanelIconComponent } from '@/settings/panelIcons'
 import { useDevice } from '@/hooks/useDevice'
 import { useApplicationSelector } from '@/composables/useApplicationSelector'
+import { shouldPreserveDeviceForHandoff } from '@/composables/useAppHandoff'
 import { usePanelDataStatus } from '@/composables/usePanelDataStatus'
 import { createBrowserIpcTransport } from '@/core/platform/IpcTransport'
 import {
@@ -255,6 +256,10 @@ if (props.initialApplicationId) {
 
 // 初始化设备管理和文件拖放功能 - 移到这里！
 const device = useDevice()
+watch(currentApplicationId, (next, previous) => {
+  if (next !== previous && !shouldPreserveDeviceForHandoff(previous, next))
+    device.removeCurrDevice({ clearWorkspace: true })
+}, { flush: 'sync' })
 
 const {
   layoutDraggableList,
@@ -423,7 +428,6 @@ function togglePureContent(item: LayoutItem) {
   }
   expandPanel(item)
   pureContentItems.value.push(item.i)
-  ElMessage({ message: t('app.dashboard.pureContentHint'), type: 'info', duration: 2000 })
 }
 
 const isGridResizing = ref(false)
@@ -534,13 +538,6 @@ const toggleCardFullScreen = (itemId: string | null) => {
     title: t(item.titleName),
     action: getWindowById(item.windowId)?.action,
     windowId: item.windowId,
-  })
-  ElMessage({
-    message: t('app.dashboard.exitFullscreenHint'),
-    type: 'success',
-    duration: 1000,
-    placement: 'bottom-right',
-    offset: 50,
   })
 }
 

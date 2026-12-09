@@ -6,19 +6,16 @@ import {
   type RtkNaviAdvancedOptions,
 } from './RtkNaviAdvancedOptions'
 import { serializeRtkPostConfigOption } from './RtkPostConfig'
-import { NmeaRtkSolutionParser } from './RtkSolution'
+import { NmeaRtkSolutionParser, towToCalendarTime } from './RtkSolution'
 import {
-  starRtkProcessing,
-  starRtkRequiresBase,
-  starRtkSolutionFormat,
-  starRtkTiming,
-  stringifyStarRtkConfig,
-  type StarRtkConfigLayout,
-  type StarRtkProcessingOptions,
+  mergeStarRtkOgConfig,
+  parseStarRtkOgConfig,
+  readStarRtkOgRuntimeOptions,
+  starRtkIsSinglePoint,
+  starRtkMaxBaseAgeS,
+  type StarRtkOgConfigFields,
   type StarRtkSolutionFormat,
-  type StarRtkStream,
-  type StarRtkTimingOptions,
-} from './StarRtkConfig'
+} from './StarRtkOgConfig'
 
 export type RtkNaviStreamType = 'serial' | 'file' | 'tcpsvr' | 'tcpcli' | 'ntripcli'
 export type RtkNaviEngine = 'rtkrcv' | 'starrtk'
@@ -59,11 +56,11 @@ export interface RtkNaviOptions extends RtkNaviAdvancedOptions {
   baseHeightM: number
 }
 
-export interface RtkNaviSettings {
+export interface RtkNaviSettings extends StarRtkOgConfigFields {
   engine?: RtkNaviEngine
-  starRtkProcessing?: StarRtkProcessingOptions
   starRtkSolutionFormat?: StarRtkSolutionFormat
-  starRtkTiming?: StarRtkTimingOptions
+  starRtkMaxBaseAgeS?: number
+  starRtkReference?: { week?: number; secondsOfWeek?: number }
   executablePath: string
   outputPath: string
   inputs: RtkNaviInputStream[]
@@ -151,22 +148,19 @@ export function buildRtkNaviStreamPath(stream: RtkNaviInputStream): string {
 }
 
 export function starRtkInputStreams(
-  request: Pick<RtkNaviSettings, 'inputs' | 'starRtkProcessing'>,
+  request: Pick<RtkNaviSettings, 'inputs'>,
 ): RtkNaviInputStream[] {
-  const relative = starRtkRequiresBase(request.starRtkProcessing)
-  const count = relative ? 2 : 1
-  if (
-    !Array.isArray(request.inputs) ||
-    request.inputs.length < count ||
-    request.inputs.length > 2
-  ) {
-    throw new Error(
-      relative
-        ? 'StarRTK 需要流动站和基站两路 RTCM3 输入'
-        : 'StarRTK SPP 需要一路流动站 RTCM3 输入',
-    )
+  if (!Array.isArray(request.inputs) || request.inputs.length > 2) {
+    throw new Error('StarRTK-OG 最多支持两路 RTCM3 输入')
   }
-  return request.inputs.slice(0, count)
+  return request.inputs
+}
+
+export function starRtkRealtimeRequiresBase(request: StarRtkOgConfigFields): boolean {
+  return !starRtkIsSinglePoint({
+    ...parseStarRtkOgConfig(request.starRtkConfigContent ?? '', 'realtime'),
+    ...request.starRtkParameters,
+  })
 }
 
 export function buildRtkNaviConfig(
@@ -175,16 +169,15 @@ export function buildRtkNaviConfig(
   baseConfig?: string,
 ): string {
   if (request.engine === 'starrtk') {
-    if (!request.executablePath.trim()) throw new Error('请设置 StarRTK 可执行文件路径')
-    const inputs = starRtkInputStreams(request)
-    if (inputs.some((input) => !input.enabled || input.format !== 'rtcm3' || !input.path.trim())) {
-      throw new Error(
-        inputs.length === 2
-          ? 'StarRTK 需要流动站和基站两路 RTCM3 输入'
-          : 'StarRTK SPP 需要一路流动站 RTCM3 输入',
-      )
+    if (!request.executablePath.trim()) throw new Error('请设置 StarRTK-OG 可执行文件路径')
+    const extension = request.starRtkSolutionFormat === 'nmea' ? '.nmea' : '.pos'
+    if (!outputPath.trim().toLowerCase().endsWith(extension)) {
+      throw new Error(`StarRTK-OG 输出文件扩展名必须为 ${extension}`)
     }
-    return buildStarRtkRealtimeConfig(request, outputPath)
+    starRtkLiveInputArgs(request)
+    starRtkMaxBaseAgeS(request.starRtkMaxBaseAgeS)
+    starRtkReferenceArgs(request.starRtkReference)
+    return buildStarRtkRealtimeConfig(request)
   }
   if (request.engine !== undefined && request.engine !== 'rtkrcv')
     throw new Error('实时解算引擎无效')
@@ -308,58 +301,78 @@ export function buildRtkNaviConfig(
   return `${lines.join('\n')}\n`
 }
 
-const STAR_RTK_STREAM_TYPES: Record<RtkNaviStreamType, string> = {
-  serial: 'serial',
-  file: 'file',
-  tcpsvr: 'tcp_server',
-  tcpcli: 'tcp_client',
-  ntripcli: 'ntrip_client',
+export function buildStarRtkRealtimeConfig(request: RtkNaviSettings): string {
+  return mergeStarRtkOgConfig(request.starRtkConfigContent ?? '', {
+    ...request.starRtkParameters,
+    'out-solformat': request.starRtkSolutionFormat === 'nmea' ? 'nmea' : 'llh',
+  }, 'realtime')
 }
 
-export function buildStarRtkRealtimeConfig(
+function starRtkStreamSource(input: RtkNaviInputStream): string {
+  if (!input?.enabled || input.format !== 'rtcm3') {
+    throw new Error('StarRTK-OG 需要流动站和基站两路 RTCM3 输入')
+  }
+  const value = safeValue(input.path, 'RTCM3 输入路径').trim()
+  if (!value) throw new Error('RTCM3 输入路径为空')
+  if (input.type === 'file') {
+    if (input.timeTag || input.replaySpeed !== 1 || value.includes('::')) {
+      throw new Error('StarRTK-OG 原生回放不支持 ::T 或倍速')
+    }
+    return value
+  }
+  if (input.type === 'tcpcli') return value.startsWith('tcp://') ? value : `tcp://${value}`
+  if (input.type === 'serial') {
+    if (value.startsWith('serial://')) return value
+    const legacy = value.match(/^([^:]+):(\d+)(?::8:n:1:off)?$/i)
+    return legacy ? `serial://${legacy[1]}@${legacy[2]}` : `serial://${value}`
+  }
+  throw new Error('StarRTK-OG 仅支持文件、TCP 客户端和串口输入')
+}
+
+function starRtkLiveInputArgs(request: RtkNaviSettings): string[] {
+  const inputs = starRtkInputStreams(request)
+  const runtime = readStarRtkOgRuntimeOptions(request.starRtkConfigContent ?? '', 'realtime')
+  const flags = starRtkRealtimeRequiresBase(request) ? ['--rover', '--base'] : ['--rover']
+  return flags.flatMap((flag, index) => {
+    const input = inputs[index]
+    if (input?.enabled && input.path.trim()) return [flag, starRtkStreamSource(input)]
+    const prefix = `inpstr${index + 1}`
+    const type = runtime[`${prefix}-type`]
+    if (type && type !== 'off' && type !== '0' && runtime[`${prefix}-path`]?.trim()) return []
+    throw new Error(`StarRTK-OG 需要${index === 0 ? '流动站' : '基站'} RTCM3 输入`)
+  })
+}
+
+export function buildStarRtkRtcmArgs(
   request: RtkNaviSettings,
-  outputPath = request.outputPath,
-  layout: StarRtkConfigLayout = 'flat',
-): string {
-  const [rover, base] = starRtkInputStreams(request)
-  const stream = (input: RtkNaviInputStream | undefined): StarRtkStream | undefined => {
-    if (!input?.path.trim()) return undefined
-    if (!Object.hasOwn(STAR_RTK_STREAM_TYPES, input.type)) throw new Error('StarRTK 输入流类型无效')
-    return { type: STAR_RTK_STREAM_TYPES[input.type], path: buildRtkNaviStreamPath(input) }
-  }
-  return stringifyStarRtkConfig(
-    {
-      processing: starRtkProcessing(request.starRtkProcessing),
-      realtime: {
-        ...starRtkTiming(request.starRtkTiming),
-        rover: stream(rover),
-        base: stream(base),
-        solution_file: outputPath.trim() || undefined,
-        solution_format: starRtkSolutionFormat(request.starRtkSolutionFormat) ?? 'pos',
-      },
-    },
-    layout,
-  )
+  configPath: string,
+  outputPath: string,
+): string[] {
+  return [
+    'rtcm',
+    ...starRtkLiveInputArgs(request),
+    '-k',
+    configPath,
+    '-o',
+    outputPath,
+    ...(request.starRtkMaxBaseAgeS === undefined ? [] : [
+      '--max-base-age', String(starRtkMaxBaseAgeS(request.starRtkMaxBaseAgeS)),
+    ]),
+    ...starRtkReferenceArgs(request.starRtkReference),
+  ]
 }
 
-export function inputFromStarRtkStream(stream: StarRtkStream): RtkNaviInputStream {
-  const type = (Object.keys(STAR_RTK_STREAM_TYPES) as RtkNaviStreamType[]).find(
-    (key) => STAR_RTK_STREAM_TYPES[key] === stream.type,
-  )
-  if (!type) throw new Error(`Nav-Tools 不支持 StarRTK 流类型 ${stream.type}`)
-  const input = createInput(type, true)
-  if (type !== 'file') return { ...input, path: stream.path }
-  const [path, ...flags] = stream.path.split('::')
-  if (flags.some((flag) => flag !== 'T' && !/^x\d+(?:\.\d+)?$/.test(flag))) {
-    throw new Error('RTCM3 回放文件支持 ::T 和 ::x 倍速选项')
+function starRtkReferenceArgs(reference: RtkNaviSettings['starRtkReference']): string[] {
+  if (!reference) return []
+  const { week, secondsOfWeek } = reference
+  if (
+    typeof week !== 'number' || !Number.isInteger(week) || week < 0 || week > 10000 ||
+    typeof secondsOfWeek !== 'number' || !Number.isFinite(secondsOfWeek) ||
+    secondsOfWeek < 0 || secondsOfWeek >= 604800
+  ) {
+    throw new Error('StarRTK-OG 回放参考时间需要有效的 GPS 周和周内秒')
   }
-  const speed = flags.find((flag) => flag.startsWith('x'))
-  return {
-    ...input,
-    path,
-    timeTag: flags.includes('T'),
-    replaySpeed: speed ? Number(speed.slice(1)) : 1,
-  }
+  return ['--reference', String(week), String(secondsOfWeek)]
 }
 
 export function parseRtkNaviSolutionRecord(record: string): RtkNaviSolution | null {
@@ -372,7 +385,12 @@ export function parseRtkNaviSolutionRecord(record: string): RtkNaviSolution | nu
     return null
   }
   const fields = record.trim().split(/\s+/)
-  if (fields.length < 7 || !/^\d{4}\/\d{2}\/\d{2}$/.test(fields[0])) return null
+  if (fields.length < 7) return null
+  const time = /^\d{4}\/\d{2}\/\d{2}$/.test(fields[0])
+    ? `${fields[0]} ${fields[1]}`
+    // StarRTK-OG's realtime POS writer uses GPS week and seconds of week.
+    : /^\d+$/.test(fields[0]) ? towToCalendarTime(Number(fields[0]), Number(fields[1])) : null
+  if (!time) return null
   const latitude = Number(fields[2])
   const longitude = Number(fields[3])
   const height = Number(fields[4])
@@ -387,7 +405,7 @@ export function parseRtkNaviSolutionRecord(record: string): RtkNaviSolution | nu
     return null
   }
   return {
-    time: `${fields[0]} ${fields[1]}`,
+    time,
     latitude,
     longitude,
     height,

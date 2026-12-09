@@ -15,8 +15,8 @@ import {
   type RtkNaviStartRequest,
 } from '../../src/core/gnsslib/RtkNavi'
 import { parseRtkPostConfig } from '../../src/core/gnsslib/RtkPostConfig'
-import { defaultStarRtkProcessing, parseStarRtkConfig } from '../../src/core/gnsslib/StarRtkConfig'
 import { calculateNmeaChecksum } from '../../src/core/data/NmeaStreamParser'
+import { parseStarRtkOgConfig } from '../../src/core/gnsslib/StarRtkOgConfig'
 
 const directories: string[] = []
 
@@ -36,73 +36,57 @@ afterEach(async () => {
 })
 
 describe('RtkNaviService', () => {
-  it('starts StarRTK with a YAML file and streams its POS records', async () => {
+  it('passes scoped OG parameters to YAML for the rtcm command', async () => {
     const { workspace, request } = await createFixture()
     const base = path.join(workspace, 'base.rtcm3')
-    const rover = request.inputs[0].path
-    await Promise.all(
-      [base, `${base}.tag`, `${rover}.tag`].map((file) => writeFile(file, 'fixture')),
-    )
+    await writeFile(base, 'fixture')
     request.engine = 'starrtk'
-    request.inputs = [rover, base].map((path) => ({
+    request.starRtkConfigContent = 'postprocess:\n  positioning: { pos1-posmode: static }\n'
+    request.starRtkParameters = parseStarRtkOgConfig('pos1-posopt5: "on"\npos2-gloarmode: "off"\n', 'realtime')
+    request.starRtkMaxBaseAgeS = 0.75
+    request.inputs = [request.inputs[0].path, base].map((streamPath) => ({
       enabled: true,
       type: 'file',
       format: 'rtcm3',
-      path,
-      timeTag: true,
-      replaySpeed: 10,
+      path: streamPath,
+      timeTag: false,
+      replaySpeed: 1,
     }))
-    request.starRtkProcessing = { ...defaultStarRtkProcessing(), single_epoch: true }
-    request.starRtkTiming = { cycle_ms: 20, max_base_age_s: 0.5 }
     const child = fakeChild()
     const spawnMock = vi.fn().mockReturnValue(child)
     const sender = fakeSender()
     const service = new RtkNaviService(workspace, spawnMock as unknown as typeof spawn)
     try {
-      await expect(service.start(sender, request)).resolves.toMatchObject({ state: 'running' })
+      await service.start(sender, request)
       const [, args] = spawnMock.mock.calls[0]
-      expect(args.slice(0, 2)).toEqual(['realtime', '--config'])
-      const config = parseStarRtkConfig(await readFile(args[2], 'utf8'))
-      expect(config).toMatchObject({
-        processing: { single_epoch: true },
-        realtime: {
-          rover: { type: 'file', path: `${rover}::T::x10` },
-          base: { type: 'file', path: `${base}::T::x10` },
-          cycle_ms: 20,
-          max_base_age_s: 0.5,
-          solution_format: 'pos',
-        },
+      expect(args).toEqual([
+        'rtcm', '--rover', request.inputs[0].path, '--base', base,
+        '-k', args[6], '-o', request.outputPath, '--max-base-age', '0.75',
+      ])
+      const config = await readFile(args[6], 'utf8')
+      expect(path.extname(args[6])).toBe('.yaml')
+      expect(parseStarRtkOgConfig(config, 'realtime')).toMatchObject({
+        'pos2-gloarmode': 'off', 'pos1-posopt5': 'on',
       })
+      expect(parseStarRtkOgConfig(config, 'postprocess')['pos1-posmode']).toBe('static')
       await writeFile(request.outputPath, '2023/05/15 09:16:19.000 31.0 121.0 10.0 1 12\n')
-      await vi.waitFor(() => {
-        expect(sender.send).toHaveBeenCalledWith(
-          'rtknavi-solution',
-          expect.objectContaining({ epochs: 1 }),
-        )
-      })
+      await vi.waitFor(() => expect(sender.send).toHaveBeenCalledWith(
+        'rtknavi-solution',
+        expect.objectContaining({ epochs: 1 }),
+      ))
     } finally {
       await service.stop(sender.id)
     }
   })
 
-  it('starts StarRTK SPP with only the rover and ignores a saved base input', async () => {
+  it('requires both RTCM3 streams for StarRTK-OG RTK', async () => {
     const { workspace, request } = await createFixture()
     request.engine = 'starrtk'
-    request.starRtkProcessing = { ...defaultStarRtkProcessing(), positioning_mode: 'spp' }
-    const rover = { ...request.inputs[0], timeTag: false }
-    request.inputs = [rover, { ...rover, path: path.join(workspace, 'missing-base.rtcm3') }]
-    const spawnMock = vi.fn().mockReturnValue(fakeChild())
-    const sender = fakeSender()
+    request.inputs = [{ ...request.inputs[0], timeTag: false, replaySpeed: 1 }]
+    const spawnMock = vi.fn()
     const service = new RtkNaviService(workspace, spawnMock as unknown as typeof spawn)
-    try {
-      await expect(service.start(sender, request)).resolves.toMatchObject({ state: 'running' })
-      const config = parseStarRtkConfig(await readFile(spawnMock.mock.calls[0][1][2], 'utf8'))
-      expect(config.processing.positioning_mode).toBe('spp')
-      expect(config.realtime?.rover).toEqual({ type: 'file', path: rover.path })
-      expect(config.realtime?.base).toBeUndefined()
-    } finally {
-      await service.stop(sender.id)
-    }
+    await expect(service.start(fakeSender(), request)).rejects.toThrow(/StarRTK-OG.*RTCM3/)
+    expect(spawnMock).not.toHaveBeenCalled()
   })
 
   it('keeps StarRTK NMEA sentences together across reads and drains the final epoch', async () => {
@@ -125,11 +109,10 @@ describe('RtkNaviService', () => {
       const status = await service.start(sender, request)
       expect(status.solutionFormat).toBe('nmea')
       expect(status.outputPath).toBe(path.join(workspace, 'results', 'run-1.nmea'))
-      const config = parseStarRtkConfig(await readFile(spawnMock.mock.calls[0][1][2], 'utf8'))
-      expect(config.realtime).toMatchObject({
-        solution_file: status.outputPath,
-        solution_format: 'nmea',
-      })
+      const [, args] = spawnMock.mock.calls[0]
+      expect(args[args.indexOf('-o') + 1]).toBe(status.outputPath)
+      const config = parseStarRtkOgConfig(await readFile(args[args.indexOf('-k') + 1], 'utf8'), 'realtime')
+      expect(config['out-solformat']).toBe('nmea')
 
       const sentence = (body: string) => `${body}*${calculateNmeaChecksum(body)}`
       const record = (clock: string, date: string, quality: number) => [

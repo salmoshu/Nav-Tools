@@ -247,12 +247,19 @@ const globalDevice = ref<{
   dataBits?: number
   stopBits?: number
   parity?: string
+  rts?: boolean
+  dtr?: boolean
   protocol?: NetworkProtocol
   host?: string
   port?: number
   connecting?: boolean
   connected: null | boolean
 }>({ connected: null })
+const fileInputLoading = ref(false)
+let workspaceDataGeneration = 0
+let pendingSerialOpen: Promise<string> | undefined
+let pendingDeviceClose: Promise<void> | undefined
+let serialOpenAttempt = 0
 
 watch(
   () => globalDevice.value.type,
@@ -260,7 +267,7 @@ watch(
   { flush: 'sync' },
 )
 
-watch(fileReplaySpeed, (speed) => fileTimeline.setPlaybackSpeed(speed))
+watch(fileReplaySpeed, (speed) => fileTimeline.setPlaybackSpeed(speed), { immediate: true })
 watch(fileTimeline.playing, (playing) => {
   if (globalDevice.value.type === 'file' && fileTimeline.active.value) {
     globalDevice.value.connected = playing
@@ -424,9 +431,7 @@ function clearStreamProbeTimer(): void {
   if (streamProbeTimer !== undefined) clearTimeout(streamProbeTimer)
   streamProbeTimer = undefined
 }
-function beginStreamDetection(source: 'serial' | 'network'): void {
-  const previous = detectedFormats[source]
-  let resumed = false
+function resetStreamDetection(): void {
   clearStreamProbeTimer()
   streamProbe = []
   streamProbeLength = 0
@@ -441,6 +446,12 @@ function beginStreamDetection(source: 'serial' | 'network'): void {
   previousSpp?.close()
   streamRtcm = undefined
   streamRtcmMessages = undefined
+}
+
+function beginStreamDetection(source: 'serial' | 'network'): void {
+  const previous = detectedFormats[source]
+  let resumed = false
+  resetStreamDetection()
   if (dataSourceSettings[source].format === 'auto' && previous && (previous.format === 'nmea' || previous.format === 'rtklib-pos')) {
     const context = liveGnssContext()
     if (context && gnssLiveHistory.matches(context.key)) {
@@ -606,8 +617,8 @@ function currentSerialOptions(): SerialPortOptions | undefined {
     dataBits: device.dataBits as SerialDataBits,
     stopBits: device.stopBits as SerialStopBits,
     parity: device.parity as SerialParity,
-    rts: dataSourceSettings.serial.rts,
-    dtr: dataSourceSettings.serial.dtr,
+    rts: device.rts ?? dataSourceSettings.serial.rts,
+    dtr: device.dtr ?? dataSourceSettings.serial.dtr,
   }
 }
 
@@ -658,7 +669,7 @@ function scheduleNetworkReconnect(): void {
 let networkOpenAttempt = 0
 
 function cancelNetworkConnect(): void {
-  if (globalDevice.value.connecting !== true) return
+  if (globalDevice.value.type !== 'network' || globalDevice.value.connecting !== true) return
   networkConnectCancelled = true
   networkOpenAttempt++
   globalDevice.value.connecting = false
@@ -685,14 +696,6 @@ function openNetworkDevice(): void {
       globalDevice.value.connecting = false
       globalDevice.value.connected = true
       activeDataTransport.activate('network')
-      const action =
-        options.protocol === 'tcp' ? t('data.netConnectSuccess') : t('data.netListenSuccess')
-      ElMessage({
-        message: `${options.protocol.toUpperCase()} ${options.host}:${options.port} ${action}`,
-        type: 'success',
-        placement: 'bottom-right',
-        offset: 50,
-      })
     })
     .catch((error) => {
       if (attempt !== networkOpenAttempt) return
@@ -842,24 +845,11 @@ filePlaybackService.onStatus((status) => {
     clearGnssData()
     clearFlowData()
     clearFlowConsole()
-    ElMessage({
-      message: t('data.tsPlayStarted'),
-      type: 'success',
-      placement: 'bottom-right',
-      offset: 50,
-    })
     return
   }
 
   globalDevice.value.connected = false
-  if (status.state === 'completed') {
-    ElMessage({
-      message: t('data.tsPlayCompleted'),
-      type: 'success',
-      placement: 'bottom-right',
-      offset: 50,
-    })
-  } else if (status.state === 'error') {
+  if (status.state === 'error') {
     ElMessage({
       message: t('data.tsPlayFailed', { message: status.message ?? t('data.unknownError') }),
       type: 'error',
@@ -968,10 +958,10 @@ type GnssTimelineReader = (
 async function loadGnssTimelineSource(
   timelineMode: FileTimelineMode,
   readSource: GnssTimelineReader,
-  notify = true,
   parser?: 'nmea' | 'rtklib-pos',
   textMessages = true,
 ): Promise<void> {
+  const generation = workspaceDataGeneration
   gnssLiveHistory.discard()
   const streamPlot = isWindowActive('plot')
   const configuredParser = activeDataParser.value
@@ -985,7 +975,7 @@ async function loadGnssTimelineSource(
     if (textMessages) addFileReplayData(text)
   }
   const appendChunk = (chunk: string, observations?: SppObservations) => {
-    if (!chunk) return
+    if (!chunk || generation !== workspaceDataGeneration) return
     if (autoDetectParser && !parserOverride) {
       pendingDetectionText += chunk
       const detected = detectGnssTextParser(pendingDetectionText)
@@ -1014,7 +1004,10 @@ async function loadGnssTimelineSource(
   beginGnssBulkImport()
 
   try {
-    await readSource(appendChunk, fileTimeline.updateIndexingProgress)
+    await readSource(appendChunk, (progress) => {
+      if (generation === workspaceDataGeneration) fileTimeline.updateIndexingProgress(progress)
+    })
+    if (generation !== workspaceDataGeneration) return
     if (pendingDetectionText) {
       parserOverride = detectGnssTextParser(pendingDetectionText) ?? fallbackParser
       dataSourceSettings.file.parser = parserOverride
@@ -1029,9 +1022,14 @@ async function loadGnssTimelineSource(
       rebuildDeviationFromPositionHistory()
     }
     prepareTimelineProjection(timelineMode)
+  } catch (error) {
+    if (generation !== workspaceDataGeneration) return
+    throw error
   } finally {
-    if (textMessages) endFileReplayMessages()
-    endGnssBulkImport()
+    if (generation === workspaceDataGeneration) {
+      if (textMessages) endFileReplayMessages()
+      endGnssBulkImport()
+    }
   }
 
   const attached = fileTimeline.attachTimeline(statusEpochHistory.value, {
@@ -1041,15 +1039,6 @@ async function loadGnssTimelineSource(
     applyEpoch: applyTimelineEpoch,
   })
   if (!attached) throw new Error(t('data.noGnssEpochs'))
-
-  if (notify) {
-    ElMessage({
-      message: timelineMode === 'replay' ? t('data.tsPlayStarted') : t('data.dataLoadSuccess'),
-      type: 'success',
-      placement: 'bottom-right',
-      offset: 50,
-    })
-  }
 }
 
 async function streamFileContent(
@@ -1102,12 +1091,10 @@ async function loadGnssTimelineFile(file: File, timelineMode: FileTimelineMode):
 async function loadGnssTimelinePath(
   path: string,
   timelineMode: FileTimelineMode,
-  notify = true,
 ): Promise<void> {
   await loadGnssTimelineSource(
     timelineMode,
     (onChunk, onProgress) => textFileStreamService.read(path, { onChunk, onProgress }),
-    notify,
   )
 }
 
@@ -1118,8 +1105,9 @@ async function loadGnssTimelinePath(
  */
 async function loadTextTimelineSource(
   readSource: GnssTimelineReader,
-  options: { projectFlow?: boolean; notify?: boolean } = {},
+  options: { projectFlow?: boolean } = {},
 ): Promise<void> {
+  const generation = workspaceDataGeneration
   fileTimeline.beginIndexing()
   globalDevice.value.connected = false
   clearFlowData()
@@ -1129,8 +1117,11 @@ async function loadTextTimelineSource(
   try {
     const chunks: string[] = []
     await readSource((chunk) => {
-      if (chunk) chunks.push(chunk)
-    }, fileTimeline.updateIndexingProgress)
+      if (chunk && generation === workspaceDataGeneration) chunks.push(chunk)
+    }, (progress) => {
+      if (generation === workspaceDataGeneration) fileTimeline.updateIndexingProgress(progress)
+    })
+    if (generation !== workspaceDataGeneration) return
     const content = chunks.join('')
 
     const isCsv = activeDataParser.value === 'csv'
@@ -1181,16 +1172,8 @@ async function loadTextTimelineSource(
       applyEpoch,
     })
     if (!attached) throw new Error(t('data.noTextRecords'))
-
-    if (options.notify !== false) {
-      ElMessage({
-        message: t('data.tsPlayStarted'),
-        type: 'success',
-        placement: 'bottom-right',
-        offset: 50,
-      })
-    }
   } catch (error) {
+    if (generation !== workspaceDataGeneration) return
     setFileReplayElapsedResolver(null)
     endFileReplayMessages()
     throw error
@@ -1215,6 +1198,7 @@ function isTimeTagMissingError(error: unknown): boolean {
 }
 
 function startTimestampPlayback(path: string): void {
+  const generation = workspaceDataGeneration
   if (isGnssSolutionParser(activeDataParser.value)) {
     const loadTimeline =
       selectedFile.value && selectedFilePath.value === path
@@ -1235,6 +1219,7 @@ function startTimestampPlayback(path: string): void {
 
     void filePlaybackService.stop()
     void loadTimeline.catch((error) => {
+      if (generation !== workspaceDataGeneration) return
       fileTimeline.clearTimeline()
       clearGnssData()
       globalDevice.value.connected = false
@@ -1263,12 +1248,14 @@ function startTimestampPlayback(path: string): void {
       filePositionBytes: filePositionBytes.value,
     })
     .catch((error) => {
+      if (generation !== workspaceDataGeneration) return
       // 纯文本文件没有伴生 .tag：回落为样本时钟回放（虚拟时间轴），
       // 其余 time-tag 错误维持原失败提示。
       if (isTimeTagMissingError(error)) {
         const textTimeline = loadTextTimeline(path)
         if (textTimeline) {
           void textTimeline.catch((fallbackError) => {
+            if (generation !== workspaceDataGeneration) return
             fileTimeline.clearTimeline()
             if (globalDevice.value.type === 'file' && globalDevice.value.path === path) {
               globalDevice.value.connected = false
@@ -1312,7 +1299,6 @@ export function useDevice() {
   // 对话框状态
   const showInputDialog = ref(false)
   const activeTab = ref<'serial' | 'file' | 'network'>(dataSourceSettings.activeSource)
-  const fileInputLoading = ref(false)
   const recentInputFilesStore = new RecentInputFiles(new JsonStorage(localStorage))
   let dataSourceSnapshot: typeof dataSourceSettings | undefined
   let dataSourceChangesCommitted = false
@@ -1378,14 +1364,15 @@ export function useDevice() {
   let fileProbeBytes = new Uint8Array()
   const detectSelectedFile = async (file?: File, path = filePath.value): Promise<FormatDetection | undefined> => {
     const revision = ++fileDetectionRevision
+    const generation = workspaceDataGeneration
     try {
       const bytes = file ? new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer())
         : window.electronAPI?.dataFormatReadHead ? new Uint8Array(await window.electronAPI.dataFormatReadHead(path)) : new Uint8Array()
       const result = inspectFormat(bytes, file?.name ?? path, dataSourceSettings.file.format)
-      if (revision === fileDetectionRevision) { detectedFormats.file = result; formatAttempted.file = true; fileProbeBytes = bytes }
+      if (generation === workspaceDataGeneration && revision === fileDetectionRevision) { detectedFormats.file = result; formatAttempted.file = true; fileProbeBytes = bytes }
       return result
     } catch {
-      if (revision === fileDetectionRevision) { detectedFormats.file = undefined; formatAttempted.file = true; fileProbeBytes = new Uint8Array() }
+      if (generation === workspaceDataGeneration && revision === fileDetectionRevision) { detectedFormats.file = undefined; formatAttempted.file = true; fileProbeBytes = new Uint8Array() }
       return undefined
     }
   }
@@ -1471,6 +1458,7 @@ export function useDevice() {
     timelineMode: FileTimelineMode,
   ): Promise<void> => {
     if (fileInputLoading.value) return
+    const generation = workspaceDataGeneration
     fileInputLoading.value = true
     const captureTimeS = filePath.value === path ? Date.parse(rtcmSppCaptureTime.value) / 1000 : NaN
     const [primary = path, ...companions] = inputs
@@ -1481,10 +1469,12 @@ export function useDevice() {
     try {
       if (globalDevice.value.type === 'serial' || globalDevice.value.type === 'network')
         await closeCurrDevice()
+      if (generation !== workspaceDataGeneration) return
       const ending = sppStream
       sppStream = undefined
       ending?.close()
       await filePlaybackService.stop()
+      if (generation !== workspaceDataGeneration) return
       dataSourceSettings.activeSource = 'file'
       globalDevice.value = { type: 'file', path, connected: false }
       filePath.value = path
@@ -1509,19 +1499,22 @@ export function useDevice() {
               },
               onChunk,
               onProgress,
-              rawMessages ? (bytes) => addRtcmMessages(rawMessages.push(bytes)) : undefined,
+              rawMessages ? (bytes) => {
+                if (generation === workspaceDataGeneration) addRtcmMessages(rawMessages.push(bytes))
+              } : undefined,
             )
             if (!result.epochs) throw new Error(t('data.sppNoObservations'))
             fixes = result.fixes
             sizeBytes = result.sizeBytes
           } finally {
-            if (rawMessages) addRtcmMessages(rawMessages.finish())
+            if (rawMessages && generation === workspaceDataGeneration)
+              addRtcmMessages(rawMessages.finish())
           }
         },
-        false,
         'nmea',
         false,
       )
+      if (generation !== workspaceDataGeneration) return
       if (fixes) ElMessage.success(t('data.sppFileSolved', { count: fixes }))
       else ElMessage.warning(t('data.sppFileNoFix'))
       recentInputFilesStore.record({
@@ -1533,12 +1526,13 @@ export function useDevice() {
         sizeBytes,
       })
     } catch (error) {
+      if (generation !== workspaceDataGeneration) return
       fileTimeline.clearTimeline()
       ElMessage.error(t('data.dataLoadFailed', {
         error: error instanceof Error ? error.message : String(error),
       }))
     } finally {
-      fileInputLoading.value = false
+      if (generation === workspaceDataGeneration) fileInputLoading.value = false
     }
   }
 
@@ -1547,6 +1541,7 @@ export function useDevice() {
     event.preventDefault()
     event.stopPropagation()
     isDragOver.value = false
+    const generation = workspaceDataGeneration
 
     if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length > 0) {
       const files = Array.from(event.dataTransfer.files)
@@ -1556,6 +1551,17 @@ export function useDevice() {
         const detected = inspectFormat(bytes, file.name, mode)
         return { file, bytes, detected, format: mode === 'auto' ? (detected?.candidate || detected?.disabled ? 'raw' : detected?.format ?? 'raw') : mode }
       }))
+      if (generation !== workspaceDataGeneration) return
+      if (globalDevice.value.type === 'serial' || globalDevice.value.type === 'network') {
+        try {
+          await closeCurrDevice()
+        } catch (error) {
+          if (generation === workspaceDataGeneration)
+            ElMessage.error(error instanceof Error ? error.message : String(error))
+          return
+        }
+        if (generation !== workspaceDataGeneration) return
+      }
       const sppIndex = sppSelectionIndex(files.map((file) => file.name), inspected.map((item) => item.format))
       if (sppIndex >= 0) {
         const primary = files[sppIndex]
@@ -1579,6 +1585,7 @@ export function useDevice() {
       }
 
       for (const item of inspected) {
+        if (generation !== workspaceDataGeneration) return
         const { file, bytes, detected, format } = item
         try {
           detectedFormats.file = detected
@@ -1591,20 +1598,8 @@ export function useDevice() {
             // 分片随首个 .mcap 一起批量加载，其余分片跳过
             if (file !== mcapFiles[0]) continue
             const ok = await mcapPlayer.loadFromFiles(mcapFiles)
-            if (ok) {
-              // 拖入单个分片可能已自动展开为整族,以实际加载的分片数为准
-              const partCount = mcapPlayer.fileInfo.value?.partCount ?? mcapFiles.length
-              ElMessage({
-                message:
-                  partCount > 1
-                    ? t('app.toolbar.mcapLoadedParts', { count: partCount })
-                    : t('app.toolbar.mcapLoaded', { name: file.name }),
-                type: 'success',
-                placement: 'bottom-right',
-                offset: 50,
-              })
-              continue
-            }
+            if (generation !== workspaceDataGeneration) return
+            if (ok) continue
             if (mcapPlayer.status.value === 'error') {
               throw new Error(mcapPlayer.errorText.value)
             }
@@ -1621,20 +1616,8 @@ export function useDevice() {
             dataSourceSettings.activeSource = 'file'
             saveDataSourceSettings()
             const ok = await gnssRaw.loadFromFiles(gnssRawFiles, format === 'rtcm3' ? 'rtcm' : 'rnx')
-            if (ok) {
-              ElMessage({
-                message: t(
-                  format === 'rtcm3' && gnssRawFiles.length === 1
-                    ? 'app.toolbar.rtcmLoaded'
-                    : 'app.toolbar.rnxLoaded',
-                  { name: file.name, count: gnssRawFiles.length },
-                ),
-                type: 'success',
-                placement: 'bottom-right',
-                offset: 50,
-              })
-              continue
-            }
+            if (generation !== workspaceDataGeneration) return
+            if (ok) continue
             throw new Error(gnssRaw.errorText.value)
           }
           if (format !== 'raw' || !bytes.some((byte) => byte === 0 || byte < 9 || (byte > 13 && byte < 32))) {
@@ -1660,6 +1643,7 @@ export function useDevice() {
               isGnssSolutionParser(activeDataParser.value)
             ) {
               await filePlaybackService.stop()
+              if (generation !== workspaceDataGeneration) return
               await loadGnssTimelineFile(file, 'loaded')
               break
             }
@@ -1670,6 +1654,7 @@ export function useDevice() {
             ElMessage.warning(detected?.disabled ? t('data.formatDisabled', { format: FORMAT_LABELS[detected.format] }) : t('data.formatBinaryPreview'))
           }
         } catch (error) {
+          if (generation !== workspaceDataGeneration) return
           if (
             activeDataModes.value.includes('gnss') ||
             isGnssSolutionParser(activeDataParser.value)
@@ -1690,21 +1675,16 @@ export function useDevice() {
 
   // 处理文本文件
   const handleTextFile = (file: File): Promise<void> => {
+    const generation = workspaceDataGeneration
     return new Promise((resolve, reject) => {
       const reader = new FileReader()
 
       reader.onload = (e) => {
+        if (generation !== workspaceDataGeneration) return resolve()
         try {
           const content = e.target?.result as string
 
-          if (loadTextIntoActiveWindows(content)) {
-            ElMessage({
-              message: t('data.fileImportSuccess', { name: file.name }),
-              type: 'success',
-              placement: 'bottom-right',
-              offset: 50,
-            })
-          } else {
+          if (!loadTextIntoActiveWindows(content)) {
             emitter.emit('file-imported', { type: 'text', data: content, filename: file.name })
           }
           resolve()
@@ -1773,24 +1753,29 @@ export function useDevice() {
    * 处理串口配置提交
    * @returns 串口命令字符串
    */
-  const handleSerialSubmit = (): string => {
+  const handleSerialSubmit = async (generation: number): Promise<string> => {
     const friendlyName = serialPort.value
     const baudRate = serialBaudRate.value
     const dataBits = serialDataBits.value
     const stopBits = serialStopBits.value
     const parity = serialParity.value
+    const rts = serialRts.value
+    const dtr = serialDtr.value
 
     if (!friendlyName || !baudRate || !dataBits || !stopBits || !parity) return ''
 
     const port = extractSerialPortPath(friendlyName)
-
-    if (globalDevice.value.connected === true) {
-      if (globalDevice.value.path === port) {
-        return port
-      } else {
-        closeCurrDevice()
-      }
+    if (!port) return ''
+    if (globalDevice.value.type === 'serial' && globalDevice.value.connected === true) {
+      const device = globalDevice.value
+      if (
+        device.path === port && device.baudRate === Number(baudRate) &&
+        device.dataBits === Number(dataBits) && device.stopBits === Number(stopBits) &&
+        device.parity === parity && device.rts === rts && device.dtr === dtr
+      ) return port
     }
+    await closeCurrDevice()
+    if (generation !== workspaceDataGeneration) return ''
 
     // 设置全局设备信息
     fileTimeline.clearTimeline()
@@ -1801,6 +1786,8 @@ export function useDevice() {
       dataBits: Number(dataBits),
       stopBits: Number(stopBits),
       parity: parity,
+      rts,
+      dtr,
       connected: false,
     }
 
@@ -1816,7 +1803,7 @@ export function useDevice() {
    * 处理网络配置提交
    * @returns 网络命令字符串
    */
-  const handleNetworkSubmit = (): string => {
+  const handleNetworkSubmit = async (generation: number): Promise<string> => {
     const options: NetworkConnectionOptions = {
       protocol: networkProtocol.value,
       host: networkIp.value.trim(),
@@ -1833,6 +1820,8 @@ export function useDevice() {
       return ''
     }
 
+    await closeCurrDevice()
+    if (generation !== workspaceDataGeneration) return ''
     fileTimeline.clearTimeline()
     globalDevice.value = {
       type: 'network',
@@ -1861,6 +1850,7 @@ export function useDevice() {
   // 文件输入统一选择文本文件或同一会话的 MCAP 分片，确认时按扩展名分发。
   // 使用带 scope 记忆的原生对话框: 数据接入的上次目录独立于其它模块记忆。
   const selectTargetFile = async () => {
+    const generation = workspaceDataGeneration
     const solutionParserSelected = dataSourceSettings.file.format !== 'auto' && isGnssSolutionParser(dataSourceSettings.file.parser)
     const acceptGnssText = activeDataModes.value.includes('gnss') || solutionParserSelected
     // Web 构建没有原生对话框：退回隐藏的 input[type=file]，选择语义保持一致。
@@ -1937,8 +1927,9 @@ export function useDevice() {
           ],
       multi: !solutionParserSelected || useRtcmSppHere(),
     })) as string[] | null
-    if (!paths || paths.length === 0) return
+    if (generation !== workspaceDataGeneration || !paths || paths.length === 0) return
     const kinds = await detectSelectionKinds([], paths)
+    if (generation !== workspaceDataGeneration) return
     const allMcap = kinds.every((kind) => kind === 'mcap')
     const allRnx = kinds.every((kind) => kind === 'rinex')
     const sppIndex = sppSelectionIndex(paths, kinds)
@@ -1956,6 +1947,7 @@ export function useDevice() {
   // 添加一个响应式变量来存储选择的文件对象
   // 重构handleFileSubmit函数，负责读取文件内容并初始化数据
   const handleFileSubmit = (): string => {
+    const generation = workspaceDataGeneration
     const fileCmd = filePath.value.trim()
 
     if (!fileCmd) {
@@ -2008,6 +2000,7 @@ export function useDevice() {
       }
 
       void loadTimeline.catch((error) => {
+        if (generation !== workspaceDataGeneration) return
         fileTimeline.clearTimeline()
         clearGnssData()
         ElMessage({
@@ -2027,16 +2020,10 @@ export function useDevice() {
       fileTimeline.clearTimeline()
       const reader = new FileReader()
       reader.onload = (e) => {
+        if (generation !== workspaceDataGeneration) return
         const content = e.target?.result as string
         try {
-          if (loadTextIntoActiveWindows(content)) {
-            ElMessage({
-              message: t('data.dataLoadSuccess'),
-              type: 'success',
-              placement: 'bottom-right',
-              offset: 50,
-            })
-          }
+          loadTextIntoActiveWindows(content)
         } catch (error) {
           ElMessage({
             message: t('data.dataLoadFailed', { error }),
@@ -2048,6 +2035,7 @@ export function useDevice() {
       }
 
       reader.onerror = () => {
+        if (generation !== workspaceDataGeneration) return
         ElMessage({
           message: t('data.fileReadError'),
           type: 'error',
@@ -2068,15 +2056,9 @@ export function useDevice() {
           onProgress: () => undefined,
         })
         .then(() => {
+          if (generation !== workspaceDataGeneration) return
           try {
-            if (loadTextIntoActiveWindows(chunks.join(''))) {
-              ElMessage({
-                message: t('data.dataLoadSuccess'),
-                type: 'success',
-                placement: 'bottom-right',
-                offset: 50,
-              })
-            }
+            loadTextIntoActiveWindows(chunks.join(''))
           } catch (error) {
             ElMessage({
               message: t('data.dataLoadFailed', { error }),
@@ -2087,6 +2069,7 @@ export function useDevice() {
           }
         })
         .catch((error) => {
+          if (generation !== workspaceDataGeneration) return
           ElMessage({
             message: t('data.dataLoadFailed', {
               error: error instanceof Error ? error.message : String(error),
@@ -2110,32 +2093,27 @@ export function useDevice() {
   }
 
   const openCurrDevice = () => {
-    if (globalDevice.value.connected === false) {
+    if (!pendingDeviceClose && globalDevice.value.connected === false) {
       if (globalDevice.value.connecting === true) return
       if (globalDevice.value.type === 'serial') {
         const device = globalDevice.value
         const options = currentSerialOptions()
         if (!options) return
+        const attempt = ++serialOpenAttempt
         globalDevice.value.connecting = true
-        serialService
-          .open(options)
+        const opening = serialService.open(options)
+        pendingSerialOpen = opening
+        void opening
           .then(() => {
-            if (globalDevice.value !== device) return
+            if (attempt !== serialOpenAttempt || globalDevice.value !== device) return
             beginStreamDetection('serial')
             beginLiveGnssHistory()
             globalDevice.value.connecting = false
             globalDevice.value.connected = true
             activeDataTransport.activate('serial')
-
-            ElMessage({
-              message: t('data.serialOpenSuccess', { path: globalDevice.value.path }),
-              type: 'success',
-              placement: 'bottom-right',
-              offset: 50,
-            })
           })
           .catch((error) => {
-            if (globalDevice.value !== device) return
+            if (attempt !== serialOpenAttempt || globalDevice.value !== device) return
             globalDevice.value.connecting = false
             ElMessage({
               message: `${error.message}`,
@@ -2143,6 +2121,9 @@ export function useDevice() {
               placement: 'bottom-right',
               offset: 50,
             })
+          })
+          .finally(() => {
+            if (pendingSerialOpen === opening) pendingSerialOpen = undefined
           })
       } else if (globalDevice.value.type === 'network') {
         openNetworkDevice()
@@ -2153,74 +2134,84 @@ export function useDevice() {
     }
   }
 
-  const removeCurrDevice = () => {
-    if (globalDevice.value.connected !== null) {
-      if (globalDevice.value.type === 'serial') {
-        const device = globalDevice.value
-        const options = currentSerialOptions()
-        if (!options) return
-        serialService.close(options).then(() => {
-          if (globalDevice.value !== device) return
-          finishStreamDetection()
-          activeDataTransport.clear('serial')
-          stopLiveGnssHistory()
-          globalDevice.value = { connected: null }
+  const removeCurrDevice = ({ clearWorkspace = false } = {}): void => {
+    // Capture the old device for native teardown, but stop routing and clear
+    // the workspace now, before any of the incoming application's panels mount.
+    const device = globalDevice.value
+    const closing = closeCurrDevice()
+    if (!clearWorkspace) {
+      if (device.type === 'file') fileTimeline.clearTimeline()
+      void closing
+        .then(() => {
+          if (globalDevice.value === device) globalDevice.value = { connected: null }
         })
-      } else if (globalDevice.value.type === 'network') {
-        const device = globalDevice.value
-        cancelNetworkReconnect()
-        // 移除设备时一并作废在途的连接尝试: 否则循环重连的迟到 open() 一旦成功,
-        // 会在 socket 已被销毁后把 connected 重新置为 true(假「已连接」)
-        networkOpenAttempt++
-        networkService.close().then(() => {
-          if (globalDevice.value !== device) return
-          finishStreamDetection()
-          activeDataTransport.clear('network')
-          stopLiveGnssHistory()
-          globalDevice.value = { connected: null }
-        })
-      } else if (globalDevice.value.type === 'file') {
-        fileTimeline.clearTimeline()
-        filePlaybackService.stop().then(() => {
-          globalDevice.value = { connected: null }
-        })
-      }
+        .catch((error) => ElMessage.error(error instanceof Error ? error.message : String(error)))
+      return
     }
+
+    ++workspaceDataGeneration
+    globalDevice.value = { connected: null }
+    activeDataTransport.clear()
+    resetStreamDetection()
+    gnssLiveHistory.discard()
+    fileTimeline.clearTimeline()
+    clearGnssBuffer()
+    clearGnssData()
+    clearFlowData()
+    clearFlowConsole()
+    gnssRaw.reset()
+    mcapPlayer.reset()
+    fileInputLoading.value = false
+    selectedFiles.value = []
+    selectedPaths.value = []
+    selectedFilePath.value = ''
+    fileProbeBytes = new Uint8Array()
+    for (const source of ['serial', 'network', 'file'] as const) {
+      formatAttempted[source] = false
+      detectedFormats[source] = undefined
+    }
+    if (logRecordingActive.value) void toggleLogRecording()
+    void closing.catch((error) => ElMessage.error(error instanceof Error ? error.message : String(error)))
   }
 
-  const closeCurrDevice = async (): Promise<void> => {
-    if (globalDevice.value.connected === null) return
-    if (globalDevice.value.type === 'serial') {
-      const device = globalDevice.value
+  const closeCurrDevice = (): Promise<void> => {
+    if (pendingDeviceClose) return pendingDeviceClose
+    const device = globalDevice.value
+    let closing: Promise<void>
+    if (device.type === 'serial') {
       const options = currentSerialOptions()
-      if (!options) return
-      await serialService.close(options)
-      if (globalDevice.value !== device) return
-      finishStreamDetection()
-      activeDataTransport.clear('serial')
-      stopLiveGnssHistory()
-      if (globalDevice.value.type) globalDevice.value.connected = false
-      return
-    }
-    if (globalDevice.value.type === 'network') {
-      const device = globalDevice.value
+      if (!options) return Promise.resolve()
+      ++serialOpenAttempt
+      // The port can still be opening when a switch is requested. A close
+      // issued before that completes may do nothing and leave the handle open.
+      closing = pendingSerialOpen
+        ? pendingSerialOpen.catch(() => undefined).then(() => serialService.close(options))
+        : serialService.close(options)
+    } else if (device.type === 'network') {
       cancelNetworkReconnect()
-      // 手动断开同样作废在途尝试, 避免迟到 open() 成功后状态复活为「已连接」
       networkOpenAttempt++
-      await networkService.close()
-      if (globalDevice.value !== device) return
-      finishStreamDetection()
-      activeDataTransport.clear('network')
-      stopLiveGnssHistory()
-      if (globalDevice.value.type === 'network') globalDevice.value.connected = false
-      return
-    }
-    if (globalDevice.value.type === 'file') {
-      globalDevice.value.connected = false
+      closing = device.connecting
+        ? networkService.cancelPending().then(() => networkService.close())
+        : networkService.close()
+    } else if (device.type === 'file') {
+      device.connected = false
       fileTimeline.pause()
-      await filePlaybackService.stop()
-      if (globalDevice.value.type === 'file') globalDevice.value.connected = false
-    }
+      closing = filePlaybackService.stop()
+    } else return Promise.resolve()
+
+    device.connecting = false
+    pendingDeviceClose = closing.then(() => {
+      if (globalDevice.value !== device) return
+      device.connected = false
+      if (device.type === 'serial' || device.type === 'network') {
+        finishStreamDetection()
+        activeDataTransport.clear(device.type)
+        stopLiveGnssHistory()
+      }
+    }).finally(() => {
+      pendingDeviceClose = undefined
+    })
+    return pendingDeviceClose
   }
 
   /**
@@ -2232,6 +2223,7 @@ export function useDevice() {
     loader: 'gnss' | 'text',
     targetAppId?: string,
   ): Promise<boolean> => {
+    const generation = workspaceDataGeneration
     if (!window.ipcRenderer || !file.path) throw new Error(t('app.handoff.loadUnavailable'))
     const format = file.format
     if (!isTextFormat(format)) throw new Error('INVALID_HANDOFF_FORMAT')
@@ -2271,6 +2263,7 @@ export function useDevice() {
 
     const restorePreviousSource = async (): Promise<void> => {
       await filePlaybackService.stop().catch(() => undefined)
+      if (generation !== workspaceDataGeneration) return
       fileTimeline.clearTimeline()
       clearGnssData()
       clearFlowData()
@@ -2295,14 +2288,16 @@ export function useDevice() {
         const reader: GnssTimelineReader = (onChunk, onProgress) =>
           textFileStreamService.read(previousDevice.path!, { onChunk, onProgress })
         if (isGnssSolutionParser(activeDataParser.value)) {
-          await loadGnssTimelinePath(previousDevice.path, 'loaded', false)
+          await loadGnssTimelinePath(previousDevice.path, 'loaded')
         } else if (isTextFormat(previousSettings.file.format)) {
-          await loadTextTimelineSource(reader, { notify: false })
+          await loadTextTimelineSource(reader)
         }
       }
     }
 
-    if (globalDevice.value.connected !== null) await closeCurrDevice()
+    if (generation !== workspaceDataGeneration) return false
+    await closeCurrDevice()
+    if (generation !== workspaceDataGeneration) return false
     selectedFiles.value = []
     selectedPaths.value = []
     selectedFilePath.value = ''
@@ -2322,7 +2317,7 @@ export function useDevice() {
 
     try {
       if (loader === 'gnss') {
-        await loadGnssTimelinePath(file.path, 'loaded', false)
+        await loadGnssTimelinePath(file.path, 'loaded')
       } else {
         const target = applications.value.find((application) => application.id === targetAppId)
         if (!target) throw new Error('HANDOFF_TARGET_UNAVAILABLE')
@@ -2336,9 +2331,10 @@ export function useDevice() {
         await loadTextTimelineSource(
           (onChunk, onProgress) =>
             textFileStreamService.read(file.path, { onChunk, onProgress }),
-          { projectFlow, notify: false },
+          { projectFlow },
         )
       }
+      if (generation !== workspaceDataGeneration) return false
       recentInputFilesStore.record({
         path: file.path,
         name: mcapBasename(file.path),
@@ -2346,6 +2342,7 @@ export function useDevice() {
       })
       return true
     } catch (error) {
+      if (generation !== workspaceDataGeneration) return false
       await restorePreviousSource().catch((restoreError) => {
         console.error('Failed to restore the data source after handoff failure:', restoreError)
       })
@@ -2368,18 +2365,22 @@ export function useDevice() {
   /**
    * 提交输入表单
    */
-  const handleInputSubmit = async () => {
-    if (fileInputLoading.value) return
-    if (activeTab.value === 'file' && filePath.value.trim()) {
+  const submitInput = async (generation: number) => {
+    const source = activeTab.value
+    if (source === 'file' && filePath.value.trim()) {
       const path = filePath.value.trim()
       const file = selectedFilePath.value === path ? selectedFile.value ?? undefined : undefined
       const detected = await detectSelectedFile(file, path)
+      if (generation !== workspaceDataGeneration) return
       const chosen = dataSourceSettings.file.format
       if (chosen !== 'auto' && chosen !== 'raw' && chosen !== 'regex' && detected && detected.format !== chosen)
         ElMessage.warning(t('data.formatMismatch', { selected: FORMAT_LABELS[chosen], detected: FORMAT_LABELS[detected.format] }))
+      if (globalDevice.value.type === 'serial' || globalDevice.value.type === 'network')
+        await closeCurrDevice()
+      if (generation !== workspaceDataGeneration) return
     }
     // MCAP 自带结构与时间索引，不经过文本解析器、时间标签回放或设备连接。
-    if (activeTab.value === 'file' && fileIsMcap.value) {
+    if (source === 'file' && fileIsMcap.value) {
       const path = filePath.value.trim()
       const files = selectedFilePath.value === path ? selectedFiles.value : []
       const pathList = selectedFilePath.value === path ? selectedPaths.value : []
@@ -2394,6 +2395,7 @@ export function useDevice() {
               : recent?.paths?.length
                 ? await mcapPlayer.loadFromPaths(recent.paths)
                 : await mcapPlayer.loadFromPath(path)
+        if (generation !== workspaceDataGeneration) return
         if (!ok) {
           if (mcapPlayer.status.value === 'error') throw new Error(mcapPlayer.errorText.value)
           return
@@ -2404,16 +2406,17 @@ export function useDevice() {
         saveDataSourceSettings()
         showInputDialog.value = false
       } catch (error) {
+        if (generation !== workspaceDataGeneration) return
         ElMessage.error(
           `${t('lidar.playback.loadFailed')}: ${error instanceof Error ? error.message : String(error)}`,
         )
       } finally {
-        fileInputLoading.value = false
+        if (generation === workspaceDataGeneration) fileInputLoading.value = false
       }
       return
     }
     // RTCM 二进制流 / RINEX 文本自带解码管线（Worker + WASM），不经过文本解析器、时间标签回放或设备连接。
-    if (activeTab.value === 'file') {
+    if (source === 'file') {
       const path = filePath.value.trim()
       const files = selectedFilePath.value === path ? selectedFiles.value : []
       const pathList = selectedFilePath.value === path ? selectedPaths.value : []
@@ -2440,8 +2443,9 @@ export function useDevice() {
               files.length > 0
                 ? await gnssRaw.loadFromFiles(files, format === 'rtcm3' ? 'rtcm' : 'rnx')
                 : await gnssRaw.loadFromPaths(pathList.length > 1 ? pathList : [path], format === 'rtcm3' ? 'rtcm' : 'rnx')
-            if (!ok) throw new Error(gnssRaw.errorText.value)
+            if (!ok && generation === workspaceDataGeneration) throw new Error(gnssRaw.errorText.value)
           } catch (error) {
+            if (generation !== workspaceDataGeneration) return
             ElMessage.error(
               `${t('gnssRaw.common.loadError')}: ${error instanceof Error ? error.message : String(error)}`,
             )
@@ -2450,7 +2454,7 @@ export function useDevice() {
         return
       }
     }
-    if (activeTab.value === 'file' && effectiveFormat('file') === 'raw' && fileProbeBytes.some((byte) => byte === 0 || byte < 9 || (byte > 13 && byte < 32))) {
+    if (source === 'file' && effectiveFormat('file') === 'raw' && fileProbeBytes.some((byte) => byte === 0 || byte < 9 || (byte > 13 && byte < 32))) {
       initFlowConsole(Array.from(fileProbeBytes, (byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(' '))
       ElMessage.warning(t('data.formatBinaryPreview'))
       dataSourceChangesCommitted = true
@@ -2477,23 +2481,24 @@ export function useDevice() {
 
     let command = ''
 
-    switch (activeTab.value) {
+    switch (source) {
       case 'serial':
-        command = handleSerialSubmit()
+        command = await handleSerialSubmit(generation)
         break
       case 'network':
-        command = handleNetworkSubmit()
+        command = await handleNetworkSubmit(generation)
         break
       case 'file':
         command = handleFileSubmit()
         break
     }
 
+    if (generation !== workspaceDataGeneration) return
     if (command) {
       dataSourceChangesCommitted = true
-      dataSourceSettings.activeSource = activeTab.value
+      dataSourceSettings.activeSource = source
       saveDataSourceSettings()
-      if (activeTab.value !== 'file') {
+      if (source !== 'file') {
         console.log('输入的指令:', command)
       }
       showInputDialog.value = false
@@ -2504,6 +2509,21 @@ export function useDevice() {
         placement: 'bottom-right',
         offset: 50,
       })
+    }
+  }
+
+  let submittingInput = false
+  const handleInputSubmit = async () => {
+    if (submittingInput || fileInputLoading.value) return
+    const generation = workspaceDataGeneration
+    submittingInput = true
+    try {
+      await submitInput(generation)
+    } catch (error) {
+      if (generation === workspaceDataGeneration)
+        ElMessage.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      submittingInput = false
     }
   }
 

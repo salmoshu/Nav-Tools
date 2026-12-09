@@ -19,10 +19,11 @@ describe('metric overlay projection', () => {
       0,
       3,
     )
-    expect(result.byQuality.get(4)).toEqual({
+    expect(result.line).toEqual({
       points: [0.5, 10, 1.5, 20],
       segments: [0, 2],
     })
+    expect(result.pointsByQuality.get(4)).toEqual([0.5, 10, 1.5, 20])
     expect(result.range).toEqual({ min: 10, max: 20 })
   })
 
@@ -39,14 +40,12 @@ describe('metric overlay projection', () => {
       0,
       4,
     )
-    expect(result.byQuality.get(4)).toEqual({
-      points: [0.5, 1, 2.6, 5],
-      segments: [0, 1, 1, 1],
+    expect(result.line).toEqual({
+      points: [0.5, 1, 1.5, 3, 2.6, 5],
+      segments: [0, 2, 2, 1],
     })
-    expect(result.byQuality.get(5)).toEqual({
-      points: [0.5, 1, 1.5, 3],
-      segments: [0, 2],
-    })
+    expect(result.pointsByQuality.get(4)).toEqual([0.5, 1, 2.6, 5])
+    expect(result.pointsByQuality.get(5)).toEqual([1.5, 3])
     expect(result.range).toEqual({ min: 1, max: 5 })
   })
 
@@ -64,12 +63,13 @@ describe('metric overlay projection', () => {
       4,
     )
 
-    expect(result.byQuality.get(5)).toEqual({ points: [0, 0, 1, 1], segments: [0, 2] })
-    expect(result.byQuality.get(2)).toEqual({ points: [1, 1, 2, 2], segments: [0, 2] })
-    expect(result.byQuality.get(4)).toEqual({
-      points: [0, 0, 2, 2, 3, 3],
-      segments: [0, 1, 1, 2],
+    expect(result.line).toEqual({
+      points: [0, 0, 1, 1, 2, 2, 3, 3],
+      segments: [0, 4],
     })
+    expect(result.pointsByQuality.get(5)).toEqual([1, 1])
+    expect(result.pointsByQuality.get(2)).toEqual([2, 2])
+    expect(result.pointsByQuality.get(4)).toEqual([0, 0, 3, 3])
   })
 
   it('applies the source clock offset and only includes visible values in Y fitting', () => {
@@ -86,6 +86,8 @@ describe('metric overlay projection', () => {
       1.9,
     )
     expect(result.range).toEqual({ min: 20, max: 20 })
+    expect(result.line.points.slice(0, 4)).toEqual([-0.5, -20, 0.5, 10])
+    expect(result.pointsByQuality.get(4)).toEqual([0.5, 10, 1, 20, 2.5, 30])
     expect(
       projectMetricOverlay([], [{ timeMs: 0, value: 1, quality: 4 }], 0, 0, 1).range,
     ).toBeNull()

@@ -321,6 +321,11 @@ IAP reuses the **currently open serial port**, so connect the device first.
 Click `+` at the end of the tab bar to create a session. Each pane header has
 its own **split right** and **split down** buttons.
 
+PowerShell uses fast startup by default, skipping personal profile scripts. To
+use Conda or other profile customizations, select **Load your PowerShell profile**
+in the launcher or when reconfiguring a tab. If the profile is slow to start, you
+can keep waiting or retry without it.
+
 ### 7.2 SSH
 
 - New connections try password authentication first.

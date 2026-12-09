@@ -1,8 +1,6 @@
 // Native parameter names, types and enumerations from RTKLIB-EX 2.5.1 src/options.c.
 // Default values are those emitted by reset/saveopts in that engine.
-export const RTKLIB_EX_OPTION_ROWS: ReadonlyArray<
-  readonly [key: string, format: 0 | 1 | 2 | 3, defaultValue: string, detail: string]
-> = [
+export const RTKLIB_EX_OPTION_ROWS = [
   [
     'pos1-posmode',
     3,
@@ -135,4 +133,8 @@ export const RTKLIB_EX_OPTION_ROWS: ReadonlyArray<
   ['file-geexefile', 2, '', ''],
   ['file-solstatfile', 2, '', ''],
   ['file-tracefile', 2, '', ''],
-]
+] as const satisfies ReadonlyArray<
+  readonly [key: string, format: 0 | 1 | 2 | 3, defaultValue: string, detail: string]
+>
+
+export type RtkLibExOptionKey = (typeof RTKLIB_EX_OPTION_ROWS)[number][0]

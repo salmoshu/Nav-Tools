@@ -156,7 +156,7 @@
               :disabled="store.running.value"
             >
               <el-option value="rtkrcv" label="OpenGNSS" />
-              <el-option value="starrtk" label="StarRTK" />
+              <el-option value="starrtk" label="StarRTK-OG" />
             </el-select>
           </div>
           <div class="file-row">
@@ -219,9 +219,9 @@
               <el-select v-model="stream.type" :disabled="store.running.value || !stream.enabled">
                 <el-option :label="t('gnssLib.rtknavi.typeSerial')" value="serial" />
                 <el-option :label="t('gnssLib.rtknavi.typeFile')" value="file" />
-                <el-option :label="t('gnssLib.rtknavi.typeTcpServer')" value="tcpsvr" />
+                <el-option v-if="!store.isStarRtk.value" :label="t('gnssLib.rtknavi.typeTcpServer')" value="tcpsvr" />
                 <el-option :label="t('gnssLib.rtknavi.typeTcpClient')" value="tcpcli" />
-                <el-option :label="t('gnssLib.rtknavi.typeNtripClient')" value="ntripcli" />
+                <el-option v-if="!store.isStarRtk.value" :label="t('gnssLib.rtknavi.typeNtripClient')" value="ntripcli" />
               </el-select>
             </label>
             <label>
@@ -259,7 +259,7 @@
               …
             </el-button>
           </div>
-          <div v-if="stream.type === 'file'" class="replay-row">
+          <div v-if="stream.type === 'file' && !store.isStarRtk.value" class="replay-row">
             <el-checkbox
               v-model="stream.timeTag"
               :disabled="store.running.value || !stream.enabled"
@@ -286,8 +286,14 @@
           class="config-section navi-options solver-config-workspace"
         >
           <header class="solver-config-heading">
-            <strong>{{ store.isStarRtk.value ? 'StarRTK' : 'OpenGNSS' }}</strong>
-            <code>{{ store.isStarRtk.value ? 'YAML' : '.conf' }}</code>
+            <strong>{{ store.isStarRtk.value ? 'StarRTK-OG' : 'OpenGNSS' }}</strong>
+            <code>{{ store.isStarRtk.value ? '.yaml' : '.conf' }}</code>
+            <el-button
+              size="small"
+              class="solver-config-reset"
+              :disabled="store.running.value || store.configStatus.value === 'loading'"
+              @click="store.resetOptions()"
+            >{{ t('gnssLib.configWorkspace.resetDefaults') }}</el-button>
           </header>
           <div v-if="store.isStarRtk.value" class="file-row solver-config-output">
             <label :for="`${viewId}-star-output`">{{ t('gnssRaw.rtkpost.outputFormat') }}</label>
@@ -301,13 +307,51 @@
               <el-option value="nmea" label="NMEA" />
             </el-select>
           </div>
+          <label v-if="store.isStarRtk.value && !store.isStarRtkSingle.value" class="file-row solver-config-output">
+            <span>{{ t('gnssLib.starRtk.maxBaseAge') }}</span>
+            <el-input-number
+              :model-value="store.settings.starRtk.maxBaseAgeS"
+              :min="0"
+              :max="120"
+              :step="0.1"
+              :disabled="store.running.value"
+              @update:model-value="store.settings.starRtk.maxBaseAgeS = $event ?? 1"
+            />
+          </label>
+          <div
+            v-if="store.isStarRtk.value && store.activeInputs.value.some((input) => input.type === 'file')"
+            class="stream-grid solver-config-output"
+          >
+            <label>
+              <span>{{ t('gnssLib.starRtk.referenceWeek') }}</span>
+              <el-input-number
+                v-model="store.settings.starRtk.referenceWeek"
+                :min="0"
+                :max="10000"
+                :step="1"
+                :disabled="store.running.value"
+              />
+            </label>
+            <label>
+              <span>{{ t('gnssLib.starRtk.referenceSeconds') }}</span>
+              <el-input-number
+                v-model="store.settings.starRtk.referenceSeconds"
+                :min="0"
+                :max="604799.999"
+                :disabled="store.running.value"
+              />
+            </label>
+          </div>
           <StarRtkOptions
             v-if="store.isStarRtk.value"
-            v-model="store.settings.starRtk.processing"
-            v-model:timing="store.settings.starRtk.timing"
+            v-model:parameters="store.settings.starRtk.nativeParameters"
+            v-model:config-content="store.settings.starRtk.configContent"
+            v-model:config-path="store.settings.starRtk.nativeConfigPath"
+            scope="realtime"
             :disabled="store.running.value"
-            :apply-config="store.applyStarRtkConfig"
-            :export-config="store.exportStarRtkConfig"
+            :save-config="store.saveStarRtkConfig"
+            @output-format="store.updateStarRtkSolutionFormat($event === 'nmea' ? 'nmea' : 'pos')"
+            @runtime-options="store.applyStarRtkRuntimeOptions"
           />
           <template v-else>
             <div
@@ -398,7 +442,7 @@ import { FolderOpened, Refresh } from '@element-plus/icons-vue'
 import { t } from '@/i18n'
 import { useRtkNavi } from '@/composables/useRtkNavi'
 import type { RtkNaviStreamType } from '@/core/gnsslib/RtkNavi'
-import { isStarRtkExecutable } from '@/core/gnsslib/StarRtkConfig'
+import { isStarRtkOgExecutable } from '@/core/gnsslib/StarRtkOgConfig'
 import type { SolverOptionKey, SolverOptionValue } from '@/core/gnsslib/GnssSolverOptions'
 import GnssSolverOptions from './GnssSolverOptions.vue'
 import StarRtkOptions from './StarRtkOptions.vue'
@@ -532,10 +576,10 @@ async function chooseExecutable(): Promise<void> {
   const starRtk = store.isStarRtk.value
   const files = store.engineSettings.value
   const path = await chooseFile(starRtk ? 'starrtk-executable' : 'executable', [
-    { name: starRtk ? 'StarRTK' : 'rtkrcv', extensions: ['exe'] },
+    { name: starRtk ? 'StarRTK-OG' : 'rtkrcv', extensions: ['exe'] },
     { name: t('gnssLib.rtknavi.allFiles'), extensions: ['*'] },
   ])
-  if (path && isStarRtkExecutable(path)) {
+  if (path && isStarRtkOgExecutable(path)) {
     store.settings.engine = 'starrtk'
     store.settings.starRtk.executablePath = path
   } else if (path) {

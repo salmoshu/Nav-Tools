@@ -166,7 +166,15 @@
             <span class="launch-card__icon"><Monitor /></span>
             <span class="launch-card__copy">
               <strong>{{ shell.label }}</strong>
-              <small>{{ t('common.terminal.localShellDescription') }}</small>
+              <small>
+                {{
+                  t(
+                    shell.kind === 'powershell' && !loadPowerShellProfile
+                      ? 'common.terminal.powershellFastDescription'
+                      : 'common.terminal.localShellDescription',
+                  )
+                }}
+              </small>
             </span>
             <el-icon class="launch-card__arrow"><Right /></el-icon>
           </button>
@@ -197,6 +205,13 @@
             <el-icon class="launch-card__arrow"><Right /></el-icon>
           </button>
         </div>
+        <el-checkbox
+          v-if="hasPowerShell"
+          v-model="loadPowerShellProfile"
+          :disabled="connecting"
+        >
+          {{ t('common.terminal.loadPowerShellProfile') }}
+        </el-checkbox>
         <el-alert
           v-if="launchError && !sshDialogVisible"
           type="error"
@@ -290,11 +305,39 @@
         @submit="rerunCommand"
         @search-status="handleSearchStatus"
       />
+      <div v-if="powerShellStarting" class="session-startup" role="status">
+        <el-icon class="session-startup__icon" :class="{ 'is-loading': !showStartupDelay }">
+          <WarningFilled v-if="showStartupDelay" />
+          <Loading v-else />
+        </el-icon>
+        <span class="session-startup__copy">
+          {{ t(showStartupDelay ? 'common.terminal.powershellStartupDelayed' : 'common.terminal.powershellStarting') }}
+          <small v-if="launchError">{{ launchError }}</small>
+        </span>
+        <el-button
+          v-if="showStartupDelay"
+          size="small"
+          text
+          class="session-startup__wait"
+          @click="startupDelayAcknowledgedId = pane.sessionId"
+        >
+          {{ t('common.terminal.keepWaiting') }}
+        </el-button>
+        <el-button
+          v-if="sessionInfo?.startupDelayed && powerShellUsesProfile"
+          size="small"
+          type="primary"
+          :loading="connecting"
+          @click="retryPowerShellWithoutProfile"
+        >
+          {{ t('common.terminal.retryWithoutPowerShellProfile') }}
+        </el-button>
+      </div>
       <div v-if="sessionDisconnected" class="session-disconnected" role="status">
         <span class="session-disconnected__icon"><WarningFilled /></span>
         <span class="session-disconnected__copy">
           <strong>{{ disconnectedTitle }}</strong>
-          <small>{{ t('common.terminal.disconnectedDescription') }}</small>
+          <small>{{ launchError || t('common.terminal.disconnectedDescription') }}</small>
         </span>
         <el-button
           class="session-reconnect"
@@ -392,6 +435,13 @@
           :disabled="connecting"
           :placeholder="t('common.terminal.initialDirectoryOptional')"
         />
+        <el-checkbox
+          v-if="selectedLocalShell === 'powershell'"
+          v-model="loadPowerShellProfile"
+          :disabled="connecting"
+        >
+          {{ t('common.terminal.loadPowerShellProfile') }}
+        </el-checkbox>
       </div>
       <template #footer>
         <el-button @click="localDialogVisible = false">{{ t('common.terminal.cancel') }}</el-button>
@@ -512,6 +562,22 @@ const cwd = ref('')
 const connecting = ref(false)
 const connectingTarget = ref('')
 const launchError = ref('')
+const hasPowerShell = computed(() =>
+  props.capabilities.localShells.some((shell) => shell.kind === 'powershell'),
+)
+const powerShellLaunch = computed(() => {
+  const launch = props.pane.launch
+  return launch?.kind === 'local' && launch.localShell === 'powershell' ? launch : undefined
+})
+const powerShellUsesProfile = computed(() => powerShellLaunch.value?.loadPowerShellProfile === true)
+const loadPowerShellProfile = ref(powerShellUsesProfile.value)
+const powerShellStarting = computed(
+  () => Boolean(powerShellLaunch.value) && props.sessionInfo?.status === 'connecting',
+)
+const startupDelayAcknowledgedId = ref<string>()
+const showStartupDelay = computed(
+  () => props.sessionInfo?.startupDelayed && startupDelayAcknowledgedId.value !== props.pane.sessionId,
+)
 const connectionProfiles = computed(() => {
   const restoredProfile =
     props.pane.launch?.kind === 'ssh' ? props.pane.launch.sshProfile : undefined
@@ -550,7 +616,10 @@ const terminalScreenMode = new TerminalScreenMode()
 const alternateScreenActive = ref(false)
 /** 会话最近上报的工作目录(OSC 7 / 9;9),随数据帧更新,GUI 输入行展示用 */
 const guiCwd = shallowRef('')
-const isGui = computed(() => props.pane.presentation === 'gui' && !alternateScreenActive.value)
+// 保留启动脚本的原始输出,包括可能需要应答的提示,直到 Shell 真正进入交互。
+const isGui = computed(
+  () => props.pane.presentation === 'gui' && !alternateScreenActive.value && !powerShellStarting.value,
+)
 /**
  * SSH 远端 shell(v1.4.4 起不注入标记)与 cmd 不产生 OSC 133 事件,
  * GUI 视图对这类会话降级为终端渲染并给出切回提示。
@@ -796,13 +865,18 @@ function cancelConnection(): void {
   void window.ipcRenderer.invoke('terminal-session-create-cancel', requestId)
 }
 
-function launchLocal(kind: LocalShellKind, label: string): void {
-  const launch: TerminalLaunchSpec = {
+function buildLocalLaunch(kind: LocalShellKind, label: string): TerminalLaunchSpec {
+  return {
     kind: 'local',
     localShell: kind,
+    ...(kind === 'powershell' && loadPowerShellProfile.value ? { loadPowerShellProfile: true } : {}),
     cwd: cwd.value || undefined,
     label,
   }
+}
+
+function launchLocal(kind: LocalShellKind, label: string): void {
+  const launch = buildLocalLaunch(kind, label)
   void createSession(launch, label, launch)
 }
 
@@ -811,14 +885,18 @@ async function launchConfiguredLocal(): Promise<void> {
     (entry) => entry.kind === selectedLocalShell.value,
   )
   if (!shell) return
-  const launch: TerminalLaunchSpec = {
-    kind: 'local',
-    localShell: shell.kind,
-    cwd: cwd.value || undefined,
-    label: shell.label,
-  }
+  const launch = buildLocalLaunch(shell.kind, shell.label)
   const connected = await createSession(launch, shell.label, launch)
   if (connected) localDialogVisible.value = false
+}
+
+async function retryPowerShellWithoutProfile(): Promise<void> {
+  const current = powerShellLaunch.value
+  if (!current || connecting.value) return
+  const launch = { ...current, loadPowerShellProfile: false }
+  if (await createSession(launch, launch.label || 'PowerShell', launch)) {
+    loadPowerShellProfile.value = false
+  }
 }
 
 async function launchWsl(): Promise<void> {
@@ -906,6 +984,7 @@ function openConfiguration(): void {
     return
   }
   selectedLocalShell.value = launch.localShell
+  loadPowerShellProfile.value = launch.loadPowerShellProfile === true
   localDialogVisible.value = true
 }
 
@@ -1088,6 +1167,7 @@ async function attachSession(sessionId: string | undefined): Promise<void> {
   terminalInputEnabled = true
   await nextTick()
   fitTerminal()
+  if (props.focused && !isGui.value && !searchVisible.value) terminal.focus()
 }
 
 function writeTerminalData(data: string): Promise<void> {
@@ -1480,6 +1560,34 @@ function withTimeout<T>(
 .session-search__action:hover {
   color: var(--terminal-fg);
   background: color-mix(in srgb, var(--terminal-fg) 10%, transparent);
+}
+.session-startup {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-xs);
+  padding: 6px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--terminal-fg) 14%, transparent);
+  color: var(--terminal-fg);
+  background: var(--terminal-bg);
+  font-size: 12px;
+}
+.session-startup__icon {
+  flex: none;
+}
+.session-startup__icon:not(.is-loading) {
+  color: var(--el-color-warning);
+}
+.session-startup__copy {
+  flex: 1 1 120px;
+}
+.session-startup__copy small {
+  display: block;
+  color: var(--el-color-danger-light-3);
+}
+.session-startup__wait {
+  --el-button-text-color: var(--terminal-fg);
 }
 .session-disconnected {
   min-height: 44px;

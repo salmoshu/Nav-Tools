@@ -2,93 +2,155 @@
   <div class="deviation-container">
     <div class="control-panel">
       <div class="controls">
-        <el-select v-model="currentView" size="small" class="view-switch panel-control-select">
-          <el-option :label="t('gnss.deviation.deviationView')" value="deviation" />
-          <el-option :label="t('gnss.deviation.positionView')" value="position" />
-          <el-option :label="t('gnss.deviation.speedView')" value="speed" />
-          <el-option :label="t('gnss.deviation.satNum')" value="satnum" />
-        </el-select>
-        <!-- track/尺寸/reset/清除 三个视图共用：偏差图作用于轨迹渲染，
-             位置/速度图作用于点直径与 x 视口跟随 -->
-        <el-button
-          size="small"
-          class="tracking-switch panel-icon-action"
-          :class="{ 'panel-icon-action--active': isTracking }"
-          :aria-pressed="isTracking"
-          :aria-label="t('gnss.deviation.tracking')"
-          :title="t('gnss.deviation.tracking')"
-          @click="toggleTracking"
-        >
-          <el-icon aria-hidden="true"><Aim /></el-icon>
-        </el-button>
-        <div class="point-size-control">
-          <el-icon class="point-size-icon" :title="t('gnss.deviation.size')" aria-hidden="true">
-            <CircleDot />
-          </el-icon>
-          <el-slider
-            v-model="pointSize"
-            :min="5"
-            :max="20"
-            :step="1"
-            :show-tooltip="false"
-            :aria-label="t('gnss.deviation.size')"
-            class="point-slider"
-            @change="updatePointSize"
-            @dblclick="resetPointSize"
-          />
-          <span class="size-value">{{ pointSize }}</span>
+        <div class="view-controls">
+          <el-select v-model="currentView" size="small" class="view-switch panel-control-select">
+            <el-option :label="t('gnss.deviation.deviationView')" value="deviation" />
+            <el-option :label="t('gnss.deviation.positionView')" value="position" />
+            <el-option :label="t('gnss.deviation.speedView')" value="speed" />
+            <el-option :label="t('gnss.deviation.satNum')" value="satnum" />
+          </el-select>
+          <el-button
+            size="small"
+            class="tracking-switch panel-icon-action"
+            :class="{ 'panel-icon-action--active': isTracking }"
+            :aria-pressed="isTracking"
+            :aria-label="t('gnss.deviation.tracking')"
+            :title="t('gnss.deviation.tracking')"
+            @click="toggleTracking"
+          >
+            <el-icon aria-hidden="true"><Aim /></el-icon>
+          </el-button>
+          <div class="point-size-control">
+            <el-icon class="point-size-icon" :title="t('gnss.deviation.size')" aria-hidden="true">
+              <CircleDot />
+            </el-icon>
+            <el-slider
+              v-model="pointSize"
+              :min="5"
+              :max="20"
+              :step="1"
+              :show-tooltip="false"
+              :aria-label="t('gnss.deviation.size')"
+              class="point-slider"
+              @change="updatePointSize"
+              @dblclick="resetPointSize"
+            />
+            <span class="size-value">{{ pointSize }}</span>
+          </div>
         </div>
 
-        <div class="right-buttons panel-icon-actions">
-          <input
-            ref="referenceTrackInputRef"
-            class="comparison-file-input"
-            type="file"
-            accept=".nmea,.pos,.txt,.log"
-            data-testid="reference-track-input"
-            @change="loadReferenceTrack"
-          />
-          <el-button
-            size="small"
-            class="control-btn reference-load-btn panel-icon-action"
-            :class="{ 'panel-icon-action--active': referenceFile !== null }"
-            :loading="loadingReference"
-            :aria-label="t('gnss.deviation.loadReferenceTrack')"
-            :title="referenceFileTitle"
-            data-testid="load-reference-track"
-            @click="referenceTrackInputRef?.click()"
+        <div class="track-and-actions">
+          <section
+            v-if="comparisonActive"
+            class="comparison-options"
+            :aria-label="t('gnss.deviation.comparisonOptions')"
+            :title="t('gnss.deviation.commonOrigin')"
+            data-testid="deviation-track-controls"
           >
-            <el-icon aria-hidden="true"><Flag /></el-icon>
-          </el-button>
-          <el-button
-            size="small"
-            class="control-btn status-toggle-btn panel-icon-action"
-            :class="{ 'panel-icon-action--active': statusCardVisible }"
-            :aria-pressed="statusCardVisible"
-            :aria-label="t('gnss.deviation.toggleStatus')"
-            :title="t('gnss.deviation.toggleStatus')"
-            @click="statusCardVisible = !statusCardVisible"
-          >
-            <el-icon aria-hidden="true"><Odometer /></el-icon>
-          </el-button>
-          <el-button
-            size="small"
-            class="control-btn zoom-btn panel-icon-action"
-            :aria-label="t('gnss.deviation.resetLayout')"
-            :title="t('gnss.deviation.resetLayout')"
-            @click="resetLayout"
-          >
-            <el-icon aria-hidden="true"><RefreshLeft /></el-icon>
-          </el-button>
-          <el-button
-            size="small"
-            class="control-btn clear-btn panel-icon-action"
-            :aria-label="t('gnss.deviation.clear')"
-            :title="t('gnss.deviation.clear')"
-            @click="clearTrack"
-          >
-            <el-icon aria-hidden="true"><Delete /></el-icon>
-          </el-button>
+            <button
+              v-for="track in comparisonTracks"
+              v-show="track.key !== 'difference' || currentView !== 'satnum'"
+              :key="track.key"
+              type="button"
+              class="comparison-series-toggle"
+              :aria-pressed="comparisonVisibility[track.key]"
+              :disabled="!canToggleTrack(track.key)"
+              :style="{ '--track-color': track.color }"
+              :title="
+                differenceViewActive ? t('gnss.deviation.exitDifference') : trackLabel(track.key)
+              "
+              :data-testid="`show-track-${track.key}`"
+              @click="toggleComparisonTrack(track.key)"
+            >
+              <span class="comparison-series-swatch" aria-hidden="true"></span>
+              {{ comparisonToolbarLabel(track.key) }}
+            </button>
+            <button
+              v-if="currentView === 'position' && differenceViewActive"
+              type="button"
+              class="comparison-series-toggle"
+              :aria-pressed="horizontalErrorVisible"
+              :title="t('gnss.deviation.horizontalError')"
+              data-testid="show-horizontal-error"
+              @click="showHorizontalError = !showHorizontalError"
+            >
+              2D
+            </button>
+            <span
+              v-if="comparison && comparison.differences.length === 0"
+              class="comparison-match-info"
+              :title="comparisonMatchTitle"
+              data-testid="comparison-match-info"
+            >
+              {{
+                comparison.trackA.length > 0
+                  ? t('gnss.deviation.noMatchedEpochsShort')
+                  : t('gnss.deviation.mainTrackRequired')
+              }}
+            </span>
+            <el-button
+              text
+              size="small"
+              class="comparison-close panel-icon-action"
+              :aria-label="t('gnss.deviation.clearReferenceTrack')"
+              :title="t('gnss.deviation.clearReferenceTrack')"
+              @click="clearReferenceTrack"
+            >
+              <el-icon aria-hidden="true"><Close /></el-icon>
+            </el-button>
+          </section>
+
+          <div class="right-buttons panel-icon-actions">
+            <input
+              ref="referenceTrackInputRef"
+              class="comparison-file-input"
+              type="file"
+              accept=".nmea,.pos,.txt,.log"
+              data-testid="reference-track-input"
+              @change="handleReferenceTrackInput"
+            />
+            <el-button
+              size="small"
+              class="control-btn reference-load-btn panel-icon-action"
+              :class="{ 'panel-icon-action--active': referenceFile !== null }"
+              :loading="loadingReference"
+              :aria-label="t('gnss.deviation.loadReferenceTrack')"
+              :title="referenceFileTitle"
+              data-testid="load-reference-track"
+              @click="chooseReferenceTrack"
+            >
+              <el-icon aria-hidden="true"><Flag /></el-icon>
+            </el-button>
+            <el-button
+              size="small"
+              class="control-btn status-toggle-btn panel-icon-action"
+              :class="{ 'panel-icon-action--active': statusCardVisible }"
+              :aria-pressed="statusCardVisible"
+              :aria-label="t('gnss.deviation.toggleStatus')"
+              :title="t('gnss.deviation.toggleStatus')"
+              @click="statusCardVisible = !statusCardVisible"
+            >
+              <el-icon aria-hidden="true"><Odometer /></el-icon>
+            </el-button>
+            <el-button
+              size="small"
+              class="control-btn zoom-btn panel-icon-action"
+              :aria-label="t('gnss.deviation.resetLayout')"
+              :title="t('gnss.deviation.resetLayout')"
+              @click="resetLayout"
+            >
+              <el-icon aria-hidden="true"><RefreshLeft /></el-icon>
+            </el-button>
+            <el-button
+              size="small"
+              class="control-btn clear-btn panel-icon-action"
+              :aria-label="t('gnss.deviation.clear')"
+              :title="t('gnss.deviation.clear')"
+              @click="clearTrack"
+            >
+              <el-icon aria-hidden="true"><Delete /></el-icon>
+            </el-button>
+          </div>
         </div>
       </div>
     </div>
@@ -171,83 +233,40 @@
       </div>
     </div>
 
-    <!-- 三视图共用悬浮层：比较工具与定位状态不随当前画布一起隐藏。 -->
+    <!-- 定位状态覆盖在图表行内，顶部工具栏换行时也不会遮住工具栏。 -->
     <div ref="floatingLayerRef" class="deviation-floating-layer">
-      <section
-        v-if="comparisonActive"
-        class="comparison-options comparison-floating"
-        :aria-label="t('gnss.deviation.comparisonOptions')"
-        :title="t('gnss.deviation.commonOrigin')"
-      >
-        <el-checkbox
-          v-for="track in comparisonTracks"
-          v-show="track.key !== 'difference' || currentView === 'deviation'"
-          :key="track.key"
-          v-model="trackVisibility[track.key]"
-          :disabled="comparisonPoints(track.key).length === 0"
-          class="comparison-series-toggle"
-          :title="trackLabel(track.key)"
-          :data-testid="`show-track-${track.key.toLowerCase()}`"
-          @change="syncComparisonRenderer"
-        >
-          <span class="comparison-series-swatch" :style="{ backgroundColor: track.color }"></span>
-          {{ comparisonToolbarLabel(track.key) }}
-        </el-checkbox>
-        <el-select
-          v-model="comparisonStatsKey"
-          size="small"
-          class="comparison-stats-select"
-          :aria-label="t('gnss.deviation.statisticsFor')"
-          data-testid="comparison-stats-select"
-        >
-          <el-option
-            v-for="track in comparisonTracks"
-            :key="track.key"
-            :label="comparisonToolbarLabel(track.key)"
-            :value="track.key"
-            :disabled="comparisonPoints(track.key).length === 0"
-          />
-        </el-select>
-        <span
-          v-if="comparison && comparison.differences.length === 0"
-          class="comparison-match-info is-warning"
-          :title="comparisonMatchTitle"
-          data-testid="comparison-match-info"
-        >
-          {{
-            comparison.trackA.length > 0
-              ? t('gnss.deviation.noMatchedEpochsShort')
-              : t('gnss.deviation.mainTrackRequired')
-          }}
-        </span>
-        <el-button
-          text
-          size="small"
-          class="comparison-close panel-icon-action"
-          :aria-label="t('gnss.deviation.clearReferenceTrack')"
-          :title="t('gnss.deviation.clearReferenceTrack')"
-          @click="clearReferenceTrack"
-        >
-          <el-icon><Close /></el-icon>
-        </el-button>
-      </section>
-
       <section
         v-if="statusCardVisible"
         class="deviation-status-card"
-        :class="{ 'is-compact': statusCardCompact, 'is-comparison': comparisonActive }"
+        :class="{ 'is-compact': statusCardCompact }"
+        :aria-label="t('gnss.deviation.positionStatus')"
         data-testid="deviation-status-card"
       >
         <div class="status-card-header">
-          <span v-if="currentStats || comparisonActive" class="status-card-heading">
+          <div v-if="currentStats || comparisonActive" class="status-card-heading">
             <span
               class="status-card-indicator"
               :style="{ backgroundColor: currentStatusColor }"
             ></span>
-            <span>{{
-              comparisonActive ? trackLabel(comparisonStatsKey) : t('gnss.deviation.positionStatus')
-            }}</span>
-          </span>
+            <el-select
+              v-if="comparisonActive"
+              v-model="comparisonStatsKey"
+              size="small"
+              class="comparison-stats-select"
+              :aria-label="t('gnss.deviation.statisticsFor')"
+              :title="trackLabel(comparisonStatsKey)"
+              data-testid="comparison-stats-select"
+            >
+              <el-option
+                v-for="track in comparisonTracks"
+                :key="track.key"
+                :label="comparisonToolbarLabel(track.key)"
+                :value="track.key"
+                :disabled="comparisonPoints(track.key).length === 0"
+              />
+            </el-select>
+            <span v-else class="status-card-title">{{ t('gnss.deviation.positionStatus') }}</span>
+          </div>
           <strong class="status-card-summary" :style="{ color: currentStatusColor }">
             {{ currentStatusLabel }}
           </strong>
@@ -291,8 +310,20 @@
     <div
       v-show="currentView === 'position'"
       class="position-chart-grid"
-      :class="{ 'is-expanded': expandedAxis !== null }"
+      :class="{ 'is-expanded': expandedAxis !== null || horizontalErrorVisible }"
     >
+      <GnssMetricTimeSeries
+        v-if="horizontalErrorVisible"
+        ref="horizontalSeriesRef"
+        field="HORIZONTAL_ERROR"
+        :label="t('gnss.deviation.horizontalError')"
+        unit="m"
+        :active="horizontalErrorVisible"
+        :tracking="isTracking"
+        :point-size="pointSize"
+        v-bind="metricDifferenceBindings"
+        @cursor-position="handleMetricCursor"
+      />
       <GnssMetricTimeSeries
         v-show="axisVisible('E')"
         ref="eSeriesRef"
@@ -378,15 +409,29 @@
     <footer class="deviation-bottom-status" data-testid="deviation-bottom-status">
       <span class="bottom-status-message">{{ statusBarMessage }}</span>
       <span v-if="cursorStatusMessage" class="bottom-status-cursor">{{ cursorStatusMessage }}</span>
-      <div class="bottom-status-legend">
-        <span
-          v-if="isTracking && currentQuality !== null"
-          class="bottom-status-current-quality"
-          :style="{ color: currentQualityColor }"
-          :data-quality="currentQuality"
-          >{{ fixStatusShortLabel(currentQuality) }}</span
+      <div class="bottom-status-quality">
+        <el-select
+          v-if="qualityTrackOptions.length > 1"
+          v-model="qualityTrack"
+          size="small"
+          class="bottom-status-track-select"
+          :aria-label="t('gnss.deviation.qualityTrack')"
+          data-testid="quality-track-select"
         >
-        <template v-else-if="!isTracking">
+          <el-option
+            v-for="track in qualityTrackOptions"
+            :key="track"
+            :label="comparisonToolbarLabel(track)"
+            :value="track"
+          />
+        </el-select>
+        <div class="bottom-status-legend">
+          <span
+            v-if="!comparisonActive && isTracking && currentQuality !== null"
+            class="bottom-status-current-quality"
+            :style="{ color: fixStatusColor(currentQuality) }"
+            :data-quality="currentQuality"
+          >{{ fixStatusShortLabel(currentQuality) }}</span>
           <span
             v-for="row in statusBarQualityRows"
             :key="row.quality"
@@ -394,14 +439,14 @@
             :data-quality="row.quality"
             >{{ fixStatusShortLabel(row.quality) }}:{{ row.count }} ({{ row.ratio }}%)</span
           >
-        </template>
+        </div>
       </div>
     </footer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, reactive, ref, watch, nextTick } from 'vue'
+import { computed, inject, onMounted, onUnmounted, reactive, ref, shallowRef, watch, nextTick } from 'vue'
 import { gnssDisplayContext } from '@/composables/gnss/GnssDisplayContext'
 import { CircleDot } from '@lucide/vue'
 import {
@@ -414,9 +459,10 @@ import {
   Odometer,
   RefreshLeft,
 } from '@element-plus/icons-vue'
-import { ElMessage, ElNotification } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { useNmea, numberToQuality } from '@/composables/gnss/useNmea'
 import { useFileTimeline } from '@/composables/useFileTimeline'
+import { useApplicationSelector } from '@/composables/useApplicationSelector'
 import { fixStatusColor, fixStatusColorRgb01, fixStatusShortLabel } from '@/components/windows/gnss/fixStatusColors'
 import {
   referenceQualityColor,
@@ -457,7 +503,8 @@ import {
   computeVerticalStats,
   type DeviationStats,
 } from '@/core/deviation/DeviationStats'
-import { findPositionEpoch } from '@/core/gnss/EpochSelection'
+import { findPositionEpoch, recordingClockDifference } from '@/core/gnss/EpochSelection'
+import { drawCurrentTrackMarker } from './drawCurrentTrackMarker'
 
 const scopedDisplay = inject(gnssDisplayContext, null)
 const {
@@ -472,6 +519,7 @@ const {
 } = scopedDisplay?.data ?? useNmea()
 const { satelliteCountEpochHistory } = scopedDisplay?.signals ?? useNmea()
 const fileTimeline = scopedDisplay?.timeline ?? useFileTimeline()
+const { currentApplicationId } = useApplicationSelector()
 const { chartTheme, resolvedTheme } = useTheme()
 
 const LIMIT_METERS = 10000
@@ -547,40 +595,47 @@ const currentView = usePersistentSelection<DeviationView>('gnss-deviation:view',
 ])
 const layerMode = ref<DeviationLayer>('grid')
 const expandedAxis = ref<PositionAxis | null>(null)
+const showHorizontalError = ref(false)
 
 function axisVisible(axis: PositionAxis): boolean {
-  return expandedAxis.value === null || expandedAxis.value === axis
+  return !horizontalErrorVisible.value && (expandedAxis.value === null || expandedAxis.value === axis)
 }
 
 function toggleAxisExpand(axis: PositionAxis): void {
   expandedAxis.value = expandedAxis.value === axis ? null : axis
 }
 
-type ComparisonTrackKey = 'main' | 'reference' | 'difference'
+const solutionTrackKeys = ['main', 'reference'] as const
+type SolutionTrackKey = (typeof solutionTrackKeys)[number]
+type ComparisonTrackKey = SolutionTrackKey | 'difference'
 type MetricField = 'E' | 'N' | 'U' | 'SPEED'
 type PositionAxis = Exclude<MetricField, 'SPEED'>
+type ReferenceTrackSource = Pick<File, 'name' | 'text'>
 interface LoadedTrackFile {
   name: string
   format: GnssTextParser
   points: TrackEpoch[]
+  timeline: NumericEpochStore
 }
 
 const comparisonCanvasRef = ref<HTMLCanvasElement | null>(null)
 const referenceTrackInputRef = ref<HTMLInputElement | null>(null)
-const referenceFile = ref<LoadedTrackFile | null>(null)
+const referenceFile = shallowRef<LoadedTrackFile | null>(null)
 const loadingReference = ref(false)
 const selectedComparisonTimeMs = ref<number | null>(null)
 const comparisonStatsKey = ref<ComparisonTrackKey>('main')
+const preferredQualityTrack = ref<SolutionTrackKey>('main')
 const trackVisibility = reactive<Record<ComparisonTrackKey, boolean>>({
   main: true,
   reference: true,
-  difference: true,
+  difference: false,
 })
 const referenceTrackColor = referenceQualityColor(4)
+const differenceTrackColor = '#f56c6c'
 const comparisonTracks: Array<{ key: ComparisonTrackKey; color: string }> = [
   { key: 'main', color: fixStatusColor(4) },
   { key: 'reference', color: referenceTrackColor },
-  { key: 'difference', color: '#f56c6c' },
+  { key: 'difference', color: differenceTrackColor },
 ]
 const comparisonColors: Record<ComparisonTrackKey, [number, number, number, number]> = {
   main: qualityToColor(4),
@@ -601,7 +656,19 @@ const comparison = computed(() =>
   compareTracks(mainTrackEpochs.value, referenceFile.value?.points ?? []),
 )
 const comparisonActive = computed(() => referenceFile.value !== null && comparison.value !== null)
-const referenceSpeedKmh = computed(() => trackSpeedKmh(referenceFile.value?.points ?? []))
+const differenceAvailable = computed(() => (comparison.value?.differences.length ?? 0) > 0)
+const differenceViewActive = computed(
+  () => currentView.value !== 'satnum' && trackVisibility.difference && differenceAvailable.value,
+)
+const horizontalErrorVisible = computed(
+  () => currentView.value === 'position' && differenceViewActive.value && showHorizontalError.value,
+)
+const comparisonVisibility = computed<Record<ComparisonTrackKey, boolean>>(() => ({
+  main: trackVisibility.main && !differenceViewActive.value,
+  reference: trackVisibility.reference && !differenceViewActive.value,
+  difference: differenceViewActive.value,
+}))
+const referenceSpeedKmh = computed(() => trackSpeedKmh(comparison.value?.trackB ?? []))
 const fallbackSpeedSource = computed(() => {
   if (
     !comparisonActive.value ||
@@ -621,7 +688,9 @@ const fallbackSpeedSource = computed(() => {
 })
 const metricReferencePoints = computed<Record<MetricField, MetricOverlaySample[]>>(() => {
   const reference =
-    comparisonActive.value && trackVisibility.reference ? (comparison.value?.trackB ?? []) : []
+    comparisonActive.value && comparisonVisibility.value.reference
+      ? (comparison.value?.trackB ?? [])
+      : []
   return {
     E: reference.map((point) => ({
       timeMs: point.timeMs,
@@ -647,25 +716,73 @@ const metricReferencePoints = computed<Record<MetricField, MetricOverlaySample[]
 })
 
 function metricReferenceTimeOffset(field: MetricField): number {
-  // 派生速度源直接用绝对历元时间创建，且首个无速度历元会被跳过；
-  // 不能再用它相对于主轨迹首点的偏移，否则参考速度会错配一个历元。
   if (field === 'SPEED' && fallbackSpeedSource.value) return 0
-  const store = field === 'SPEED' ? speedEpochHistory.value : positionEpochHistory.value
+  const positions = positionEpochHistory.value
   const first = mainTrackEpochs.value[0]
-  if (!first || store.length === 0) return 0
-  const offset = store.getTimestamp(0) - first.timeMs
-  return Number.isFinite(offset) ? offset : 0
+  if (!first || positions.length === 0) return 0
+  const positionStart = positions.getTimestamp(0)
+  const speeds = speedEpochHistory.value
+  if (field !== 'SPEED' || speeds.length === 0) return positionStart - first.timeMs
+  // Keep the actual gap before the first speed observation and reconcile midnight rollover.
+  const speedStart = speeds.getTimestamp(0)
+  return speedStart - (first.timeMs + recordingClockDifference(speedStart, positionStart))
 }
 
+const differenceMetricSource = computed(() => {
+  const store = new NumericEpochStore(['E', 'N', 'U', 'SPEED', 'HORIZONTAL_ERROR', 'QUALITY'])
+  const tracks = comparison.value
+  if (!tracks?.differences.length) return store
+
+  const reportedSpeeds = speedEpochHistory.value
+  const speedTimes = Array.from({ length: reportedSpeeds.length }, (_, index) =>
+    reportedSpeeds.getTimestamp(index),
+  )
+  const speedOffset = speedTimes.length > 0 ? metricReferenceTimeOffset('SPEED') : 0
+  const derivedMainSpeeds = trackSpeedKmh(tracks.trackA)
+  const referenceSpeeds = referenceSpeedKmh.value
+  for (const point of tracks.differences) {
+    const speedIndex = findNearestTimeIndex(
+      speedTimes,
+      point.timeMs + speedOffset,
+      TRACK_TIME_TOLERANCE_MS,
+    )
+    const reportedSpeed = speedIndex >= 0 ? reportedSpeeds.getValue('SPEED', speedIndex) : null
+    const mainSpeed = reportedSpeed ?? derivedMainSpeeds[point.mainIndex]
+    const refSpeed = referenceSpeeds[point.referenceIndex]
+    store.append(new Date(point.timeMs).toISOString(), {
+      E: point.east,
+      N: point.north,
+      U: point.up,
+      SPEED: mainSpeed === null || refSpeed === null ? null : mainSpeed - refSpeed,
+      HORIZONTAL_ERROR: Math.hypot(point.east, point.north),
+      QUALITY: point.quality,
+    })
+  }
+  return store
+})
+
+const metricDifferenceBindings = computed(() => ({
+  differenceOnly: true,
+  differenceColor: differenceTrackColor,
+  primaryLabel: trackLabel('difference'),
+  sourceOverride: differenceMetricSource.value,
+  selectedTimeMs: comparisonTargetTimeMs.value,
+  onSelectEpoch: selectComparisonEpoch,
+}))
+
 const metricReferenceBindings = computed(() => {
+  if (differenceViewActive.value && (currentView.value === 'position' || currentView.value === 'speed')) {
+    const difference = metricDifferenceBindings.value
+    return { E: difference, N: difference, U: difference, SPEED: difference }
+  }
   const shared = {
     referenceColor: referenceTrackColor,
     referenceColors: RTKPLOT_REFERENCE_COLORS,
     referenceLabel: trackLabel('reference'),
     primaryLabel: trackLabel('main'),
     differenceLabel: trackLabel('difference'),
-    primaryVisible: trackVisibility.main,
-    selectedTimeMs: selectedComparisonTimeMs.value,
+    primaryVisible: comparisonVisibility.value.main,
+    selectedTimeMs: comparisonTargetTimeMs.value,
     onSelectEpoch: selectComparisonEpoch,
   }
   return {
@@ -708,6 +825,41 @@ function comparisonPoints(track: ComparisonTrackKey): Array<[number, number, num
   return comparisonSeriesPoints.value[track]
 }
 
+function canToggleTrack(track: ComparisonTrackKey): boolean {
+  if (track === 'difference') return currentView.value !== 'satnum' && differenceAvailable.value
+  return comparisonPoints(track).length > 0
+}
+
+function toggleComparisonTrack(track: ComparisonTrackKey): void {
+  if (!canToggleTrack(track)) return
+  if (differenceViewActive.value && track !== 'difference') {
+    // 退出差值视图时不修改此前的 Main / Ref 可见性。
+    trackVisibility.difference = false
+    return
+  }
+  trackVisibility[track] = !trackVisibility[track]
+}
+
+const qualityTrackOptions = computed(() => {
+  if (!comparisonActive.value) return []
+  return solutionTrackKeys.filter(
+    (track) =>
+      comparisonPoints(track).length > 0 &&
+      (differenceViewActive.value || comparisonVisibility.value[track]),
+  )
+})
+
+const qualityTrack = computed({
+  get: (): SolutionTrackKey | undefined => {
+    const options = qualityTrackOptions.value
+    const preferred = preferredQualityTrack.value
+    return options.includes(preferred) ? preferred : options[0]
+  },
+  set: (track: SolutionTrackKey) => {
+    preferredQualityTrack.value = track
+  },
+})
+
 function trackLabel(track: ComparisonTrackKey): string {
   const key =
     track === 'difference' ? 'trackDifference' : track === 'main' ? 'mainTrack' : 'referenceTrack'
@@ -749,17 +901,36 @@ const comparisonEpochTimes = computed<Record<ComparisonTrackKey, number[]>>(() =
   difference: comparison.value?.differences.map((epoch) => epoch.timeMs) ?? [],
 }))
 
-/** 文件回放以时间轴为准；实时模式下点击任一轨迹后使用共享选中历元。 */
+function comparisonIndexAtTime(
+  track: ComparisonTrackKey,
+  timeMs: number | null,
+  toleranceMs = TRACK_TIME_TOLERANCE_MS,
+): number {
+  const times = comparisonEpochTimes.value[track]
+  return timeMs === null ? times.length - 1 : findNearestTimeIndex(times, timeMs, toleranceMs)
+}
+
+function mainTimelineTimeMs(): number | null {
+  const first = mainTrackEpochs.value[0]
+  const history = mapPositionEpochHistory
+  if (!first || history.length === 0) return null
+  const elapsed = fileTimeline.elapsedFor(history)
+  const index = history.findNearestElapsedTime(elapsed)
+  const utc = history.getValue('UTC_TIME', index)
+  // Carry the cursor's exact clock through even if the map has no fix at this epoch.
+  return utc === null ? first.timeMs + elapsed : utc + elapsed - history.getElapsedTime(index)
+}
+
+/** Use the timeline's shared clock during file playback. */
 const comparisonTargetTimeMs = computed<number | null>(() => {
   if (!comparisonActive.value) return null
-  if (fileTimeline.active.value) {
-    const history = positionEpochHistory.value
-    const elapsed =
-      history.length > 0 ? fileTimeline.elapsedFor(history) : fileTimeline.elapsedMilliseconds.value
-    // readPrimaryTrackEpochs 与 NumericEpochStore 可能使用不同的绝对时间基准，
-    // 但共享同一相对历元时长；必须加上轨迹自身首点时间而不是仓库时间戳。
-    const first = mainTrackEpochs.value[0] ?? referenceFile.value?.points[0]
-    return first ? first.timeMs + elapsed : null
+  if (fileTimeline.active.value && !fileTimeline.indexing.value) {
+    const mainTime = mainTimelineTimeMs()
+    if (mainTime !== null) return mainTime
+    const source = referenceFile.value?.timeline
+    if (source && fileTimeline.usesSource(source)) {
+      return source.getTimestamp(fileTimeline.cursorIndex.value)
+    }
   }
   return selectedComparisonTimeMs.value
 })
@@ -767,22 +938,22 @@ const comparisonTargetTimeMs = computed<number | null>(() => {
 function comparisonCurrentPoint(track: ComparisonTrackKey): [number, number, number] | undefined {
   const points = comparisonPoints(track)
   if (points.length === 0) return undefined
-  const targetTime = comparisonTargetTimeMs.value
-  if (targetTime === null) return points.at(-1)
-  const index = findNearestTimeIndex(comparisonEpochTimes.value[track], targetTime)
+  const index = comparisonIndexAtTime(track, comparisonTargetTimeMs.value)
   return index >= 0 ? points[index] : undefined
 }
 
 function selectComparisonEpoch(timeMs: number): void {
   if (!comparisonActive.value || !Number.isFinite(timeMs)) return
   selectedComparisonTimeMs.value = timeMs
-  const history = positionEpochHistory.value
-  if (fileTimeline.active.value && !fileTimeline.indexing.value && history.length > 0) {
-    const mainFirst = mainTrackEpochs.value[0]
-    const timeOffset = mainFirst ? history.getTimestamp(0) - mainFirst.timeMs : 0
-    const times = Array.from({ length: history.length }, (_, index) => history.getTimestamp(index))
-    const index = findNearestTimeIndex(times, timeMs + timeOffset)
-    if (index >= 0) fileTimeline.seekEpoch(history, index)
+  const history = mapPositionEpochHistory
+  if (fileTimeline.active.value && !fileTimeline.indexing.value) {
+    const first = mainTrackEpochs.value[0]
+    const source = referenceFile.value?.timeline
+    if (first && history.length) {
+      fileTimeline.seekEpoch(history, history.findNearestElapsedTime(timeMs - first.timeMs))
+    } else if (source && fileTimeline.usesSource(source)) {
+      fileTimeline.seekElapsedTime(timeMs - source.getTimestamp(0))
+    }
   } else if (!fileTimeline.active.value) {
     // 实时模式暂停自动跟随，否则下一次数据刷新会立即覆盖用户选中的历元。
     isTracking.value = false
@@ -791,34 +962,74 @@ function selectComparisonEpoch(timeMs: number): void {
   drawCurrentPosition()
 }
 
-async function loadReferenceTrack(event: Event): Promise<void> {
+function handleReferenceTrackInput(event: Event): void {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (file) void loadReferenceTrack(() => file)
+}
+
+async function chooseReferenceTrack(): Promise<void> {
+  const desktop = window.electronAPI
+  const ipc = window.ipcRenderer
+  if (!desktop?.openFileDialog || !ipc?.invoke) {
+    referenceTrackInputRef.value?.click()
+    return
+  }
+  await loadReferenceTrack(async () => {
+    const paths = await desktop.openFileDialog({
+      scope: 'gnss-deviation-reference',
+      filters: [
+        { name: t('gnss.deviation.referenceTrackFiles'), extensions: ['nmea', 'pos', 'txt', 'log'] },
+        { name: t('gnss.deviation.allFiles'), extensions: ['*'] },
+      ],
+    })
+    const picked = paths?.[0]
+    if (!picked) return null
+    return {
+      name: picked.split(/[\\/]/).pop() || picked,
+      text: async () => (await ipc.invoke('read-file-utf8', picked)) as string,
+    }
+  })
+}
+
+async function loadReferenceTrack(
+  select: () => ReferenceTrackSource | Promise<ReferenceTrackSource | null>,
+): Promise<void> {
+  if (loadingReference.value) return
+  const applicationId = currentApplicationId.value
+  const isCurrentApplication = () => currentApplicationId.value === applicationId
+  let fileName: string | undefined
   loadingReference.value = true
   try {
-    const parsed = parseTrackFile(await file.text())
+    const file = await select()
+    if (!file || !isCurrentApplication()) return
+    fileName = file.name
+    const contents = await file.text()
+    if (!isCurrentApplication()) return
+    const parsed = parseTrackFile(contents)
     if (!parsed || parsed.points.length === 0) {
       ElMessage.warning(t('gnss.deviation.noTrackData', { name: file.name }))
       return
     }
+    const timeline = new NumericEpochStore(['QUALITY'])
+    for (const point of [...parsed.points].sort((a, b) => a.timeMs - b.timeMs)) {
+      timeline.append(new Date(point.timeMs).toISOString(), [point.quality])
+    }
     selectedComparisonTimeMs.value = null
-    referenceFile.value = { name: file.name, format: parsed.format, points: parsed.points }
+    referenceFile.value = { name: file.name, format: parsed.format, points: parsed.points, timeline }
     isTracking.value = false
-    comparisonStatsKey.value = mainTrackEpochs.value.length > 0 ? 'difference' : 'reference'
+    comparisonStatsKey.value = differenceAvailable.value ? 'difference' : 'reference'
+    trackVisibility.difference = false
     currentView.value = 'deviation'
     layerMode.value = 'grid'
-    ElNotification({
-      title: trackLabel('reference'),
-      message: t('gnss.deviation.referenceTrackLoaded', { count: parsed.points.length }),
-      type: 'success',
-      position: 'bottom-right',
-      duration: 3000,
-      customClass: 'reference-track-notification',
-    })
   } catch {
-    ElMessage.error(t('gnss.deviation.importFailed', { name: file.name }))
+    if (!isCurrentApplication()) return
+    ElMessage.error(
+      fileName
+        ? t('gnss.deviation.importFailed', { name: fileName })
+        : t('gnss.deviation.openReferenceTrackFailed'),
+    )
   } finally {
     loadingReference.value = false
   }
@@ -829,9 +1040,10 @@ function clearReferenceTrack(): void {
   selectedComparisonTimeMs.value = null
   referenceFile.value = null
   comparisonStatsKey.value = 'main'
+  preferredQualityTrack.value = 'main'
   trackVisibility.main = true
   trackVisibility.reference = true
-  trackVisibility.difference = true
+  trackVisibility.difference = false
   comparisonRenderer?.clear()
   nextTick(() => {
     if (currentView.value === 'deviation') {
@@ -846,8 +1058,8 @@ function clearReferenceTrack(): void {
 function syncComparisonRenderer(): void {
   if (!comparisonRenderer) return
   for (const { key } of comparisonTracks) {
+    comparisonRenderer.setSeriesVisible(key, comparisonVisibility.value[key])
     comparisonRenderer.setSeriesData(key, comparisonActive.value ? comparisonPoints(key) : [])
-    comparisonRenderer.setSeriesVisible(key, trackVisibility[key])
   }
   comparisonRenderer.setPointSize(pointSize.value)
   const { xMin, xMax, yMin, yMax } = viewport.value
@@ -861,15 +1073,55 @@ function syncComparisonRenderer(): void {
   }
 }
 
+function clearReferenceTimeline(file: LoadedTrackFile | null): void {
+  if (file && fileTimeline.usesSource(file.timeline)) fileTimeline.clearTimeline()
+}
+
+watch(currentApplicationId, () => {
+  if (referenceFile.value) clearReferenceTrack()
+})
+
+watch([referenceFile, () => mainTrackEpochs.value.length > 0], ([file, hasMain], [previous]) => {
+  if (file !== previous || hasMain) clearReferenceTimeline(previous)
+  if (file && !hasMain && !fileTimeline.active.value) {
+    fileTimeline.attachTimeline(file.timeline, { mode: 'loaded' })
+  }
+})
+
 watch(referenceFile, () => {
   nextTick(() => {
     syncComparisonRenderer()
     if (comparisonActive.value && currentView.value === 'deviation') resetZoom()
   })
 })
+watch(differenceAvailable, (available) => {
+  if (available) return
+  trackVisibility.difference = false
+  if (comparisonStatsKey.value === 'difference') comparisonStatsKey.value = 'reference'
+})
+watch(differenceViewActive, (active) => {
+  if (!active) showHorizontalError.value = false
+})
+watch(comparisonVisibility, (visibility, previous) => {
+  if (!comparisonActive.value || !comparisonRenderer) return
+  hideTooltip()
+  for (const { key } of comparisonTracks) {
+    comparisonRenderer.setSeriesVisible(key, visibility[key])
+  }
+  if (visibility.difference !== previous.difference) {
+    resetZoom()
+  } else if (currentView.value === 'deviation') {
+    drawAxisLayer()
+    drawCurrentPosition()
+  }
+})
 watch(mainTrackEpochs, (current, previous) => {
   if (!comparisonActive.value) return
-  if (current.length > 0 && previous.length === 0) comparisonStatsKey.value = 'difference'
+  if (current.length > 0 && previous.length === 0 && differenceAvailable.value) {
+    comparisonStatsKey.value = 'difference'
+  } else if (!current.length && comparisonStatsKey.value === 'main') {
+    comparisonStatsKey.value = 'reference'
+  }
   nextTick(() => {
     syncComparisonRenderer()
     if (
@@ -956,6 +1208,7 @@ const mapViewState = computed<GnssMapViewSync | null>(() => {
 const eSeriesRef = ref<InstanceType<typeof GnssMetricTimeSeries> | null>(null)
 const nSeriesRef = ref<InstanceType<typeof GnssMetricTimeSeries> | null>(null)
 const uSeriesRef = ref<InstanceType<typeof GnssMetricTimeSeries> | null>(null)
+const horizontalSeriesRef = ref<InstanceType<typeof GnssMetricTimeSeries> | null>(null)
 const speedSeriesRef = ref<InstanceType<typeof GnssMetricTimeSeries> | null>(null)
 const satNumSeriesRef = ref<InstanceType<typeof GnssMetricTimeSeries> | null>(null)
 
@@ -973,6 +1226,7 @@ function resetLayout(): void {
   eSeriesRef.value?.resetLayout()
   nSeriesRef.value?.resetLayout()
   uSeriesRef.value?.resetLayout()
+  horizontalSeriesRef.value?.resetLayout()
   speedSeriesRef.value?.resetLayout()
   satNumSeriesRef.value?.resetLayout()
 }
@@ -1035,12 +1289,7 @@ function handleMapViewChange(view: GnssMapViewChange): void {
   }
 }
 
-/**
- * 状态卡 compact 阈值：卡片全展开约 250×220，浮层（图表可视区）低于该尺寸时
- * 占比过大，只保留"当前解状态"一行。注意测量的是悬浮层自身——它 inset:50px 0 0，
- * 即卡片真实覆盖的盒子：三视图常在（不随 deviation 画布 v-show 归零），也不含
- * 工具栏高度（测面板根会把 340/520 的高度判定抬高 50px 导致矮面板不降级）。
- */
+// 用悬浮层所在的图表行判断状态卡是否要缩为一行，不计工具栏和底栏高度。
 const STATUS_CARD_COMPACT_MAX_WIDTH = 840
 const STATUS_CARD_COMPACT_MAX_HEIGHT = 520
 
@@ -1064,6 +1313,7 @@ watch(
 
 watch(currentView, (view) => {
   cursorStatusMessage.value = ''
+  if (view === 'satnum') trackVisibility.difference = false
   if (view !== 'deviation') {
     cancelScheduledNmeaUpdate()
   } else {
@@ -1244,9 +1494,14 @@ let statsCache: DeviationStats | null = null
 let statsCacheLength = -1
 let statsCacheFirst: readonly number[] | undefined
 
+const comparisonStats = {
+  main: computed(() => computeDeviationStats(comparisonPoints('main'))),
+  reference: computed(() => computeDeviationStats(comparisonPoints('reference'))),
+  difference: computed(() => computeDeviationStats(comparisonPoints('difference'))),
+}
+
 function deviationStats(): DeviationStats | null {
-  if (comparisonActive.value)
-    return computeDeviationStats(comparisonPoints(comparisonStatsKey.value))
+  if (comparisonActive.value) return comparisonStats[comparisonStatsKey.value].value
   const points = plotData.value
   if (statsCacheLength === points.length && statsCacheFirst === points[0]) return statsCache
   statsCache = computeDeviationStats(points)
@@ -1256,17 +1511,25 @@ function deviationStats(): DeviationStats | null {
 }
 
 const currentStats = computed(() => deviationStats())
-const qualityRows = computed(() => {
-  const stats = currentStats.value
-  if (!stats || isDifferenceStats.value) return []
-  return [...stats.qualityCounts.entries()]
+const qualityTrackStats = computed(() => {
+  const track = qualityTrack.value
+  return track ? comparisonStats[track].value : null
+})
+const qualityTrackEpochs = computed(() => {
+  const track = qualityTrack.value
+  if (!track) return []
+  return (track === 'main' ? comparison.value?.trackA : comparison.value?.trackB) ?? []
+})
+
+function qualityRateRows(counts: ReadonlyMap<number, number>, total: number) {
+  return [...counts.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([quality, count]) => ({
       quality,
       count,
-      ratio: ((count / stats.count) * 100).toFixed(2),
+      ratio: ((count / total) * 100).toFixed(2),
     }))
-})
+}
 
 const currentVerticalStats = computed(() => {
   if (comparisonActive.value) {
@@ -1284,12 +1547,25 @@ const currentVerticalStats = computed(() => {
   )
 })
 
-function timelineMetricEpoch(store: NumericEpochStore, field: string) {
+function timelineMetricEpoch(
+  store: NumericEpochStore,
+  field: string,
+  trackTimeMs: number | null = null,
+) {
   if (store.length === 0) return undefined
-  const index = fileTimeline.active.value
-    ? store.findNearestElapsedTime(fileTimeline.elapsedFor(store))
-    : store.length - 1
+  const index =
+    trackTimeMs !== null
+      ? store.findNearestElapsedTime(trackTimeMs - store.getTimestamp(0))
+      : fileTimeline.active.value
+        ? store.findNearestElapsedTime(fileTimeline.elapsedFor(store))
+        : store.length - 1
   if (index < 0) return undefined
+  if (
+    trackTimeMs !== null &&
+    Math.abs(store.getTimestamp(index) - trackTimeMs) > TRACK_TIME_TOLERANCE_MS
+  ) {
+    return undefined
+  }
   return {
     timeLabel: store.formatTime(index),
     value: store.getValue(field, index),
@@ -1300,91 +1576,95 @@ function timelineMetricEpoch(store: NumericEpochStore, field: string) {
 const currentSatNumEpoch = computed(() =>
   timelineMetricEpoch(satelliteCountEpochHistory.value, 'SATS_USED'),
 )
-const currentSpeedEpoch = computed(() =>
-  timelineMetricEpoch(fallbackSpeedSource.value ?? speedEpochHistory.value, 'SPEED'),
-)
+const currentSpeedEpoch = computed(() => {
+  if (qualityTrack.value === 'reference') {
+    const index = comparisonIndexAtTime('reference', comparisonTargetTimeMs.value)
+    const epoch = comparisonEpoch('reference', index)
+    return epoch
+      ? {
+          timeLabel: epoch.timeLabel,
+          value: referenceSpeedKmh.value[index] ?? null,
+          quality: epoch.quality,
+        }
+      : undefined
+  }
+  const fallback = fallbackSpeedSource.value
+  return fallback
+    ? timelineMetricEpoch(fallback, 'SPEED', comparisonTargetTimeMs.value)
+    : timelineMetricEpoch(speedEpochHistory.value, 'SPEED')
+})
 const statusTimelineTimeMs = computed(() => {
   if (comparisonActive.value) return comparisonTargetTimeMs.value
-  if (!fileTimeline.active.value) return null
-  const history = positionEpochHistory.value
-  const elapsed = history.length
-    ? fileTimeline.elapsedFor(history)
-    : fileTimeline.elapsedMilliseconds.value
-  const first = mainTrackEpochs.value[0]
-  return first ? first.timeMs + elapsed : null
+  return fileTimeline.active.value ? mainTimelineTimeMs() : null
 })
 const currentTrackEpoch = computed(() => {
-  const points = comparisonActive.value
-    ? comparisonStatsKey.value === 'main'
-      ? (comparison.value?.trackA ?? [])
-      : comparisonStatsKey.value === 'reference'
-        ? (comparison.value?.trackB ?? [])
-        : (comparison.value?.differences ?? [])
-    : (comparison.value?.trackA ?? [])
-  if (points.length === 0) return undefined
-  const target = statusTimelineTimeMs.value
-  if (target === null) return points.at(-1)
-  const index = findNearestTimeIndex(
-    points.map((point) => point.timeMs),
-    target,
-  )
-  return index >= 0 ? points[index] : undefined
+  const track = comparisonActive.value ? qualityTrack.value : 'main'
+  if (!track) return undefined
+  const tolerance = comparisonActive.value ? TRACK_TIME_TOLERANCE_MS : Infinity
+  const index = comparisonIndexAtTime(track, statusTimelineTimeMs.value, tolerance)
+  return comparisonEpoch(track, index)
 })
 const currentQuality = computed(() => {
   if (currentView.value === 'satnum') return currentSatNumEpoch.value?.quality ?? null
   if (currentView.value === 'speed') return currentSpeedEpoch.value?.quality ?? null
   return currentTrackEpoch.value?.quality ?? null
 })
-const currentQualityColor = computed(() =>
-  currentQuality.value === null
-    ? 'var(--app-text-muted)'
-    : comparisonActive.value
-      ? comparisonPointColor(comparisonStatsKey.value, currentQuality.value)
-      : fixStatusColor(currentQuality.value),
-)
 const statusBarMessage = computed(() => {
-  if (!isTracking.value) {
-    if (currentView.value === 'satnum') {
-      const store = satelliteCountEpochHistory.value
-      if (store.length === 0) return t('gnss.deviation.statusUnavailable')
-      return `[1] ${store.formatTime(0)} - ${store.formatTime(store.length - 1)} : N = ${store.length}`
+  const comparing = comparisonActive.value
+  const satNumView = currentView.value === 'satnum'
+  if (comparing && !qualityTrack.value) return t('gnss.deviation.statusUnavailable')
+
+  if (isTracking.value) {
+    const quality =
+      comparing && currentQuality.value !== null ? fixStatusShortLabel(currentQuality.value) : ''
+    if (satNumView) {
+      const epoch = currentSatNumEpoch.value
+      if (!comparing && epoch) return `[1] ${epoch.timeLabel} : NS = ${epoch.value ?? '—'}, Q = `
+    } else if (currentView.value === 'speed') {
+      const epoch = currentSpeedEpoch.value
+      if (epoch) {
+        const speed = epoch.value?.toFixed(3) ?? '—'
+        return `[1] ${epoch.timeLabel} : SPEED = ${speed} km/h, Q = ${quality}`
+      }
+    } else {
+      const epoch = currentTrackEpoch.value
+      if (epoch) {
+        return `[1] ${epoch.timeLabel} : E = ${formatStatMeters(epoch.east)}, N = ${formatStatMeters(epoch.north)}, U = ${formatStatMeters(epoch.up)}, Q = ${quality}`
+      }
     }
-    const points = mainTrackEpochs.value
-    if (points.length === 0) return t('gnss.deviation.statusUnavailable')
-    return `[1] ${points[0].timeLabel} - ${points.at(-1)!.timeLabel} : N = ${currentStats.value?.count ?? points.length}`
+    if (!comparing) return t('gnss.deviation.statusUnavailable')
   }
-  if (currentView.value === 'satnum') {
-    const epoch = currentSatNumEpoch.value
-    return epoch
-      ? `[1] ${epoch.timeLabel} : NS = ${epoch.value ?? '—'}, Q = `
-      : t('gnss.deviation.statusUnavailable')
+
+  if (satNumView && !comparing) {
+    const store = satelliteCountEpochHistory.value
+    if (store.length === 0) return t('gnss.deviation.statusUnavailable')
+    return `[1] ${store.formatTime(0)} - ${store.formatTime(store.length - 1)} : N = ${store.length}`
   }
-  if (currentView.value === 'speed') {
-    const epoch = currentSpeedEpoch.value
-    return epoch
-      ? `[1] ${epoch.timeLabel} : SPEED = ${epoch.value === null ? '—' : epoch.value.toFixed(3)} km/h, Q = `
-      : t('gnss.deviation.statusUnavailable')
-  }
-  const epoch = currentTrackEpoch.value
-  return epoch
-    ? `[1] ${epoch.timeLabel} : E = ${formatStatMeters(epoch.east)}, N = ${formatStatMeters(epoch.north)}, U = ${formatStatMeters(epoch.up)}, Q = `
-    : t('gnss.deviation.statusUnavailable')
+  const points = comparing ? qualityTrackEpochs.value : mainTrackEpochs.value
+  if (points.length === 0) return t('gnss.deviation.statusUnavailable')
+  const stats = comparing ? qualityTrackStats.value : currentStats.value
+  return `[1] ${points[0].timeLabel} - ${points.at(-1)!.timeLabel} : N = ${stats?.count ?? points.length}`
 })
 const statusBarQualityRows = computed(() => {
-  if (currentView.value !== 'satnum') return qualityRows.value
+  if (comparisonActive.value) {
+    const stats = qualityTrackStats.value
+    if (!stats) return []
+    const counts = new Map(stats.qualityCounts)
+    if (!counts.has(4)) counts.set(4, 0)
+    return qualityRateRows(counts, stats.count)
+  }
+  if (isTracking.value) return []
+  if (currentView.value !== 'satnum') {
+    const stats = currentStats.value
+    return stats ? qualityRateRows(stats.qualityCounts, stats.count) : []
+  }
   const store = satelliteCountEpochHistory.value
   const counts = new Map<number, number>()
   for (let index = 0; index < store.length; index += 1) {
     const quality = store.getValue('QUALITY', index) ?? 0
     counts.set(quality, (counts.get(quality) ?? 0) + 1)
   }
-  return [...counts.entries()]
-    .sort((left, right) => left[0] - right[0])
-    .map(([quality, count]) => ({
-      quality,
-      count,
-      ratio: ((count / store.length) * 100).toFixed(2),
-    }))
+  return qualityRateRows(counts, store.length)
 })
 
 function formatStatMeters(value: number | null | undefined): string {
@@ -1495,51 +1775,39 @@ function drawStatsOverlay(): void {
 
 function drawCurrentPosition(): void {
   if (!axisCtx || axisCssWidth <= 0 || axisCssHeight <= 0) return
-
-  if (comparisonActive.value) {
-    const ctx = axisCtx
-    ctx.save()
-    ctx.setTransform(axisDpr, 0, 0, axisDpr, 0, 0)
-    for (const { key } of comparisonTracks) {
-      if (!trackVisibility[key]) continue
-      const latest = comparisonCurrentPoint(key)
-      if (!latest) continue
-      ctx.fillStyle = comparisonPointColor(key, latest[2])
-      ctx.strokeStyle = '#ffffff'
-      ctx.lineWidth = 2
-      ctx.beginPath()
-      ctx.arc(
-        dataToScreenX(latest[0]),
-        dataToScreenY(latest[1]),
-        Math.max(2, (pointSize.value * 1.2) / 2),
-        0,
-        Math.PI * 2,
-      )
-      ctx.fill()
-      ctx.stroke()
-    }
-    ctx.restore()
-    return
-  }
-
-  const latestPoint = getTimelinePositionPoint() ?? getLatestRenderedPoint()
-  if (!latestPoint) return
-  const [x, y, q] = latestPoint
-  const sx = dataToScreenX(x)
-  const sy = dataToScreenY(y)
-  const radius = (pointSize.value * 1.2) / 2
-  const [r, g, b] = qualityToRgb(q)
-
   const ctx = axisCtx
+  const radius = 2 * Math.max(2, (pointSize.value * 1.2) / 2)
+
   ctx.save()
   ctx.setTransform(axisDpr, 0, 0, axisDpr, 0, 0)
-  ctx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, 1)`
-  ctx.strokeStyle = '#ffffff'
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.arc(sx, sy, Math.max(2, radius), 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
+  if (comparisonActive.value) {
+    for (const key of ['difference', 'main', 'reference'] as const) {
+      if (!comparisonVisibility.value[key]) continue
+      const latest = comparisonCurrentPoint(key)
+      if (!latest) continue
+      drawCurrentTrackMarker(
+        ctx,
+        dataToScreenX(latest[0]),
+        dataToScreenY(latest[1]),
+        radius,
+        comparisonPointColor(key, latest[2]),
+        axisDpr,
+      )
+    }
+  } else {
+    const latestPoint = getTimelinePositionPoint() ?? getLatestRenderedPoint()
+    if (latestPoint) {
+      const [x, y, quality] = latestPoint
+      drawCurrentTrackMarker(
+        ctx,
+        dataToScreenX(x),
+        dataToScreenY(y),
+        radius,
+        fixStatusColor(quality),
+        axisDpr,
+      )
+    }
+  }
   ctx.restore()
 }
 
@@ -1556,9 +1824,9 @@ function getTimelinePositionPoint(): [number, number, number] | undefined {
 }
 
 function comparisonTrackingPoints(): Array<[number, number, number]> {
-  return (['main', 'reference'] as const)
-    .filter((key) => trackVisibility[key])
-    .map((key) => comparisonCurrentPoint(key))
+  return comparisonTracks
+    .filter(({ key }) => comparisonVisibility.value[key])
+    .map(({ key }) => comparisonCurrentPoint(key))
     .filter((point): point is [number, number, number] => point !== undefined)
 }
 
@@ -1566,7 +1834,7 @@ function comparisonTrackingPoints(): Array<[number, number, number]> {
 function getTrackingCenterPoint(): [number, number, number] | undefined {
   if (comparisonActive.value) {
     const points = comparisonTrackingPoints()
-    if (points.length === 0) return comparisonCurrentPoint(comparisonStatsKey.value)
+    if (points.length < 2) return points[0]
     return [
       (Math.min(...points.map((point) => point[0])) +
         Math.max(...points.map((point) => point[0]))) /
@@ -1639,7 +1907,7 @@ function syncTrackingSpans(): void {
 }
 
 function getLatestRenderedPoint(): [number, number, number] | undefined {
-  if (comparisonActive.value) return comparisonCurrentPoint(comparisonStatsKey.value)
+  if (comparisonActive.value) return comparisonTrackingPoints()[0]
   if (renderedPointCount <= 0) return undefined
   return plotData.value[Math.min(renderedPointCount, plotData.value.length) - 1]
 }
@@ -1794,7 +2062,9 @@ function toggleTracking(): void {
 function resetZoom(): void {
   if (!renderer || !chartContainerRef.value) return
   const points = comparisonActive.value
-    ? comparisonTracks.flatMap(({ key }) => (trackVisibility[key] ? comparisonPoints(key) : []))
+    ? comparisonTracks.flatMap(({ key }) =>
+        comparisonVisibility.value[key] ? comparisonPoints(key) : [],
+      )
     : plotData.value
 
   // 重置布局时清除用户拖拽偏移
@@ -1913,6 +2183,10 @@ function updateDeviationCursor(x: number, y: number): void {
   const { xMin, xMax, yMin, yMax } = viewport.value
   const east = xMin + (x / rect.width) * (xMax - xMin)
   const north = yMax - (y / rect.height) * (yMax - yMin)
+  if (differenceViewActive.value) {
+    cursorStatusMessage.value = `E: ${east.toFixed(4)} m, N: ${north.toFixed(4)} m`
+    return
+  }
   const reference =
     comparison.value?.trackA[0] ?? comparison.value?.trackB[0] ?? mainTrackEpochs.value[0]
   const firstLatitude = reference?.latitude ?? currentData.value.firstLatitude
@@ -2120,8 +2394,7 @@ function setupResizeObserver(): void {
   })
   resizeObserver.observe(chartContainerRef.value)
   if (visualContainerRef.value) resizeObserver.observe(visualContainerRef.value)
-  // 悬浮层常在（三视图均可见）：position/speed 视图下隐藏的画布容器不随面板
-  // resize 触发回调，靠它保证状态卡 compact 判定在所有视图下实时更新。
+  // 悬浮层随图表行尺寸变化，适用于任一视图及工具栏换行。
   if (floatingLayerRef.value) resizeObserver.observe(floatingLayerRef.value)
   updateStatusCardCompact()
 }
@@ -2189,20 +2462,22 @@ onMounted(() => {
     )
 
     stopThemeWatch = watch(resolvedTheme, scheduleThemeRefresh)
-    stopTimelineWatch = watch([fileTimeline.active, fileTimeline.elapsedMilliseconds], () => {
-      if (currentView.value !== 'deviation') return
-      // 单双轨迹都响应回放光标；Track 开启时两条当前点一起跟随。
-      if (isTracking.value) applyTrackingViewport()
-      else {
-        drawAxisLayer()
-        drawCurrentPosition()
-      }
-      if (comparisonActive.value) syncComparisonRenderer()
-    })
+    stopTimelineWatch = watch(
+      [fileTimeline.active, fileTimeline.cursorIndex, fileTimeline.elapsedMilliseconds],
+      () => {
+        if (currentView.value !== 'deviation') return
+        if (isTracking.value) applyTrackingViewport()
+        else {
+          drawAxisLayer()
+          drawCurrentPosition()
+        }
+      },
+    )
   })
 })
 
 onUnmounted(() => {
+  clearReferenceTimeline(referenceFile.value)
   cancelScheduledNmeaUpdate()
   document.removeEventListener('visibilitychange', handleDocumentVisibilityChange)
   if (themeRefreshFrame !== null) {
@@ -2235,8 +2510,12 @@ onUnmounted(() => {
 <style scoped>
 .deviation-container {
   position: relative;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template:
+    'controls' auto
+    'plot' minmax(0, 1fr)
+    'footer' auto
+    / minmax(0, 1fr);
   height: 100%;
   width: 100%;
   container-type: inline-size;
@@ -2248,19 +2527,31 @@ onUnmounted(() => {
 }
 
 .control-panel {
-  padding: 0px 12px;
-  height: 50px;
+  grid-area: controls;
+  box-sizing: border-box;
+  min-height: 50px;
+  padding: 6px 12px;
   background-color: var(--app-surface-muted);
   border-bottom: 1px solid var(--app-border);
-  flex-shrink: 0;
   display: flex;
   align-items: center;
 }
 
+.deviation-visual-container,
+.position-chart-grid,
+.speed-chart-container,
+.sat-num-chart-container,
 .deviation-floating-layer {
-  position: absolute;
-  inset: 50px 0 0;
+  grid-area: plot;
+}
+
+.deviation-floating-layer {
+  position: relative;
   z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  min-height: 0;
+  padding-top: 10px;
   pointer-events: none;
 }
 
@@ -2276,71 +2567,85 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ui-space-xs) var(--ui-space-md);
+  gap: var(--ui-space-tight);
+  box-sizing: border-box;
   min-width: 0;
-  color: var(--app-text-secondary);
-  font-size: 10px;
-}
-
-.comparison-floating {
-  position: absolute;
-  top: 10px;
-  left: 72px;
-  z-index: 18;
-  max-width: calc(100% - 86px);
-  padding: 4px 6px;
-  background: color-mix(in srgb, var(--app-surface-raised) 92%, transparent);
-  border: 1px solid color-mix(in srgb, var(--app-border) 86%, transparent);
+  max-width: 100%;
+  padding: var(--ui-space-tight);
+  border: 1px solid var(--app-border);
   border-radius: 7px;
-  box-shadow: 0 5px 14px rgb(0 0 0 / 12%);
-  backdrop-filter: blur(10px);
+  color: var(--app-text-secondary);
+  background-color: var(--app-surface);
+  font-size: 11px;
+  font-weight: 500;
 }
 
-.comparison-floating :deep(.el-checkbox__label),
-.comparison-floating :deep(.el-select__selected-item),
-.comparison-floating :deep(.el-select__placeholder) {
-  font-size: 10px;
-}
-
-.comparison-floating :deep(.el-select__wrapper) {
-  min-height: 24px;
-  padding-top: 1px;
-  padding-bottom: 1px;
-}
-
-.comparison-close {
-  min-height: 22px;
+.comparison-close.panel-icon-action {
+  --panel-control-size: 22px;
   margin: 0;
   padding: 2px;
 }
 
 .comparison-series-toggle {
+  display: inline-flex;
   flex: 0 0 auto;
-  height: 22px;
-  margin-right: 0;
-}
-
-.comparison-series-swatch {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: 3px;
-  vertical-align: middle;
-  border-radius: 50%;
-}
-
-.comparison-match-info {
-  font-size: 10px;
-  line-height: 1.4;
+  align-items: center;
+  gap: var(--ui-space-xs);
+  min-height: 22px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--app-text);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
   white-space: nowrap;
 }
 
-.comparison-stats-select {
-  width: 84px;
+.comparison-series-toggle[aria-pressed='true'] {
+  background-color: color-mix(in srgb, var(--app-text) 8%, transparent);
 }
 
-.comparison-match-info.is-warning {
+.comparison-series-toggle[aria-pressed='false'] {
+  color: var(--app-text-secondary);
+}
+
+.comparison-series-toggle:hover:not(:disabled) {
+  color: var(--app-text);
+  background-color: color-mix(in srgb, var(--app-text) 13%, transparent);
+}
+
+.comparison-series-toggle:focus-visible {
+  outline: 1px solid var(--app-primary);
+  outline-offset: 1px;
+}
+
+.comparison-series-toggle:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.comparison-series-swatch {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--track-color);
+}
+
+.comparison-series-toggle[aria-pressed='false'] .comparison-series-swatch {
+  background-color: currentColor;
+}
+
+.comparison-match-info {
+  min-width: 0;
+  padding-inline: var(--ui-space-xs);
+  overflow: hidden;
   color: var(--el-color-warning);
+  font-size: 10px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .layer-icon-button:disabled {
@@ -2348,14 +2653,28 @@ onUnmounted(() => {
   opacity: 0.35;
 }
 
-.controls {
+.controls,
+.view-controls,
+.track-and-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: var(--ui-space-md);
-  width: 100%;
+  gap: var(--ui-space-xs) var(--controls-gap);
   min-width: 0;
-  position: relative;
+}
+
+.controls {
+  --controls-gap: var(--ui-space-md);
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.view-controls {
+  flex: none;
+}
+
+.track-and-actions {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
 }
 
 .chart-container {
@@ -2369,7 +2688,6 @@ onUnmounted(() => {
 
 .deviation-visual-container {
   position: relative;
-  flex: 1;
   min-height: 0;
   width: 100%;
   overflow: hidden;
@@ -2388,12 +2706,11 @@ onUnmounted(() => {
 }
 
 .deviation-status-card {
-  position: absolute;
-  top: 12px;
-  /* 给 Position 三轴右侧的最大化按钮保留完整点击区域。 */
-  right: 52px;
   z-index: 20;
-  width: min(236px, calc(100% - 28px));
+  width: min(360px, calc(100% - 64px));
+  margin-left: auto;
+  /* 给 Position 三轴右侧的最大化按钮保留完整点击区域。 */
+  margin-right: 52px;
   overflow: hidden;
   color: var(--app-text);
   background: color-mix(in srgb, var(--app-surface-raised) 76%, transparent);
@@ -2403,15 +2720,10 @@ onUnmounted(() => {
   backdrop-filter: blur(16px) saturate(125%);
 }
 
-.deviation-status-card.is-comparison {
-  top: 58px;
-  width: min(340px, calc(100% - 28px));
-}
-
 .deviation-status-card.is-compact {
   width: fit-content;
   min-width: 0;
-  max-width: calc(100% - 28px);
+  max-width: calc(100% - 64px);
 }
 
 .status-card-header {
@@ -2441,6 +2753,18 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+.comparison-stats-select {
+  flex: 0 1 96px;
+  width: 96px;
+  min-width: 0;
+}
+
+.comparison-stats-select :deep(.el-select__wrapper) {
+  min-height: 24px;
+  padding-block: 1px;
+  font-size: 11px;
+}
+
 .status-card-indicator {
   width: 8px;
   height: 8px;
@@ -2458,7 +2782,7 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.deviation-status-card.is-compact .status-card-heading > span:last-child {
+.deviation-status-card.is-compact .status-card-title {
   display: none;
 }
 
@@ -2519,6 +2843,7 @@ onUnmounted(() => {
 }
 
 .status-card-metric-rms {
+  flex-wrap: nowrap;
   gap: var(--ui-space-tight) var(--ui-space-xs);
   font-size: 10px;
 }
@@ -2656,7 +2981,6 @@ onUnmounted(() => {
 }
 
 .position-chart-grid {
-  flex: 1;
   display: grid;
   grid-template-rows: repeat(3, minmax(0, 1fr));
   grid-template-columns: 1fr;
@@ -2678,7 +3002,6 @@ onUnmounted(() => {
 
 .speed-chart-container,
 .sat-num-chart-container {
-  flex: 1;
   min-height: 0;
   width: 100%;
   padding: 10px;
@@ -2687,8 +3010,8 @@ onUnmounted(() => {
 }
 
 .deviation-bottom-status {
+  grid-area: footer;
   display: flex;
-  flex: 0 0 auto;
   align-items: center;
   gap: var(--ui-space-md);
   min-height: 29px;
@@ -2698,9 +3021,7 @@ onUnmounted(() => {
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
-  background: color-mix(in srgb, var(--app-surface-muted) 88%, transparent);
   border-top: 1px solid color-mix(in srgb, var(--app-border) 72%, transparent);
-  backdrop-filter: blur(10px);
 }
 .bottom-status-message {
   min-width: 0;
@@ -2709,28 +3030,41 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .bottom-status-cursor {
-  flex: 0 0 auto;
+  min-width: 0;
   padding-left: 10px;
+  overflow: hidden;
   color: var(--app-text);
   font-weight: 500;
+  text-overflow: ellipsis;
   white-space: nowrap;
   border-left: 1px solid color-mix(in srgb, var(--app-border) 64%, transparent);
 }
-.bottom-status-legend {
+.bottom-status-quality {
   display: flex;
   flex: 0 0 auto;
-  gap: var(--ui-space-xs);
   align-items: center;
+  gap: var(--ui-space-sm);
+  max-width: calc(100% - 2 * var(--ui-space-md));
   margin-left: auto;
+}
+.bottom-status-track-select {
+  flex: 0 0 64px;
+  width: 64px;
+}
+.bottom-status-track-select :deep(.el-select__wrapper) {
+  min-height: 22px;
+  padding: 0 6px;
+  background-color: transparent;
+  font-size: 10.5px;
+}
+.bottom-status-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-md);
+  min-width: 0;
   overflow-x: auto;
   white-space: nowrap;
   scrollbar-width: none;
-}
-.bottom-status-legend > span {
-  padding: 1px 5px;
-  background: color-mix(in srgb, var(--app-surface-raised) 66%, transparent);
-  border: 1px solid color-mix(in srgb, var(--app-border) 48%, transparent);
-  border-radius: 5px;
 }
 .bottom-status-legend::-webkit-scrollbar {
   display: none;
@@ -2847,7 +3181,7 @@ onUnmounted(() => {
 
 @container (max-width: 800px) {
   .control-panel {
-    padding: 0 8px;
+    padding-inline: 8px;
   }
 
   .view-switch {
@@ -2863,24 +3197,11 @@ onUnmounted(() => {
     width: 48px;
     min-width: 24px;
   }
-
 }
 
-@container (max-width: 520px) {
+@container (max-width: 400px) {
   .point-size-control {
     display: none;
-  }
-
-  .comparison-floating {
-    gap: var(--ui-space-xs) var(--ui-space-sm);
-  }
-
-  .comparison-match-info {
-    display: none;
-  }
-
-  .comparison-stats-select {
-    width: 116px;
   }
 }
 
@@ -2889,7 +3210,10 @@ onUnmounted(() => {
     width: 72px;
   }
 
-  .controls,
+  .controls {
+    --controls-gap: var(--ui-space-xs);
+  }
+
   .right-buttons {
     gap: var(--ui-space-xs);
   }

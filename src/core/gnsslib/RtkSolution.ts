@@ -1,4 +1,5 @@
 import { validateNmeaChecksum } from '../data/NmeaStreamParser'
+import { gpsTimeToUtc } from '../gnss/GpsTime'
 
 /**
  * Parser for the text solution formats emitted by Open-GNSS/RTKLIB.
@@ -20,6 +21,7 @@ export interface RtkSolutionReference {
 
 export interface RtkSolution {
   time: string
+  timeSystem?: RtkSolutionTimeSystem
   latitude: number
   longitude: number
   height: number
@@ -53,7 +55,7 @@ export function nmeaQualityToRtkQuality(quality: number): number {
 interface RtkSolutionParserState {
   format: RtkSolutionFormat
   timeFormat: RtkSolutionTimeFormat
-  timeSystem: RtkSolutionTimeSystem
+  timeSystem?: RtkSolutionTimeSystem
   dms: boolean
   reference?: RtkSolutionReference
 }
@@ -203,6 +205,30 @@ export function towToCalendarTime(week: number, tow: number): string | null {
   return `${year}/${month}/${day} ${hour}:${minute}:${seconds}`
 }
 
+/** Read a solution's comparison clock without modifying the solver's displayed time. */
+export function rtkSolutionUtcTimeMs(
+  solution: Pick<RtkSolution, 'time' | 'timeSystem'>,
+): number | null {
+  const match = solution.time.match(/^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)$/)
+  if (!match) return null
+  const [year, month, day, hour, minute, second] = match.slice(1).map(Number)
+  const minuteStart = new Date(Date.UTC(year, month - 1, day, hour, minute))
+  if (
+    minuteStart.getUTCFullYear() !== year ||
+    minuteStart.getUTCMonth() !== month - 1 ||
+    minuteStart.getUTCDate() !== day ||
+    minuteStart.getUTCHours() !== hour ||
+    minuteStart.getUTCMinutes() !== minute ||
+    second >= 60
+  ) {
+    return null
+  }
+  const timeMs = minuteStart.getTime() + Math.round(second * 1000)
+  if (solution.timeSystem === 'gpst') return gpsTimeToUtc(timeMs)
+  if (solution.timeSystem === 'jst') return timeMs - 9 * 3_600_000
+  return timeMs
+}
+
 function parseReference(
   text: string,
   dms: boolean,
@@ -227,9 +253,8 @@ function parseReference(
 function updateStateFromHeader(line: string, state: RtkSolutionParserState): void {
   const text = line.trim()
   if (!text.startsWith('%') && !text.startsWith('+')) return
-  if (/\bUTC\b/i.test(text)) state.timeSystem = 'utc'
-  else if (/\bJST\b/i.test(text)) state.timeSystem = 'jst'
-  else if (/\bGPST\b/i.test(text)) state.timeSystem = 'gpst'
+  const timeSystem = /^[%+]\s*(GPST|UTC|JST)\b/i.exec(text)?.[1]
+  if (timeSystem) state.timeSystem = timeSystem.toLowerCase() as RtkSolutionTimeSystem
   if (/latitude\(d'"\)/i.test(text)) {
     state.format = 'llh'
     state.dms = true
@@ -253,22 +278,22 @@ function updateStateFromHeader(line: string, state: RtkSolutionParserState): voi
 function parseTime(
   fields: string[],
   state: RtkSolutionParserState,
-): { time: string; offset: number } | null {
+): { time: string; timeSystem?: RtkSolutionTimeSystem; offset: number } | null {
   if (fields.length >= 2 && /^(\d{4})[/-]\d{2}[/-]\d{2}$/.test(fields[0])) {
     const time = normalizeCalendarTime(fields[0], fields[1])
-    return time ? { time, offset: 2 } : null
+    return time ? { time, timeSystem: state.timeSystem, offset: 2 } : null
   }
   if (fields.length >= 2 && state.timeFormat === 'tow') {
     const week = integer(fields[0])
     const tow = finite(fields[1])
     const time = week !== null && tow !== null ? towToCalendarTime(week, tow) : null
-    return time ? { time, offset: 2 } : null
+    return time ? { time, timeSystem: state.timeSystem ?? 'gpst', offset: 2 } : null
   }
   if (fields.length >= 2 && /^\d+$/.test(fields[0]) && /^\d+(?:\.\d+)?$/.test(fields[1])) {
     const week = integer(fields[0])
     const tow = finite(fields[1])
     const time = week !== null && tow !== null ? towToCalendarTime(week, tow) : null
-    return time ? { time, offset: 2 } : null
+    return time ? { time, timeSystem: state.timeSystem ?? 'gpst', offset: 2 } : null
   }
   return null
 }
@@ -280,7 +305,7 @@ export class RtkSolutionParser {
     this.state = {
       format: options.format ?? 'llh',
       timeFormat: options.timeFormat ?? 'hms',
-      timeSystem: options.timeSystem ?? 'gpst',
+      timeSystem: options.timeSystem,
       dms: options.dms ?? false,
       reference: options.reference,
     }
@@ -289,7 +314,7 @@ export class RtkSolutionParser {
   public reset(): void {
     this.state.format = 'llh'
     this.state.timeFormat = 'hms'
-    this.state.timeSystem = 'gpst'
+    this.state.timeSystem = undefined
     this.state.dms = false
     this.state.reference = undefined
   }
@@ -366,6 +391,7 @@ export class RtkSolutionParser {
 
     return {
       time: parsedTime.time,
+      timeSystem: parsedTime.timeSystem,
       latitude: position.latitude,
       longitude: position.longitude,
       height: position.height,
@@ -433,6 +459,7 @@ export class NmeaRtkSolutionParser {
       satelliteCount,
       solution: {
         time,
+        timeSystem: 'utc',
         latitude,
         longitude,
         height,

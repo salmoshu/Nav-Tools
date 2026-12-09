@@ -1,6 +1,6 @@
 # Open-GNSS 接入与同步
 
-Nav-Tools 的 GNSS-Lib 使用 `rnx2rtkp` 进行后处理，使用 `rtkrcv` 进行实时解算。两个模式也都可以选择 StarRTK。`rnx2rtkp`、`rtkrcv` 和 GNSS-Raw 的 WebAssembly 解码器均来自 [Open-GNSS](https://github.com/salmoshu/Open-GNSS)。
+Nav-Tools 的 GNSS-Lib 使用 `rnx2rtkp` 进行后处理，使用 `rtkrcv` 进行实时解算。两种模式也都可以选择支持 YAML 的 StarRTK-OG。`rnx2rtkp`、`rtkrcv` 和 GNSS-Raw 的 WebAssembly 解码器均来自 [Open-GNSS](https://github.com/salmoshu/Open-GNSS)。
 
 ## 名称与依赖
 
@@ -55,13 +55,11 @@ Open-GNSS 当前默认的 Linux 实时引擎编译配置启用 GPS、Galileo、B
 
 后处理模式还支持 RTKLIB-EX 2.5.1。在「输入」页选择 RTKLIB-EX，再选择其 Windows `rnx2rtkp.exe`，并保留同目录下的 `librtklib.dll`。两个引擎的可执行文件名称相同，不要混用。RTKLIB-EX 的「选项」页按原生参数分组，可搜索、加载和保存独立的 `.conf`。执行时使用这份配置，不会套用 OpenGNSS 的选项。选择 `pos1-posmode=single` 时只需要流动站 OBS 和导航文件。RTKLIB-EX 在此工作区只用于后处理。
 
-在后处理或实时解算的「输入」页选择 StarRTK，然后选择本机的 `StarRTK.exe`（Windows）或 `StarRTK`（Linux）。文件选择器也会识别这两个文件名并切换引擎。请使用 `StarRTK --help` 中列有 `--config` 的版本。
+在「输入」页选择 **StarRTK-OG**，并指定支持 YAML 的 `StarRTK-OG.exe`（Windows）或 `StarRTK-OG`（Linux）。「选项」页加载和保存 `.yaml` 或 `.yml`，可直接使用 StarRTK-OG 的 `config/og/default.yaml`。两种入口读取公共参数后，分别应用 `postprocess` 或 `realtime` 覆盖。可搜索 `pos3-spp-mode` 选择 WLS 或 EKF，也可用 `pos3-snrmask_*` 和 `pos2-snrmask_*` 分别调整单点与 RTK 的 SNR 门限。
 
-- 在「处理选项 → 定位与站点 → 定位模式」选择 SPP、RTD 或 RTK。SPP 只需流动站，RTD 用双站伪距差分，RTK 用双站载波相位且为默认选项。SPP 和 RTD 需要支持 `positioning_mode` 的 StarRTK 1.1.11 构建。
-- 后处理使用未压缩的 RINEX OBS 和一份覆盖观测时段的 RINEX NAV。切换到 SPP 后隐藏基站 OBS，时间轴使用流动站时段。RTD 和 RTK 则使用双站重叠时段。
-- 实时解算使用 RTCM3，可选网络、串口或文件回放。SPP 只显示流动站，RTD 和 RTK 显示流动站及基站。带 `.tag` 的文件可启用时间标签并设置回放倍速。
-- 两种工作方式都可选 POS（RTKLIB LLH/GPST）或 NMEA（UTC）。StarRTK 参数分为定位与站点、观测与频点、模糊度固定、质量控制、滤波与连续性、输出与诊断。RTD 的最少卫星数和最大三维位置 RMS 在「质量控制」，SPP 滤波在「滤波与连续性」。不适用的选项随模式隐藏，已有设置会保留。
-- 可载入旧平铺 YAML 或新分组 YAML。「保存 YAML」按界面分类导出，搜索可定位新旧配置键。Nav-Tools 启动解算器时仍生成平铺 YAML，继续兼容旧 EXE 支持的选项。如果把分组 YAML 直接交给 StarRTK 命令行，请使用支持该格式的构建。
+- **后处理**的单点模式需要流动站 OBS 和一份广播星历 NAV，RTK 还需要基站 OBS。时间范围通过原生 `-ts` 和 `-te` 传给解算器。
+- **实时解算**支持 TCP 客户端、串口和文件。单点模式使用一路含观测和广播星历的 RTCM3 流，RTK 还需要基站流。回放时可填写参考 GPS 周和周内秒；实时 RTK 还可设置最大基站龄期。
+- 两种工作方式都支持 POS（LLH）和 NMEA。应用把解算配置写入临时 YAML，再启动 StarRTK-OG。
 
 使用 `rnx2rtkp` 时，「处理时间范围」时间轴会读取 Rover OBS 的首尾历元。相对定位模式选择 Base OBS 后，时间轴使用两者的重叠时段；单点和 PPP 模式使用 Rover 时段。拖动两端可截取时段，选择「全部时段」可恢复完整范围；同一路径的文件重新生成后可点击「刷新」。时间以 GPST 显示，并传递给 `rnx2rtkp -ts/-te`。载入配置中的起止时间也会反映到时间轴。若两站时段不重叠，执行按钮会禁用；无法自动读取时间时请刷新或检查观测文件。普通 RINEX 和 gzip 压缩的观测文件支持读取时间范围。
 
@@ -75,7 +73,7 @@ GNSS-Lib 默认包含三个可独立调整大小和位置的组件：
 
 后处理与实时模式分别保存输入和选项。切换模式不会清空上一任务的结果；启动新任务时才重置消息、统计和坐标起点。运行中及停止收尾期间禁止切换模式，主进程也会阻止跨窗口并行启动两种解算引擎。
 
-处理选项默认显示「常用」。后处理按「常用、模糊度固定、质量控制、基站与约束、误差与滤波、输出与诊断」分类，一次只显示当前分类；实时模式使用相同布局，并提供前五类共用的解算参数。宽组件使用左侧导航，窄组件改用分类下拉框，表单随组件宽度切换为两列或一列。误差与滤波中的初始状态、过程噪声默认折叠。
+算法配置默认显示「常用」。后处理按「常用、模糊度固定、质量控制、基站与约束、误差与滤波、输出与诊断」分类，一次只显示当前分类；实时模式使用相同布局，并提供前五类共用的解算参数。宽组件使用左侧导航，窄组件改用分类下拉框，表单随组件宽度切换为两列或一列。误差与滤波中的初始状态、过程噪声默认折叠。
 
 实时模式可选择基础 `rtkrcv.conf`。原有基础选项由界面覆盖；共享的高级参数从文件读取，界面手动修改后优先于文件，其他文件选项保留。可重新读取配置，或恢复文件中的高级参数。再次启动时会重新读取文件，读取失败会提示并阻止启动。未选择配置文件时使用界面显示的值。解算方向和时间范围属于后处理选项；实时解算内部使用 LLH/GPST 输出供工作区读取，因此不提供与后处理相同的输出格式切换。
 

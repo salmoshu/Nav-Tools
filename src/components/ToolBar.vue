@@ -811,7 +811,6 @@ import {
   View,
 } from '@element-plus/icons-vue'
 import { useApplicationSelector } from '@/composables/useApplicationSelector'
-import { shouldPreserveDeviceForHandoff } from '@/composables/useAppHandoff'
 import { getPanelIconComponent } from '@/settings/panelIcons'
 import { textDataParserOptions, dataFormatOptions } from '@/composables/useDataSourceManager'
 import { FORMAT_LABELS } from '@/core/data/DataFormat'
@@ -1117,11 +1116,12 @@ const handleDeviceConnected = () => {
   if (fileInputActive.value) return
   if (deviceConnecting.value === true) {
     // 连接中点击开关: 终止当前正在进行的连接尝试
-    deviceInstance.cancelNetworkConnect()
+    if (deviceInstance.globalDevice.value.type === 'network') deviceInstance.cancelNetworkConnect()
+    else void deviceInstance.closeCurrDevice().catch(showDeviceCloseError)
     return
   }
   if (deviceConnected.value === true) {
-    deviceInstance.closeCurrDevice()
+    void deviceInstance.closeCurrDevice().catch(showDeviceCloseError)
   } else {
     if (deviceInstance.globalDevice.value.connected === null) {
       // 如果没有设备配置，打开输入对话框
@@ -1131,6 +1131,10 @@ const handleDeviceConnected = () => {
       deviceInstance.openCurrDevice()
     }
   }
+}
+
+function showDeviceCloseError(error: unknown): void {
+  ElMessage.error(error instanceof Error ? error.message : String(error))
 }
 
 watch(showInputDialog, (open) => {
@@ -1159,8 +1163,6 @@ watch(currentApplicationId, (newApplicationId, oldApplicationId) => {
 
   showSaveButton.value = false
   ipcRenderer?.send('console-to-node', ['watch:application', newApplicationId])
-  if (!shouldPreserveDeviceForHandoff(oldApplicationId, newApplicationId))
-    deviceInstance.removeCurrDevice()
 })
 
 // 扩展事件定义

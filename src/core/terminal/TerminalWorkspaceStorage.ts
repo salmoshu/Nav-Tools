@@ -149,7 +149,15 @@ function normalizeLaunchSpec(value: unknown): TerminalLaunchSpec | undefined {
   const cwd = optionalString(record.cwd)
   const label = optionalString(record.label)
   if (record.kind === 'local' && isLocalShellKind(record.localShell)) {
-    return { kind: 'local', localShell: record.localShell, cwd, label }
+    return {
+      kind: 'local',
+      localShell: record.localShell,
+      ...(record.localShell === 'powershell' && record.loadPowerShellProfile === true
+        ? { loadPowerShellProfile: true }
+        : {}),
+      cwd,
+      label,
+    }
   }
   if (record.kind === 'wsl') {
     const wslDistro = optionalString(record.wslDistro)

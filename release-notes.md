@@ -1,5 +1,17 @@
 # Nav-Tools 更新日志
 
+## v1.9.8
+
+- 精简重复的消息提醒：组件全屏与纯净模式、串口/网络连接成功、播放与文件加载、参考轨迹加载、图表清空及状态项增删不再弹出成功提示；左下角连接开关和组件内容直接显示状态。错误、异常断线及导出、保存、复制等操作结果提醒保留。
+- GNSS Solver 的 StarRTK 引擎升级为 StarRTK-OG，后处理与实时解算统一使用分组 YAML 配置，支持按模式应用参数、SPP/RTK 配置及原生时间范围参数。
+- 相机参数支持在本机预检并通过 SSH 部署 host/lidar 功能包，双包按 host → lidar 顺序安装，不再依赖 WSL；PowerShell 默认快速启动，可按需加载个人配置并处理启动超时。
+- 完善 Deviation 双轨迹、当前历元标记和定位状态显示，改进 GNSS 配置、图表交互及应用切换时的数据源清理。
+
+- Removes redundant success messages for fullscreen and pure-content modes, serial/network connections, playback and file loading, reference tracks, chart clearing, and status-item edits. The connection switch and panel content already show these states. Errors, unexpected disconnections, and confirmations for exports, saves, and clipboard actions remain.
+- Upgrades the GNSS Solver StarRTK engine to StarRTK-OG with grouped YAML configuration for post-processing and real-time operation, mode-scoped parameters, SPP/RTK settings, and native time-range arguments.
+- Adds local validation and SSH deployment for camera host/lidar packages, ordered host-before-lidar installation without WSL. PowerShell now starts quickly by default, with optional profile loading and slow-start handling.
+- Improves Deviation dual tracks, current-epoch markers, and position status, along with GNSS configuration, chart interactions, and data-source cleanup when switching applications.
+
 ## v1.9.7
 
 - 消息组件新增 Raw、Packet、Message 视图，可查看识别后的字段和表格。GNSS 的 RTCM3 文件和实时流在消息组件中保留原始帧，其他组件使用内置单点定位生成的 NMEA。

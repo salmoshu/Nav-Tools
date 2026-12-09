@@ -5,17 +5,16 @@ import * as path from 'node:path'
 import type { WebContents } from 'electron'
 import {
   buildRtkNaviConfig,
+  buildStarRtkRtcmArgs,
   parseRtkNaviSolutionRecord,
   starRtkInputStreams,
+  starRtkRealtimeRequiresBase,
   type RtkNaviRunState,
   type RtkNaviSolution,
   type RtkNaviStartRequest,
   type RtkNaviStatus,
 } from '../../../src/core/gnsslib/RtkNavi'
-import {
-  starRtkSolutionFormat,
-  type StarRtkSolutionFormat,
-} from '../../../src/core/gnsslib/StarRtkConfig'
+import { rebaseStarRtkOgConfig, type StarRtkSolutionFormat } from '../../../src/core/gnsslib/StarRtkOgConfig'
 import { gnssSolverTasks } from './GnssSolverTasks'
 
 interface RtkNaviJob {
@@ -76,21 +75,28 @@ export class RtkNaviService {
     }
 
     const request = this.normalizePaths({ ...rawRequest, inputs })
-    const engineName = starRtk ? 'StarRTK' : 'rtkrcv'
-    const solutionFormat =
-      (starRtk && starRtkSolutionFormat(request.starRtkSolutionFormat)) || 'pos'
+    if (starRtk) {
+      if (request.starRtkConfigPath && !/\.ya?ml$/i.test(request.starRtkConfigPath)) {
+        throw new Error('StarRTK-OG 需要 .yaml 或 .yml 配置文件')
+      }
+      if (request.starRtkConfigContent === undefined && request.starRtkConfigPath) {
+        request.starRtkConfigContent = await fs.readFile(request.starRtkConfigPath, 'utf8')
+      }
+      if (!starRtkRealtimeRequiresBase(request)) request.inputs = request.inputs.slice(0, 1)
+    }
+    const engineName = starRtk ? 'StarRTK-OG' : 'rtkrcv'
+    const solutionFormat = starRtk && request.starRtkSolutionFormat === 'nmea' ? 'nmea' : 'pos'
     const outputPath =
       request.outputPath ||
       path.join(this.workspace, 'results', `${request.runId}.${solutionFormat}`)
     if (!request.outputPath) await fs.mkdir(path.dirname(outputPath), { recursive: true })
-    buildRtkNaviConfig(request, outputPath)
     await this.validateFiles(request, outputPath)
     const cancelled = () =>
       sender.isDestroyed() || gnssSolverTasks.isCancelled('realtime', sender.id, request.runId)
     if (cancelled()) return { runId: request.runId, state: 'stopped', outputPath }
     await fs.mkdir(this.workspace, { recursive: true })
     const runDirectory = await fs.mkdtemp(path.join(this.workspace, 'run-'))
-    const configPath = path.join(runDirectory, starRtk ? 'starrtk.yaml' : 'rtkrcv.conf')
+    const configPath = path.join(runDirectory, starRtk ? 'starrtk-og.yaml' : 'rtkrcv.conf')
 
     try {
       const baseConfig =
@@ -98,9 +104,12 @@ export class RtkNaviService {
           ? await fs.readFile(request.options.baseConfigPath, 'utf8')
           : ''
       const generatedConfig = buildRtkNaviConfig(request, outputPath, baseConfig)
+      const configDirectory = request.starRtkConfigPath ? path.dirname(request.starRtkConfigPath) : process.cwd()
       await fs.writeFile(
         configPath,
-        `${baseConfig.trimEnd()}${baseConfig ? '\n' : ''}${generatedConfig}`,
+        starRtk
+          ? rebaseStarRtkOgConfig(generatedConfig, 'realtime', (value) => path.resolve(configDirectory, value))
+          : `${baseConfig.trimEnd()}${baseConfig ? '\n' : ''}${generatedConfig}`,
         'utf8',
       )
       const previousOutput = await fs.stat(outputPath).catch((error: { code?: string }) => {
@@ -113,9 +122,11 @@ export class RtkNaviService {
       }
       const executable =
         request.executablePath || (process.platform === 'win32' ? 'rtkrcv.exe' : 'rtkrcv')
-      const args = starRtk ? ['realtime', '--config', configPath] : ['-nc', '-o', configPath]
+      const args = starRtk
+        ? buildStarRtkRtcmArgs(request, configPath, outputPath)
+        : ['-nc', '-o', configPath]
       const child = this.spawnProcess(executable, args, {
-        cwd: runDirectory,
+        cwd: starRtk && request.starRtkConfigPath ? path.dirname(request.starRtkConfigPath) : runDirectory,
         windowsHide: true,
         shell: false,
       })
@@ -214,21 +225,16 @@ export class RtkNaviService {
 
   private normalizePaths(request: RtkNaviStartRequest): RtkNaviStartRequest {
     const outputPath = request.outputPath?.trim() ? path.resolve(request.outputPath.trim()) : ''
+    const starRtkConfigPath = request.starRtkConfigPath?.trim()
+      ? path.resolve(request.starRtkConfigPath.trim())
+      : ''
     return {
       ...request,
       executablePath: request.executablePath?.trim()
         ? path.resolve(request.executablePath.trim())
         : '',
       outputPath,
-      starRtkProcessing: request.starRtkProcessing && {
-        ...request.starRtkProcessing,
-        trace_directory: request.starRtkProcessing.trace_directory?.trim()
-          ? path.resolve(
-              outputPath ? path.dirname(outputPath) : this.workspace,
-              request.starRtkProcessing.trace_directory,
-            )
-          : '',
-      },
+      starRtkConfigPath,
       inputs: request.inputs.map((stream) => ({
         ...stream,
         path:
@@ -247,19 +253,14 @@ export class RtkNaviService {
 
   private async validateFiles(request: RtkNaviStartRequest, outputPath: string): Promise<void> {
     const starRtk = request.engine === 'starrtk'
-    const engineName = starRtk ? 'StarRTK' : 'rtkrcv'
+    const engineName = starRtk ? 'StarRTK-OG' : 'rtkrcv'
     if (request.executablePath)
       await requireFile(request.executablePath, `${engineName} 可执行文件`)
     const protectedPaths: string[] = []
     for (const stream of request.inputs) {
-      if (stream.enabled && stream.type === 'file') {
+      if (stream.enabled && stream.type === 'file' && (!starRtk || stream.path.trim())) {
         await requireFile(stream.path, '输入文件')
         protectedPaths.push(stream.path)
-        if (starRtk && stream.timeTag) {
-          const tagFile = `${stream.path}.tag`
-          await requireFile(tagFile, 'RTCM3 回放时间标签文件')
-          protectedPaths.push(tagFile)
-        }
       }
     }
     if (!starRtk && request.options.baseConfigPath) {
@@ -267,6 +268,7 @@ export class RtkNaviService {
       protectedPaths.push(request.options.baseConfigPath)
     }
     if (request.executablePath) protectedPaths.push(request.executablePath)
+    if (starRtk && request.starRtkConfigPath) protectedPaths.push(request.starRtkConfigPath)
     if (protectedPaths.some((item) => comparablePath(item) === comparablePath(outputPath))) {
       throw new Error(`解决方案输出不能覆盖输入文件、处理配置或 ${engineName} 可执行文件`)
     }

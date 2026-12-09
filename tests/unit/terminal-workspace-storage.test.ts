@@ -62,6 +62,18 @@ describe('TerminalWorkspaceStorage', () => {
     expect(findTerminalPane(restored.tabs[0].root, 'legacy-pane')?.launch).toBeUndefined()
   })
 
+  it('keeps an explicit PowerShell profile opt-in when restoring the workspace', () => {
+    const storage = new TerminalWorkspaceStorage(localStorage)
+    const tab = createTerminalTab('PowerShell')
+    if (tab.root.kind !== 'pane') throw new Error('Expected a pane')
+    tab.root.launch = { kind: 'local', localShell: 'powershell', loadPowerShellProfile: true }
+    storage.save({ tabs: [tab], activeTabId: tab.id })
+
+    const restored = storage.load()
+    expect(findTerminalPane(restored.tabs[0].root, tab.root.id)?.launch).toEqual(tab.root.launch)
+    expect(planTerminalRecovery(restored.tabs, new Set()).targets[0]?.launch).toEqual(tab.root.launch)
+  })
+
   it('persists the per-pane GUI presentation and drops malformed values', () => {
     const storage = new TerminalWorkspaceStorage(localStorage)
     const tab = createTerminalTab('Terminal')

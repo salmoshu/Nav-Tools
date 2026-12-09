@@ -18,9 +18,9 @@ export interface EpochTimelineSource {
 
 interface TimelineOptions {
   mode: FileTimelineMode
-  speed: number
+  speed?: number
   startElapsedMilliseconds?: number
-  applyEpoch(index: number): void
+  applyEpoch?(index: number): void
 }
 
 export function createFileTimeline() {
@@ -193,9 +193,9 @@ export function createFileTimeline() {
     indexing.value = false
     indexingProgress.value = 100
     source = epochSource
-    applyEpoch = options.applyEpoch
+    applyEpoch = options.applyEpoch ?? null
     mode.value = options.mode
-    setPlaybackSpeed(options.speed)
+    if (options.speed !== undefined) setPlaybackSpeed(options.speed)
     totalEpochs.value = epochSource.length
     durationMilliseconds.value = epochSource.duration
 
@@ -229,6 +229,10 @@ export function createFileTimeline() {
     cursorTime.value = ''
   }
 
+  function usesSource(epochSource: EpochTimelineSource): boolean {
+    return source === epochSource
+  }
+
   return {
     active,
     indexing,
@@ -247,6 +251,7 @@ export function createFileTimeline() {
     updateIndexingProgress,
     attachTimeline,
     clearTimeline,
+    usesSource,
     play,
     pause,
     togglePlayback,

@@ -184,6 +184,10 @@
   font-weight: 650;
 }
 
+.solver-config-reset {
+  margin-left: auto;
+}
+
 .solver-config-heading code {
   padding: var(--ui-space-tight) var(--ui-space-xs);
   border: 1px solid var(--app-border);

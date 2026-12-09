@@ -127,6 +127,11 @@ export const POWERSHELL_PROMPT_INTEGRATION =
 const INPUT_ECHO_WINDOW_MS = 600
 /** Terminal redraws emitted immediately after a PTY resize are layout feedback, not user activity. */
 const RESIZE_REDRAW_WINDOW_MS = 250
+export const POWERSHELL_STARTUP_GRACE_MS = 10_000
+const POWERSHELL_PROMPT_MARKER = '\x1b]133;A'
+const POWERSHELL_PROMPT_TAIL_LENGTH = POWERSHELL_PROMPT_MARKER.length + 1
+// eslint-disable-next-line no-control-regex -- OSC 133 A can end in BEL or ST
+const POWERSHELL_PROMPT_PATTERN = /\x1b\]133;A(?:\x07|\x1b\\)/
 /** OSC 7: file://host/path(bash/WSL 注入 PROMPT_COMMAND 上报);OSC 9;9: PowerShell 注入 prompt 上报 */
 const OSC_CWD_PATTERN =
   // eslint-disable-next-line no-control-regex -- 终端转义序列解析必须匹配控制字符
@@ -147,6 +152,7 @@ interface LocalSession extends BaseSession {
   type: 'pty'
   process: IPty
   request: TerminalCreateRequest
+  startupTimer?: ReturnType<typeof setTimeout>
 }
 
 interface SshSession extends BaseSession {
@@ -346,6 +352,7 @@ export class TerminalService {
     if (!session) return
     this.sessions.delete(sessionId)
     if (session.type === 'pty') {
+      this.clearPtyStartup(session)
       session.process.kill()
       return
     }
@@ -969,12 +976,13 @@ export class TerminalService {
     const launch = resolvePtyLaunch(request, this.host)
     const spawnCwd = validCwd(request.cwd, this.host)
     const initialCwd = request.kind === 'wsl' ? request.cwd?.trim() || undefined : spawnCwd
+    const waitForPrompt = request.kind === 'local' && request.localShell === 'powershell'
     const id = this.host.createId('term')
     const info: TerminalSessionInfo = {
       id,
       kind: request.kind,
       title: launch.title,
-      status: 'ready',
+      status: waitForPrompt ? 'connecting' : 'ready',
       ...(initialCwd ? { cwd: initialCwd } : {}),
     }
     const processHandle = this.host.spawnPty(launch.executable, launch.args, {
@@ -993,14 +1001,28 @@ export class TerminalService {
       request: { ...request },
     }
     this.sessions.set(id, session)
+    if (waitForPrompt) {
+      session.startupTimer = this.host.setTimeout(() => {
+        if (this.sessions.get(id) !== session || info.status !== 'connecting') return
+        info.startupDelayed = true
+        this.emitStatus(session)
+      }, POWERSHELL_STARTUP_GRACE_MS)
+    }
     processHandle.onData((data) => this.handleOutput(session, data))
     processHandle.onExit(({ exitCode }) => {
       if (!this.sessions.has(id)) return
+      this.clearPtyStartup(session)
       session.info.status = exitCode === 0 ? 'closed' : 'error'
       this.emitStatus(session, undefined, exitCode)
     })
     this.emitStatus(session)
     return { ...info }
+  }
+
+  private clearPtyStartup(session: LocalSession): void {
+    if (session.startupTimer !== undefined) this.host.clearTimeout(session.startupTimer)
+    delete session.startupTimer
+    delete session.info.startupDelayed
   }
 
   private async createSshSession(
@@ -1312,8 +1334,17 @@ export class TerminalService {
   }
 
   private handleOutput(session: TerminalSession, data: string): void {
+    const firstPowerShellPrompt =
+      session.type === 'pty' &&
+      session.startupTimer !== undefined &&
+      POWERSHELL_PROMPT_PATTERN.test(session.scrollback.slice(-POWERSHELL_PROMPT_TAIL_LENGTH) + data)
     session.scrollback = (session.scrollback + data).slice(-MAX_SCROLLBACK_CHARS)
     this.trackCwd(session, data)
+    if (firstPowerShellPrompt) {
+      this.clearPtyStartup(session)
+      session.info.status = 'ready'
+      this.emitStatus(session)
+    }
     // 紧随用户输入到达的输出基本是终端回显,标记 activity:false,
     // 渲染层据此跳过 tab 忙碌动画,只有真实输出才驱动活动状态
     const now = this.host.now()
@@ -1672,7 +1703,13 @@ function resolvePtyLaunch(
       executable: 'powershell.exe',
       // 经启动参数注入:控制台代码页切 UTF-8(防中文系统 GBK 乱码) +
       // PSReadLine/prompt 钩子,上报 OSC 133 命令/提示符/退出码标记
-      args: ['-NoLogo', '-NoExit', '-Command', POWERSHELL_PROMPT_INTEGRATION],
+      args: [
+        '-NoLogo',
+        '-NoExit',
+        ...(request.loadPowerShellProfile === true ? [] : ['-NoProfile']),
+        '-Command',
+        POWERSHELL_PROMPT_INTEGRATION,
+      ],
       title: 'PowerShell',
     }
   if (kind === 'cmd') return { executable: 'cmd.exe', args: ['/K', 'chcp 65001>nul'], title: 'CMD' }

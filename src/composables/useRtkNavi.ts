@@ -3,7 +3,6 @@ import {
   buildRtkNaviConfig,
   buildStarRtkRealtimeConfig,
   createDefaultRtkNaviSettings,
-  starRtkInputStreams,
   type RtkNaviEngine,
   type RtkNaviInputStream,
   type RtkNaviLogEvent,
@@ -12,25 +11,25 @@ import {
   type RtkNaviSolutionEvent,
   type RtkNaviStatus,
 } from '@/core/gnsslib/RtkNavi'
-import type { RtkPostSaveConfigRequest } from '@/core/gnsslib/RtkPost'
 import {
-  restoreStarRtkProcessing,
-  starRtkProcessing,
-  starRtkTiming,
-  type StarRtkConfiguration,
-  type StarRtkProcessingOptions,
+  mergeStarRtkOgRuntimeOptions,
+  restoreStarRtkOgConfigContent,
+  restoreStarRtkOgParameters,
+  starRtkIsSinglePoint,
+  starRtkMaxBaseAgeS,
   type StarRtkSolutionFormat,
-  type StarRtkTimingOptions,
-} from '@/core/gnsslib/StarRtkConfig'
+} from '@/core/gnsslib/StarRtkOgConfig'
 import { JsonStorage } from '@/core/storage/JsonStorage'
 import { t } from '@/i18n'
 import { parseRtkPostConfig } from '@/core/gnsslib/RtkPostConfig'
+import type { RtkLibExParameters } from '@/core/gnsslib/RtkLibExConfig'
 import {
   createDefaultRtkNaviAdvancedOptions,
   RTKNAVI_ADVANCED_CONFIG,
   type RtkNaviAdvancedKey,
 } from '@/core/gnsslib/RtkNaviAdvancedOptions'
 import type { SolverOptionKey, SolverOptionValue } from '@/core/gnsslib/GnssSolverOptions'
+import { fileFromGnssProfile } from './gnssProfilePath'
 
 interface RtkNaviFormSettings extends RtkNaviSettings {
   engine: RtkNaviEngine
@@ -38,9 +37,13 @@ interface RtkNaviFormSettings extends RtkNaviSettings {
     executablePath: string
     outputPath: string
     inputs: RtkNaviInputStream[]
-    processing: StarRtkProcessingOptions
     solutionFormat: StarRtkSolutionFormat
-    timing: StarRtkTimingOptions
+    maxBaseAgeS: number
+    referenceWeek?: number
+    referenceSeconds?: number
+    configContent: string
+    nativeParameters: RtkLibExParameters
+    nativeConfigPath: string
   }
 }
 
@@ -49,13 +52,11 @@ const storage = new JsonStorage(localStorage)
 const settings = reactive(loadSettings())
 const isStarRtk = computed(() => settings.engine === 'starrtk')
 const engineSettings = computed(() => (isStarRtk.value ? settings.starRtk : settings))
+const isStarRtkSingle = computed(() =>
+  isStarRtk.value && starRtkIsSinglePoint(settings.starRtk.nativeParameters),
+)
 const activeInputs = computed(() =>
-  isStarRtk.value
-    ? starRtkInputStreams({
-        inputs: settings.starRtk.inputs,
-        starRtkProcessing: settings.starRtk.processing,
-      })
-    : settings.inputs,
+  isStarRtk.value ? settings.starRtk.inputs.slice(0, isStarRtkSingle.value ? 1 : 2) : settings.inputs,
 )
 const solutionFormat = computed(() => (isStarRtk.value ? settings.starRtk.solutionFormat : 'pos'))
 const status = ref<RtkNaviStatus>({ runId: '', state: 'idle', outputPath: '' })
@@ -107,9 +108,18 @@ export function useRtkNavi() {
       advancedOptionOverrides: [...settings.advancedOptionOverrides],
       ...(isStarRtk.value
         ? {
-            starRtkProcessing: starRtkProcessing(settings.starRtk.processing),
             starRtkSolutionFormat: settings.starRtk.solutionFormat,
-            starRtkTiming: starRtkTiming(settings.starRtk.timing),
+            starRtkMaxBaseAgeS: settings.starRtk.maxBaseAgeS,
+            ...(settings.starRtk.inputs.some((input) => input.type === 'file') &&
+            (settings.starRtk.referenceWeek !== undefined || settings.starRtk.referenceSeconds !== undefined)
+              ? { starRtkReference: {
+                  week: settings.starRtk.referenceWeek,
+                  secondsOfWeek: settings.starRtk.referenceSeconds,
+                } }
+              : {}),
+            starRtkConfigContent: settings.starRtk.configContent,
+            starRtkConfigPath: settings.starRtk.nativeConfigPath,
+            starRtkParameters: { ...settings.starRtk.nativeParameters },
           }
         : {}),
     }
@@ -124,28 +134,58 @@ export function useRtkNavi() {
     )
   }
 
-  function applyStarRtkConfig(config: StarRtkConfiguration): void {
-    const live = config.realtime
-    settings.starRtk.processing = config.processing
-    if (live) {
-      settings.starRtk.timing = starRtkTiming(live)
-      updateStarRtkSolutionFormat(live.solution_format ?? 'pos')
+  function applyStarRtkRuntimeOptions(options: RtkLibExParameters, sourcePath: string): void {
+    const target = settings.starRtk
+    target.inputs.forEach((input, index) => {
+      const prefix = `inpstr${index + 1}`
+      const type = options[`${prefix}-type`]
+      if (type === 'serial' || type === '1') input.type = 'serial'
+      else if (type === 'file' || type === '2') input.type = 'file'
+      else if (type === 'tcpcli' || type === '4') input.type = 'tcpcli'
+      else if (type !== undefined) return
+      const path = options[`${prefix}-path`]
+      if (path) input.path = input.type === 'file' ? fileFromGnssProfile(sourcePath, path) : path
+    })
+    if (options['max-base-age'] !== undefined) {
+      const age = Number(options['max-base-age'])
+      if (age >= 0 && age <= 120) target.maxBaseAgeS = age
+    }
+    if (options['reference-week'] !== undefined) {
+      const week = Number(options['reference-week'])
+      target.referenceWeek = Number.isInteger(week) && week >= 0 && week <= 10000 ? week : undefined
+    }
+    if (options['reference-sow'] !== undefined) {
+      const sow = Number(options['reference-sow'])
+      target.referenceSeconds = sow >= 0 && sow < 604800 ? sow : undefined
     }
   }
 
-  function exportStarRtkConfig(): RtkPostSaveConfigRequest {
+  async function saveStarRtkConfig(): Promise<string | null> {
+    const save = window.electronAPI?.rtkPostSaveConfig
+    if (!save) throw new Error(t('gnssRaw.rtkpost.desktopOnly'))
     const request = requestSettings()
-    const inputPaths = request.inputs.flatMap((stream) =>
-      stream.type === 'file' && stream.path
-        ? [stream.path, ...(stream.timeTag ? [`${stream.path}.tag`] : [])]
-        : [],
-    )
-    return {
-      defaultPath: 'starrtk-realtime.yaml',
-      format: 'yaml',
-      content: buildStarRtkRealtimeConfig(request, request.outputPath, 'grouped'),
-      protectedPaths: [request.executablePath, request.outputPath, ...inputPaths],
+    const inputPaths = request.inputs.filter((stream) => stream.type === 'file').map((stream) => stream.path)
+    const replay = request.starRtkReference
+    const runtime: RtkLibExParameters = {
+      'max-base-age': String(settings.starRtk.maxBaseAgeS),
+      'reference-week': replay?.week === undefined ? '' : String(replay.week),
+      'reference-sow': replay?.secondsOfWeek === undefined ? '' : String(replay.secondsOfWeek),
     }
+    for (let index = 0; index < 2; index++) {
+      const stream = request.inputs[index]
+      const prefix = `inpstr${index + 1}`
+      runtime[`${prefix}-type`] = stream?.type ?? 'off'
+      runtime[`${prefix}-path`] = stream?.path ?? ''
+      runtime[`${prefix}-format`] = 'rtcm3'
+    }
+    const savedPath = await save({
+      defaultPath: settings.starRtk.nativeConfigPath || 'starrtk-og.yaml',
+      format: 'yaml',
+      content: mergeStarRtkOgRuntimeOptions(buildStarRtkRealtimeConfig(request), runtime, 'realtime'),
+      protectedPaths: [request.executablePath, request.outputPath, ...inputPaths].filter((item) => item.trim()),
+    })
+    if (savedPath) settings.starRtk.nativeConfigPath = savedPath
+    return savedPath
   }
 
   function loadBaseConfig(): Promise<boolean> {
@@ -234,6 +274,25 @@ export function useRtkNavi() {
     if (!(await loadBaseConfig())) settings.advancedOptionOverrides = previous
   }
 
+  function resetOptions(): void {
+    if (running.value || configStatus.value === 'loading') return
+    if (isStarRtk.value) {
+      settings.starRtk.maxBaseAgeS = starRtkMaxBaseAgeS()
+      settings.starRtk.referenceWeek = undefined
+      settings.starRtk.referenceSeconds = undefined
+      settings.starRtk.configContent = ''
+      settings.starRtk.nativeParameters = {}
+      settings.starRtk.nativeConfigPath = ''
+      updateStarRtkSolutionFormat('pos')
+    } else {
+      ++configRevision
+      settings.options = createDefaultRtkNaviSettings().options
+      settings.advancedOptionOverrides = []
+      configStatus.value = 'idle'
+      configDetail.value = ''
+    }
+  }
+
   async function start(requestRunId?: string): Promise<void> {
     if (running.value) return
     const revision = ++startRevision
@@ -302,12 +361,13 @@ export function useRtkNavi() {
   return {
     settings,
     isStarRtk,
+    isStarRtkSingle,
     engineSettings,
     activeInputs,
     solutionFormat,
     updateStarRtkSolutionFormat,
-    applyStarRtkConfig,
-    exportStarRtkConfig,
+    applyStarRtkRuntimeOptions,
+    saveStarRtkConfig,
     status,
     running,
     latestSolution,
@@ -320,6 +380,7 @@ export function useRtkNavi() {
     configDetail,
     loadBaseConfig,
     restoreBaseConfig,
+    resetOptions,
     updateOption,
     start,
     stop,
@@ -333,11 +394,11 @@ function loadSettings(): RtkNaviFormSettings {
   const saved = storage.read<Partial<RtkNaviFormSettings> | null>(STORAGE_KEY, null)
   const stored = saved && typeof saved === 'object' ? saved : {}
   const starRtk = stored.starRtk
-  let timing = starRtkTiming()
+  let maxBaseAgeS = starRtkMaxBaseAgeS()
   try {
-    timing = starRtkTiming(starRtk?.timing)
+    maxBaseAgeS = starRtkMaxBaseAgeS(starRtk?.maxBaseAgeS)
   } catch {
-    // Invalid saved timing values fall back to the native defaults.
+    // Invalid saved values fall back to the native default.
   }
   const storedOptions: Partial<RtkNaviSettings['options']> =
     stored.options && typeof stored.options === 'object' ? stored.options : {}
@@ -346,18 +407,28 @@ function loadSettings(): RtkNaviFormSettings {
     starRtk: {
       executablePath: typeof starRtk?.executablePath === 'string' ? starRtk.executablePath : '',
       outputPath: typeof starRtk?.outputPath === 'string' ? starRtk.outputPath : '',
-      inputs: [8881, 8882].map((port, index) => ({
-        type: 'tcpcli',
-        path: `127.0.0.1:${port}`,
-        timeTag: false,
-        replaySpeed: 1,
-        ...(Array.isArray(starRtk?.inputs) ? starRtk.inputs[index] : undefined),
-        enabled: true,
-        format: 'rtcm3',
-      })),
-      processing: restoreStarRtkProcessing(starRtk?.processing),
+      inputs: [8881, 8882].map((port, index) => {
+        const input = Array.isArray(starRtk?.inputs) ? starRtk.inputs[index] : undefined
+        const type = input?.type
+        const supported = type === 'serial' || type === 'file' || type === 'tcpcli'
+        return {
+          type: supported ? type : 'tcpcli',
+          path: supported && typeof input?.path === 'string' ? input.path : `127.0.0.1:${port}`,
+          timeTag: false,
+          replaySpeed: 1,
+          enabled: true,
+          format: 'rtcm3',
+        }
+      }),
       solutionFormat: starRtk?.solutionFormat === 'nmea' ? 'nmea' : 'pos',
-      timing,
+      maxBaseAgeS,
+      referenceWeek: typeof starRtk?.referenceWeek === 'number' ? starRtk.referenceWeek : undefined,
+      referenceSeconds: typeof starRtk?.referenceSeconds === 'number' ? starRtk.referenceSeconds : undefined,
+      configContent: restoreStarRtkOgConfigContent(starRtk?.configContent),
+      nativeParameters: restoreStarRtkOgParameters(starRtk?.nativeParameters),
+      nativeConfigPath:
+        typeof starRtk?.nativeConfigPath === 'string' && /\.ya?ml$/i.test(starRtk.nativeConfigPath)
+          ? starRtk.nativeConfigPath : '',
     },
     executablePath: typeof stored.executablePath === 'string' ? stored.executablePath : '',
     outputPath: typeof stored.outputPath === 'string' ? stored.outputPath : '',

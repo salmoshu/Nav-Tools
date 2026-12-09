@@ -34,7 +34,11 @@ import {
   type RtkPostTimeSpan,
 } from '../../../src/core/gnsslib/RtkPostProgress'
 import { readRinexObservationSpan } from './RinexObservationSpan'
-import { filterStarRtkSolutionText } from '../../../src/core/gnsslib/StarRtkTimeFilter'
+import {
+  parseStarRtkOgConfig,
+  readStarRtkOgRuntimeOptions,
+  rebaseStarRtkOgConfig,
+} from '../../../src/core/gnsslib/StarRtkOgConfig'
 
 import { gnssSolverTasks } from './GnssSolverTasks'
 const MAX_LOG_CHARS = 200_000
@@ -166,7 +170,22 @@ export class RtkPostService {
     const starRtk = request.engine === 'starrtk'
     const rtklibEx = request.engine === 'rtklib-ex'
     const engineName = RTK_POST_ENGINE_LABELS[request.engine ?? 'rnx2rtkp']
-    const configDirectory = rtklibEx && request.configPath ? path.dirname(request.configPath) : ''
+    const sourceConfigPath = starRtk ? request.starRtkConfigPath : rtklibEx ? request.configPath : ''
+    const configDirectory = sourceConfigPath ? path.dirname(sourceConfigPath) : ''
+    if (starRtk) {
+      if (request.starRtkConfigPath && !/\.ya?ml$/i.test(request.starRtkConfigPath)) {
+        throw new Error('StarRTK-OG 需要 .yaml 或 .yml 配置文件')
+      }
+      if (request.starRtkConfigContent === undefined && request.starRtkConfigPath) {
+        request.starRtkConfigContent = await this.readConfig(request.starRtkConfigPath)
+      }
+      const runtime = readStarRtkOgRuntimeOptions(request.starRtkConfigContent ?? '', 'postprocess')
+      const absolute = (value: string | undefined): string => value ? path.resolve(configDirectory, value) : ''
+      request.roverObsPath ||= absolute(runtime.rover)
+      request.baseObsPath ||= absolute(runtime.base)
+      request.outputPath ||= absolute(runtime.solution)
+      if (!request.navPaths?.length && runtime.navigation) request.navPaths = [absolute(runtime.navigation)]
+    }
     if (rtklibEx) {
       const configured = request.rtklibExParameters
       request.rtklibExParameters =
@@ -183,40 +202,42 @@ export class RtkPostService {
       }
     }
     validateRtkPostSettings(request)
+    const starProfile = starRtk
+      ? rebaseStarRtkOgConfig(buildStarRtkPostConfig(request), 'postprocess', (value) => path.resolve(configDirectory, value))
+      : undefined
     if (starRtk) {
       await fs.mkdir(path.dirname(request.outputPath), { recursive: true })
-      const traceDirectory = request.starRtkProcessing?.trace_directory
-      if (traceDirectory) await fs.mkdir(traceDirectory, { recursive: true })
+      const params = parseStarRtkOgConfig(starProfile ?? '')
+      const direction = params['pos1-soltype']
+      request.options = {
+        ...request.options,
+        solutionType: direction === 'backward' ? 1 : direction?.startsWith('combined') ? 2 : 0,
+      }
     }
     const previousOutput = await this.validateFiles(request)
     let cleanup = async (): Promise<void> => undefined
     try {
       let nativeOutputPath = request.outputPath
-      let starConfigPath: string | undefined
-      if (starRtk) {
+      if (starProfile !== undefined) {
         const directory = await fs.mkdtemp(path.join(path.dirname(request.outputPath), '.starrtk-'))
-        const yamlPath = path.join(directory, 'starrtk.yaml')
+        const configPath = path.join(directory, 'starrtk-og.yaml')
         nativeOutputPath = path.join(
           directory,
           request.options.outputFormat === 'nmea' ? 'solution.nmea' : 'solution.pos',
         )
         cleanup = async () => {
           await fs.rm(nativeOutputPath, { force: true }).catch(() => undefined)
-          await fs.rm(yamlPath, { force: true }).catch(() => undefined)
+          await fs.rm(configPath, { force: true }).catch(() => undefined)
           await fs.rmdir(directory).catch(() => undefined)
         }
-        if (request.starRtkProcessing !== undefined) {
-          starConfigPath = yamlPath
-          await fs.writeFile(yamlPath, buildStarRtkPostConfig(request, nativeOutputPath), 'utf8')
-        }
+        await fs.writeFile(configPath, starProfile, 'utf8')
+        request.configPath = configPath
       } else {
         const effectiveConfig = await writeEffectiveRtkPostConfig(request)
         cleanup = effectiveConfig.cleanup
         request.configPath = effectiveConfig.path
       }
-      const args = starConfigPath
-        ? ['post', '--config', starConfigPath]
-        : buildRtkPostArgs({ ...request, outputPath: nativeOutputPath })
+      const args = buildRtkPostArgs({ ...request, outputPath: nativeOutputPath })
       // The timeline already supplies both bounds; avoid scanning compressed
       // observations a second time merely to initialize the progress tracker.
       let observationSpan: RtkPostTimeSpan | undefined
@@ -231,7 +252,7 @@ export class RtkPostService {
           () => undefined,
         )
       }
-      const tracker = new RtkPostProgressTracker(observationSpan, request.options, request.engine)
+      const tracker = new RtkPostProgressTracker(observationSpan, request.options)
       const executable =
         request.executablePath || (process.platform === 'win32' ? 'rnx2rtkp.exe' : 'rnx2rtkp')
       if (sender.isDestroyed() || gnssSolverTasks.isCancelled('post', sender.id, request.runId)) {
@@ -282,7 +303,7 @@ export class RtkPostService {
           if (!lines.length) return
           const logLines: string[] = []
           for (const line of lines) {
-            if (/\b(?:error|fatal)\s*:/i.test(line) || (starRtk && /^StarRTK:/.test(line))) {
+            if (/\b(?:error|fatal)\s*:/i.test(line) || (starRtk && /^StarRTK-OG:/.test(line))) {
               // These optional correction files can be absent while a valid solution is produced.
               const optional =
                 /^error\s*:\s*(?:no erp data|no sat ant pcv|no rec ant pcv|no geoid data)\b/i.test(
@@ -322,16 +343,6 @@ export class RtkPostService {
           if (code === 0 && !cancelled && !error) {
             sendProgress({ ...latestProgress, phase: 'validating', percentage: 99 })
             try {
-              if (starRtk && (request.options.startTime.trim() || request.options.endTime.trim())) {
-                const source = await fs.readFile(nativeOutputPath, 'utf8')
-                const filtered = filterStarRtkSolutionText(
-                  source,
-                  request.options.outputFormat === 'nmea' ? 'nmea' : 'llh',
-                  request.options.startTime,
-                  request.options.endTime,
-                )
-                if (filtered !== source) await fs.writeFile(nativeOutputPath, filtered, 'utf8')
-              }
               solution = await inspectSolution(
                 nativeOutputPath,
                 request,
@@ -412,12 +423,11 @@ export class RtkPostService {
     ]
     for (const input of inputs) await requireFile(input, '输入文件')
     const configPath = starRtk ? '' : request.configPath
+    const protectedConfigPath = starRtk ? request.starRtkConfigPath || '' : configPath
     if (configPath) await requireFile(configPath, '配置文件')
 
     const protectedPaths = new Set(
-      [...inputs, ...(starRtk ? [request.baseObsPath] : []), configPath, request.executablePath]
-        .filter((item) => item)
-        .map(comparablePath),
+      [...inputs, protectedConfigPath, request.executablePath].filter(Boolean).map(comparablePath),
     )
     if (protectedPaths.has(comparablePath(request.outputPath))) {
       throw new Error(`输出文件不能覆盖输入文件、配置文件或 ${engineName} 可执行文件`)
@@ -507,25 +517,21 @@ async function writeEffectiveRtkPostConfig(
 
 function normalizePaths(request: RtkPostRunRequest): RtkPostRunRequest {
   const absolute = (value: string): string => path.resolve(value.trim())
+  const outputPath = request.outputPath?.trim() ? absolute(request.outputPath) : ''
+  const starRtkConfigPath = request.starRtkConfigPath?.trim()
+    ? absolute(request.starRtkConfigPath)
+    : ''
   return {
     ...request,
-    starRtkProcessing: request.starRtkProcessing && {
-      ...request.starRtkProcessing,
-      trace_directory: request.starRtkProcessing.trace_directory?.trim()
-        ? path.resolve(
-            path.dirname(absolute(request.outputPath)),
-            request.starRtkProcessing.trace_directory,
-          )
-        : '',
-    },
+    starRtkConfigPath,
     executablePath: request.executablePath?.trim() ? absolute(request.executablePath) : '',
-    roverObsPath: absolute(request.roverObsPath),
+    roverObsPath: request.roverObsPath?.trim() ? absolute(request.roverObsPath) : '',
     baseObsPath: request.baseObsPath?.trim() ? absolute(request.baseObsPath) : '',
     navPaths: Array.isArray(request.navPaths)
       ? request.navPaths.filter((item) => typeof item === 'string' && item.trim()).map(absolute)
       : request.navPaths,
     configPath: request.configPath?.trim() ? absolute(request.configPath) : '',
-    outputPath: absolute(request.outputPath),
+    outputPath,
   }
 }
 

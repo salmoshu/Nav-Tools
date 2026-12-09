@@ -88,6 +88,16 @@ export function usePanelDataStatus() {
       gnssRaw.status.value === 'loading' ||
       mcap.status.value === 'loading',
   )
+  const sourceActive = computed(() => {
+    const source = device.activeSource.value
+    const type = device.globalDevice.value.type
+    if (source === 'file') {
+      const rawFile = gnssRaw.fileInfo.value
+      return type === 'file' || fileTimeline.active.value ||
+        mcap.document.value !== null || Boolean(rawFile && !rawFile.stream)
+    }
+    return device.deviceConnected.value && type === source
+  })
   const sessionDependencies = computed(() => [
     currentApplicationId.value,
     device.activeSource.value,
@@ -98,6 +108,7 @@ export function usePanelDataStatus() {
     device.globalDevice.value.path,
     device.globalDevice.value.host,
     device.globalDevice.value.port,
+    sourceActive.value,
     loading.value,
   ])
 
@@ -121,7 +132,7 @@ export function usePanelDataStatus() {
     if (contract.role === 'excluded' || contract.pipeline === 'raw') return false
     if (isSolverWorkspace.value && SOLVER_SCOPED_PANEL_IDS.has(windowId)) return false
     const session = device.dataFormatSession.value
-    if (!session.attempted || loading.value || !hintReady.value) return false
+    if (!sourceActive.value || !session.attempted || loading.value || !hintReady.value) return false
     return !hasContent(windowId)
   }
 

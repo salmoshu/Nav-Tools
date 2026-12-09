@@ -765,7 +765,8 @@ function setPaneSession(
   })
   tab.focusedPaneId = paneId
   activeTabId.value = tab.id
-  sessionInfos.value = { ...sessionInfos.value, [session.id]: session }
+  // 启动事件可能在创建 IPC 回执之前到达,不要用旧的 connecting 覆盖最新状态。
+  sessionInfos.value = { ...sessionInfos.value, [session.id]: sessionInfos.value[session.id] ?? session }
   if (previousSessionId && sftpSessionByTabId.value[tab.id] === previousSessionId) {
     sftpSessionByTabId.value = { ...sftpSessionByTabId.value, [tab.id]: session.id }
   }
@@ -1161,6 +1162,7 @@ async function createPaneSession(paneId: string, launch: TerminalLaunchSpec): Pr
       ? {
           kind: 'local' as const,
           localShell: launch.localShell,
+          ...(launch.loadPowerShellProfile ? { loadPowerShellProfile: true } : {}),
           cwd: launch.cwd,
           cols: 80,
           rows: 24,

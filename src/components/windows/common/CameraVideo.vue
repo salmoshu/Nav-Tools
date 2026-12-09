@@ -536,7 +536,6 @@ function saveCameraSourceSettings() {
   streamSuffix.value = suffix
   persistSettings()
   showCameraSourceDialog.value = false
-  ElMessage.success(t('data.cameraRtspSaved'))
 }
 
 async function pauseStream() {

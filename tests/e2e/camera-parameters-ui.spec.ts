@@ -359,6 +359,28 @@ test('selects multiple shell scripts and sends them together only after clicking
   expect((await scriptRequests(page))[0]).toMatchObject({ localPaths: paths, timeoutS: 120 })
 })
 
+for (const [name, file] of [
+  ['host', 'e-wagon-0.5.3-aarch64-20261026_0845.tar.gz'],
+  ['lidar', 'e-wagon-lidar-1.3.2-aarch64-20261026_0846.tar.gz'],
+] as const) {
+  test(`runs a single ${name} package only after clicking run`, async ({ page }) => {
+    const paths = [`C:\\camera-tools\\${file}`]
+    await mockScriptSelection(page, paths)
+    await page.goto(
+      `/#card/${encodeURIComponent(JSON.stringify({ componentName: 'CameraParameters', title: '相机参数' }))}`,
+    )
+    await page.getByRole('tab', { name: '脚本注入' }).click()
+    await page.getByRole('button', { name: '选择脚本' }).click()
+
+    await expect(page.locator('.script-file-info strong')).toHaveText(file)
+    expect(await scriptRequests(page)).toEqual([])
+    await page.getByRole('button', { name: '注入并执行' }).click()
+    await expect.poll(async () => (await scriptRequests(page)).length).toBe(1)
+    expect((await scriptRequests(page))[0]).toMatchObject({ localPaths: paths, timeoutS: 120 })
+    await expect(page.locator('.script-card .cal-phase')).toHaveText('执行成功')
+  })
+}
+
 test('automatically runs a matching host and lidar package pair without a deployment button', async ({
   page,
 }) => {

@@ -5,8 +5,8 @@ function nmea(body: string): string {
   return `$${body}*${calculateNmeaChecksum(`$${body}`)}\n`
 }
 
-async function openApplication(page: Page, windowIds: string[]): Promise<void> {
-  await page.addInitScript((ids) => {
+async function openApplication(page: Page, windowIds: string[], secondApp = false): Promise<void> {
+  await page.addInitScript(({ ids, secondApp }) => {
     Object.defineProperty(window, 'ipcRenderer', {
       configurable: true,
       value: {
@@ -28,10 +28,18 @@ async function openApplication(page: Page, windowIds: string[]): Promise<void> {
           accent: '#2563eb',
           windowIds: ids,
         },
+        ...(secondApp ? [{
+          id: 'isolated-data',
+          name: 'Isolated Data',
+          description: '',
+          icon: 'data',
+          accent: '#2563eb',
+          windowIds: ids,
+        }] : []),
       ]),
     )
     localStorage.setItem('nav-tools:selected-application', 'data-hints')
-  }, windowIds)
+  }, { ids: windowIds, secondApp })
   await page.goto('/#app/data-hints')
 }
 
@@ -99,6 +107,43 @@ test('never shows primary-source hints for solver-scoped panels', async ({ page 
   await openApplication(page, ['gnsslib-solver', 'raw-messages', 'gnss-deviation'])
   await dropText(page, 'not a supported receiver stream\n', 'unknown.log')
   await expect(page.locator('.gnss-solver')).toBeVisible()
+  await page.waitForTimeout(3500)
+  await expect(page.locator('.panel-data-hint')).toHaveCount(0)
+})
+
+test('switching apps drops receiver history, file state and stale no-data hints', async ({ page }) => {
+  await openApplication(page, ['plot', 'gnss-deviation', 'raw-messages'], true)
+  await dropText(
+    page,
+    nmea('GPGGA,123500,4807.038,N,01131.000,E,4,18,0.9,545.4,M,46.9,M,,'),
+    'first-app.log',
+  )
+  await expect(hint(page, 'plot')).toHaveText('No valid data', { timeout: 6000 })
+  await expect(page.locator('.flow-console-virtual')).toContainText('GPGGA')
+  await page.getByTestId('reference-track-input').setInputFiles({
+    name: 'first-app-reference.nmea',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(nmea('GPGGA,123500,4807.038,N,01131.000,E,4,18,0.9,545.4,M,46.9,M,,')),
+  })
+  await expect(page.getByTestId('comparison-canvas')).toBeVisible()
+  await page.getByRole('button', { name: '选择应用', exact: true }).click()
+  await page.locator('.application-card[data-application-id="isolated-data"] h2').click()
+  await expect.poll(() =>
+    page.evaluate(() => localStorage.getItem('nav-tools:selected-application')),
+  ).toBe('isolated-data')
+  await expect(page.locator('.flow-console-virtual')).toContainText('Total 0 messages')
+  await expect(page.getByTestId('comparison-canvas')).toBeHidden()
+  expect(await page.evaluate(async () => {
+    const { useDevice } = await import('/src/hooks/useDevice.ts')
+    const { useFileTimeline } = await import('/src/composables/useFileTimeline.ts')
+    const { useNmea } = await import('/src/composables/gnss/useNmea.ts')
+    return {
+      device: useDevice().globalDevice.value,
+      attempted: useDevice().dataFormatSession.value.attempted,
+      timeline: useFileTimeline().active.value,
+      positions: useNmea().positionEpochHistory.value.length,
+    }
+  })).toEqual({ device: { connected: null }, attempted: false, timeline: false, positions: 0 })
   await page.waitForTimeout(3500)
   await expect(page.locator('.panel-data-hint')).toHaveCount(0)
 })

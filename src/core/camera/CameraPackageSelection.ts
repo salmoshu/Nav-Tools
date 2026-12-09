@@ -1,7 +1,9 @@
-export interface CameraPackagePair {
-  hostPath: string
-  lidarPath: string
+export interface CameraPackageDeployment {
+  hostPath?: string
+  lidarPath?: string
 }
+
+export type CameraPackagePair = Required<CameraPackageDeployment>
 
 /** 版本段允许预发布后缀（如 0.5.4-preview）；Windows 重复下载的 " (1)" 尾缀也容忍 */
 const VERSION = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?`
@@ -35,7 +37,19 @@ export function analyzeCameraPackages(localPaths: readonly string[]): CameraPack
   return analysis
 }
 
-/** 选择里凑齐 host + lidar 即触发隐藏部署（其余文件由调用方决定忽略或报错） */
+/** 任意 host/lidar 包都可部署，其余文件由调用方决定忽略或报错 */
+export function matchCameraPackages(
+  localPaths: readonly string[],
+): CameraPackageDeployment | undefined {
+  const { hostPath, lidarPath } = analyzeCameraPackages(localPaths)
+  if (!hostPath && !lidarPath) return undefined
+  return {
+    ...(hostPath ? { hostPath } : {}),
+    ...(lidarPath ? { lidarPath } : {}),
+  }
+}
+
+/** 完整配对用于选择文件后的自动部署；单包由用户点击执行，避免先选的包被提前部署 */
 export function matchCameraPackagePair(
   localPaths: readonly string[],
 ): CameraPackagePair | undefined {

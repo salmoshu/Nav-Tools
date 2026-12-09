@@ -17,7 +17,7 @@ import {
   createDefaultRtkPostSettings,
   type RtkPostRunRequest,
 } from '../../src/core/gnsslib/RtkPost'
-import { parseStarRtkConfig, starRtkProcessing } from '../../src/core/gnsslib/StarRtkConfig'
+import { parseStarRtkOgConfig } from '../../src/core/gnsslib/StarRtkOgConfig'
 
 const directories: string[] = []
 
@@ -193,7 +193,7 @@ describe('RtkPostService', () => {
     expect(result).toMatchObject({ ok: false, cancelled: true, exitCode: null })
   })
 
-  it('keeps an existing result when an older StarRTK writes POS for an NMEA request', async () => {
+  it('keeps an existing result when StarRTK-OG writes POS for an NMEA request', async () => {
     const { request } = await createFixture()
     request.engine = 'starrtk'
     request.options.outputFormat = 'nmea'
@@ -206,13 +206,9 @@ describe('RtkPostService', () => {
     await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
 
     const [, args] = spawnMock.mock.calls[0]
-    expect(args.slice(0, 4)).toEqual([
-      'post',
-      request.baseObsPath,
-      request.roverObsPath,
-      request.navPaths[0],
-    ])
-    const nativeOutput = args[4]
+    expect(args.slice(0, 2)).toEqual(['post', '-k'])
+    expect(args.slice(-3)).toEqual([request.roverObsPath, request.baseObsPath, request.navPaths[0]])
+    const nativeOutput = args[args.indexOf('-o') + 1]
     expect(nativeOutput).not.toBe(request.outputPath)
     expect(path.extname(nativeOutput)).toBe('.nmea')
     await writeFile(nativeOutput, validSolution)
@@ -225,13 +221,13 @@ describe('RtkPostService', () => {
     await expect(readFile(nativeOutput, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('prepares missing StarRTK output and diagnostics directories from YAML settings', async () => {
+  it('passes scoped OG parameters to a temporary YAML and preserves the other scope', async () => {
     const { request } = await createFixture()
-    const root = path.dirname(request.outputPath)
-    const traceDirectory = path.join(root, 'missing', 'diagnostics')
     request.engine = 'starrtk'
-    request.starRtkProcessing = starRtkProcessing({ trace_directory: traceDirectory })
-    request.outputPath = path.join(root, 'missing', 'output', 'rover.optimized.pos')
+    request.starRtkConfigContent = 'realtime:\n  positioning: { pos1-posmode: single }\n'
+    request.starRtkParameters = parseStarRtkOgConfig(
+      'pos1-posmode: static\npos2-gloarmode: "off"\n',
+    )
     const child = fakeChild()
     const spawnMock = vi.fn().mockReturnValue(child)
     const service = new RtkPostService(spawnMock as unknown as typeof spawn)
@@ -239,55 +235,77 @@ describe('RtkPostService', () => {
     await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
 
     const [, args] = spawnMock.mock.calls[0]
-    expect(args.slice(0, 2)).toEqual(['post', '--config'])
-    const config = parseStarRtkConfig(await readFile(args[2], 'utf8'))
-    expect(config.processing.trace_directory).toBe(traceDirectory)
-    expect((await stat(traceDirectory)).isDirectory()).toBe(true)
-    expect((await stat(path.dirname(request.outputPath))).isDirectory()).toBe(true)
-    const nativeOutput = config.post?.solution_file
-    expect(nativeOutput).toBeTruthy()
-    expect(nativeOutput).not.toBe(request.outputPath)
-    await writeFile(nativeOutput!, validSolution)
-    child.emit('close', 0)
+    expect(args.slice(0, 2)).toEqual(['post', '-k'])
+    expect(args.slice(-3)).toEqual([request.roverObsPath, request.baseObsPath, request.navPaths[0]])
+    const configPath = args[args.indexOf('-k') + 1]
+    expect(path.extname(configPath)).toBe('.yaml')
+    const config = await readFile(configPath, 'utf8')
+    expect(parseStarRtkOgConfig(config, 'postprocess')).toMatchObject({
+      'pos1-posmode': 'static', 'pos2-gloarmode': 'off', 'out-solformat': 'llh',
+    })
+    expect(parseStarRtkOgConfig(config, 'realtime')['pos1-posmode']).toBe('single')
 
+    await writeFile(args[args.indexOf('-o') + 1], validSolution)
+    child.emit('close', 0)
+    expect((await running).ok).toBe(true)
+  })
+
+  it('runs imported .yml SPP with relative rover/NAV paths and native time bounds', async () => {
+    const { request } = await createFixture()
+    const profileDir = path.dirname(request.outputPath)
+    request.engine = 'starrtk'
+    request.starRtkConfigPath = path.join(profileDir, 'imported.yml')
+    request.outputPath = path.join(profileDir, 'missing', 'output.pos')
+    request.options.startTime = '2024-07-30T00:00:01'
+    request.options.endTime = '2024-07-30T00:00:02'
+    const rover = request.roverObsPath
+    const nav = request.navPaths[0]
+    request.roverObsPath = ''
+    request.baseObsPath = ''
+    request.navPaths = []
+    const source = [
+      'models: { pos1-posopt5: "on" }',
+      'files: { file-tracefile: solver.trace }',
+      'postprocess:',
+      '  positioning: { pos1-posmode: single }',
+      '  spp: { pos3-spp-mode: ekf }',
+      `  inputs: { rover: ${JSON.stringify(path.relative(profileDir, rover))}, navigation: ${JSON.stringify(path.relative(profileDir, nav))} }`,
+      '',
+    ].join('\n')
+    await writeFile(request.starRtkConfigPath, source)
+    const child = fakeChild()
+    const spawnMock = vi.fn().mockReturnValue(child)
+    const service = new RtkPostService(spawnMock as unknown as typeof spawn)
+    const running = service.run(fakeSender(), request)
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
+
+    const [, args, options] = spawnMock.mock.calls[0]
+    expect(options.cwd).toBe(profileDir)
+    expect(args.slice(args.indexOf('-o') + 2, -2)).toEqual([
+      '-ts', '2024/07/30', '00:00:01', '-te', '2024/07/30', '00:00:02',
+    ])
+    expect(args.slice(-2)).toEqual([rover, nav])
+    const config = parseStarRtkOgConfig(await readFile(args[args.indexOf('-k') + 1], 'utf8'))
+    expect(config).toMatchObject({
+      'pos1-posmode': 'single', 'pos3-spp-mode': 'ekf', 'pos1-posopt5': 'on',
+      'file-tracefile': path.join(profileDir, 'solver.trace'),
+    })
+    expect(await readFile(request.starRtkConfigPath, 'utf8')).toBe(source)
+    expect((await stat(path.dirname(request.outputPath))).isDirectory()).toBe(true)
+    await writeFile(args[args.indexOf('-o') + 1], validSolution)
+    child.emit('close', 0)
     expect((await running).ok).toBe(true)
     expect(await readFile(request.outputPath, 'utf8')).toBe(validSolution)
   })
 
-  it('filters StarRTK output to the selected observation interval before publishing', async () => {
+  it('rejects a legacy .conf before starting StarRTK-OG', async () => {
     const { request } = await createFixture()
     request.engine = 'starrtk'
-    request.starRtkProcessing = starRtkProcessing()
-    request.options.startTime = '2024-07-30T00:00:01'
-    request.options.endTime = '2024-07-30T00:00:02'
-    const child = fakeChild()
-    const spawnMock = vi.fn().mockReturnValue(child)
+    request.starRtkConfigPath = path.join(path.dirname(request.outputPath), 'legacy.conf')
+    const spawnMock = vi.fn()
     const service = new RtkPostService(spawnMock as unknown as typeof spawn)
-    const running = service.run(fakeSender(), request)
-    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledOnce())
-
-    const [, args] = spawnMock.mock.calls[0]
-    const config = parseStarRtkConfig(await readFile(args[2], 'utf8'))
-    const nativeOutput = config.post!.solution_file!
-    const output = [
-      '% GPST latitude longitude height Q ns',
-      '2024/07/30 00:00:00.000 31.0 121.0 10.0 1 12',
-      '2024/07/30 00:00:01.000 31.0 121.0 10.0 1 12',
-      '2024/07/30 00:00:02.000 31.0 121.0 10.0 2 12',
-      '2024/07/30 00:00:03.000 31.0 121.0 10.0 1 12',
-      '',
-    ].join('\n')
-    await writeFile(nativeOutput, output)
-    child.emit('close', 0)
-
-    const result = await running
-    expect(result.ok).toBe(true)
-    expect(result.solution).toMatchObject({ epochs: 2, fixed: 1, float: 1 })
-    const published = await readFile(request.outputPath, 'utf8')
-    expect(published).not.toContain('00:00:00.000')
-    expect(published).toContain('00:00:01.000')
-    expect(published).toContain('00:00:02.000')
-    expect(published).not.toContain('00:00:03.000')
+    await expect(service.run(fakeSender(), request)).rejects.toThrow('.yaml')
+    expect(spawnMock).not.toHaveBeenCalled()
   })
 
   it('refuses to overwrite an input file', async () => {

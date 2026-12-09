@@ -1,5 +1,95 @@
 import { expect, test } from '@playwright/test'
 
+for (const pending of [false, true]) {
+  test(`switches COM17 → TCP → COM17 with the serial open ${pending ? 'pending' : 'completed'}`, async ({ page }) => {
+    await page.addInitScript((holdOpen) => {
+      const trace: string[] = []
+      let serialOpen = false
+      let tcpOpen = false
+      let releaseOpen: (() => void) | undefined
+      Reflect.set(window, '__sourceTrace', trace)
+      Reflect.set(window, '__releaseSerialOpen', () => releaseOpen?.())
+      Reflect.set(window, 'ipcRenderer', {
+        on() {}, off() {}, send() {},
+        async invoke(channel: string, options: { path?: string }) {
+          if (channel === 'open-serial-port') {
+            trace.push(`open:${options.path}`)
+            if (serialOpen || tcpOpen) throw new Error('Port already open')
+            if (holdOpen) {
+              holdOpen = false
+              await new Promise<void>((resolve) => (releaseOpen = resolve))
+            }
+            serialOpen = true
+            return 'connected'
+          }
+          if (channel === 'close-serial-port') {
+            trace.push(`close:${options.path}`)
+            if (!serialOpen) throw new Error('Close arrived before the handle opened')
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            serialOpen = false
+          }
+          if (channel === 'open-network-connection') {
+            trace.push('open:TCP')
+            if (serialOpen) throw new Error('Serial handle leaked across source switch')
+            tcpOpen = true
+          }
+          if (channel === 'close-network-connection') {
+            trace.push('close:TCP')
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            tcpOpen = false
+          }
+        },
+      })
+    }, pending)
+    await page.goto('/#app/serial')
+    await expect(page.locator('.flow-console-virtual')).toBeVisible()
+    const state = () => page.evaluate(async () => {
+      const { useDevice } = await import('/src/hooks/useDevice.ts')
+      const { type, connected, connecting } = useDevice().globalDevice.value
+      return { type, connected, connecting }
+    })
+    await page.evaluate(async () => {
+      const { useDevice } = await import('/src/hooks/useDevice.ts')
+      const device = useDevice()
+      device.activeTab.value = 'serial'
+      device.serialPort.value = 'USB-SERIAL (COM17)'
+      device.serialBaudRate.value = '115200'
+      await device.handleInputSubmit()
+    })
+    if (pending) {
+      await expect.poll(state).toMatchObject({ type: 'serial', connecting: true })
+    } else {
+      await expect.poll(state).toMatchObject({ type: 'serial', connected: true })
+    }
+    await page.evaluate(async () => {
+      const { useDevice } = await import('/src/hooks/useDevice.ts')
+      const device = useDevice()
+      device.activeTab.value = 'network'
+      device.networkProtocol.value = 'tcp'
+      device.networkIp.value = '127.0.0.1'
+      device.networkPort.value = '9001'
+      Reflect.set(window, '__switchSource', device.handleInputSubmit())
+    })
+    if (pending) {
+      expect(await page.evaluate(() => Reflect.get(window, '__sourceTrace'))).toEqual(['open:COM17'])
+      await page.evaluate(() => Reflect.get(window, '__releaseSerialOpen')())
+    }
+    await page.evaluate(() => Reflect.get(window, '__switchSource'))
+    await expect.poll(state).toMatchObject({ type: 'network', connected: true })
+    await page.evaluate(async () => {
+      const { useDevice } = await import('/src/hooks/useDevice.ts')
+      const device = useDevice()
+      device.activeTab.value = 'serial'
+      await device.handleInputSubmit()
+    })
+    await expect.poll(state).toMatchObject({ type: 'serial', connected: true })
+    expect(await page.evaluate(() => Reflect.get(window, '__sourceTrace'))).toEqual([
+      'open:COM17', 'close:COM17', 'open:TCP', 'close:TCP', 'open:COM17',
+    ])
+    await expect(page.locator('.el-message--success')).toHaveCount(0)
+  })
+}
+
 test('supports a scrollable port list, 12800 baud, control lines and loop sending', async ({
   page,
 }) => {

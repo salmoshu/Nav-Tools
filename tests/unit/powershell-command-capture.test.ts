@@ -44,6 +44,7 @@ describe('PowerShell command capture', () => {
 
       try {
         await waitFor(() => assembler.hasMarkers)
+        await waitFor(() => service.attach(session.id)?.status === 'ready')
         service.write(session.id, 'ls\r')
         await waitFor(() => assembler.getBlocks().length > 0)
         expect(assembler.getBlocks()[0].command).toBe('ls')

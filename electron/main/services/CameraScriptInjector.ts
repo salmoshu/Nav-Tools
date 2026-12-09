@@ -1,10 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Client, type ClientChannel } from 'ssh2'
-import {
-  analyzeCameraPackages,
-  matchCameraPackagePair,
-} from '../../../src/core/camera/CameraPackageSelection'
+import { matchCameraPackages } from '../../../src/core/camera/CameraPackageSelection'
 import { CameraPackageDeployer } from './CameraPackageDeployer'
 
 export interface CameraScriptRequest {
@@ -29,8 +26,8 @@ const REMOTE_NAME_PREFIX = 'navtools_script_'
 const MAX_OUTPUT_BUFFER = 4_000_000
 
 /**
- * 相机脚本注入：批量上传脚本到相机板 /tmp 并顺序限时执行，结束后清理。
- * 连接信息与测量通道一致，但使用独立 SSH 连接，可与观测并行。
+ * 相机脚本与功能包注入：脚本和功能包均经独立 SSH 连接上传执行，支持单独或联合部署。
+ * 连接信息与测量通道一致，可与观测并行。
  */
 export class CameraScriptInjector {
   private client: Client | undefined
@@ -66,15 +63,9 @@ export class CameraScriptInjector {
       if (localPaths.length === 0 || localPaths.some((localPath) => !localPath)) {
         throw new Error('请先选择脚本文件')
       }
-      const packages = matchCameraPackagePair(localPaths)
-      if (!packages) {
-        const { hostPath, lidarPath } = analyzeCameraPackages(localPaths)
-        if (hostPath || lidarPath) {
-          throw new Error('部署需要同时导入 host 与 lidar 两个功能包')
-        }
-        if (localPaths.some((localPath) => !localPath.toLowerCase().endsWith('.sh'))) {
-          throw new Error('当前仅支持 .sh 脚本')
-        }
+      const packages = matchCameraPackages(localPaths)
+      if (!packages && localPaths.some((localPath) => !localPath.toLowerCase().endsWith('.sh'))) {
+        throw new Error('当前仅支持 .sh 脚本或 host/lidar 功能包')
       }
       for (const localPath of localPaths) {
         const stat = await fs.promises.stat(localPath).catch(() => undefined)
@@ -83,19 +74,20 @@ export class CameraScriptInjector {
 
       if (packages) {
         this.deploying = true
-        const ignored = localPaths.filter(
-          (localPath) => localPath !== packages.hostPath && localPath !== packages.lidarPath,
+        const selectedPackages = [packages.hostPath, packages.lidarPath].filter(
+          (localPath): localPath is string => Boolean(localPath),
         )
+        const ignored = localPaths.filter((localPath) => !selectedPackages.includes(localPath))
         if (ignored.length > 0) {
           emit({
             type: 'output',
-            text: `[提示] 仅部署 host/lidar 两个功能包，其余 ${ignored.length} 个文件已忽略\n`,
+            text: `[提示] 仅部署所选 host/lidar 功能包，其余 ${ignored.length} 个文件已忽略\n`,
           })
         }
         emit({
           type: 'state',
           state: 'uploading',
-          detail: `准备部署 ${path.basename(packages.hostPath)}、${path.basename(packages.lidarPath)}`,
+          detail: `准备部署 ${selectedPackages.map((localPath) => path.basename(localPath)).join('、')}`,
         })
         emit({
           type: 'state',
@@ -172,7 +164,9 @@ export class CameraScriptInjector {
       return
     }
     this.stream?.close()
-    void this.execOnce(`pkill -f '${REMOTE_NAME_PREFIX}' 2>/dev/null || true`).catch(() => undefined)
+    void this.execOnce(`pkill -f '${REMOTE_NAME_PREFIX}' 2>/dev/null || true`).catch(
+      () => undefined,
+    )
   }
 
   private connect(request: CameraScriptRequest): Promise<void> {

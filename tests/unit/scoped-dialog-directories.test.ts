@@ -91,6 +91,27 @@ describe('文件对话框按模块持久化目录', () => {
     expect(lastSaveOptions().defaultPath).toBe(path.join(downloadDir, 'third.bin'))
   })
 
+  it('GNSS Deviation 参考轨迹独立于数据接入，取消选择与重启后保留目录', async () => {
+    const referenceScope = 'gnss-deviation-reference'
+    const mainScope = 'data-access-file'
+    const referenceDirectory = path.join(userDataDir, 'reference')
+    const mainDirectory = path.join(userDataDir, 'another-main')
+    await pickFile(mainScope, path.join(userDataDir, 'main', 'main.pos'))
+    await chooseOpenFiles(null, referenceScope, {})
+    expect(lastOpenOptions().defaultPath).toBeUndefined()
+
+    await pickFile(referenceScope, path.join(referenceDirectory, 'reference.pos'))
+    await pickFile(mainScope, path.join(mainDirectory, 'main.pos'))
+    await expect(chooseOpenFiles(null, referenceScope, {})).resolves.toBeNull()
+    expect(lastOpenOptions().defaultPath).toBe(referenceDirectory)
+
+    configureDialogDirectoryMemory(userDataDir)
+    await chooseOpenFiles(null, referenceScope, {})
+    expect(lastOpenOptions().defaultPath).toBe(referenceDirectory)
+    await chooseOpenFiles(null, mainScope, {})
+    expect(lastOpenOptions().defaultPath).toBe(mainDirectory)
+  })
+
   it('目录选择记忆目录本身，取消选择不会覆盖记忆', async () => {
     const target = path.join(userDataDir, 'chosen-directory')
     await fs.mkdir(target)

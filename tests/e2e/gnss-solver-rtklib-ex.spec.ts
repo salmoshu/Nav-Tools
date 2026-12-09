@@ -18,9 +18,9 @@ test('offers RTKLIB-EX first and remembers the selected engine across restarts',
   await expect(page.getByRole('listbox').getByRole('option')).toHaveText([
     'RTKLIB-EX',
     'OpenGNSS',
-    'StarRTK',
+    'StarRTK-OG',
   ])
-  await page.getByRole('option', { name: 'StarRTK', exact: true }).click()
+  await page.getByRole('option', { name: 'StarRTK-OG', exact: true }).click()
   await expect
     .poll(() =>
       page.evaluate(
@@ -29,7 +29,7 @@ test('offers RTKLIB-EX first and remembers the selected engine across restarts',
     )
     .toBe('starrtk')
   await page.reload()
-  await expect(engine).toContainText('StarRTK')
+  await expect(engine).toContainText('StarRTK-OG')
 })
 
 test('shares one responsive options layout across the three post engines', async ({ page }) => {
@@ -40,15 +40,15 @@ test('shares one responsive options layout across the three post engines', async
     .filter({ hasText: 'Processing engine' })
     .locator('.el-select')
   let fieldTypography: { family: string; size: string; weight: string } | undefined
-  for (const name of ['OpenGNSS', 'RTKLIB-EX', 'StarRTK']) {
+  for (const name of ['OpenGNSS', 'RTKLIB-EX', 'StarRTK-OG']) {
     await panel.getByRole('tab', { name: 'Inputs', exact: true }).click()
     await engine.click()
     await page.getByRole('option', { name, exact: true }).click()
     await panel.getByRole('tab', { name: 'Options', exact: true }).click()
     const heading = panel.locator('.solver-config-heading')
     await expect(heading.locator('strong')).toHaveText(name)
-    await expect(heading.locator('code')).toHaveText(name === 'StarRTK' ? 'YAML' : '.conf')
-    const editor = panel.locator('.solver-option-editor')
+    await expect(heading.locator('code')).toHaveText(name === 'StarRTK-OG' ? '.yaml' : '.conf')
+    const editor = panel.locator('.solver-option-editor').last()
     await expect(editor.locator('.options-search')).toBeVisible()
     await expect(editor.locator('.options-category-picker')).toBeVisible()
     await expect(editor.locator('.options-form')).toHaveCSS('border-top-left-radius', '9px')
@@ -80,7 +80,8 @@ test('loads, edits and saves independent RTKLIB-EX options', async ({ page }) =>
     .filter({ hasText: 'Processing engine' })
     .locator('.el-select')
   const executable = panel.locator('.file-row').filter({ hasText: 'Executable' }).locator('input')
-  const config = 'pos1-posmode=single\npos1-soltype=3\nstats-prnpos=0.02\nout-solformat=nmea\n'
+  const config =
+    'pos1-posmode=single\npos1-soltype=3\npos2-rejionno=6\nstats-prnpos=0.02\nout-solformat=nmea\n'
   const configPath = 'C:/ex/native.conf'
   const exPath = 'C:/ex/rnx2rtkp.exe'
   await page.evaluate(
@@ -126,18 +127,25 @@ test('loads, edits and saves independent RTKLIB-EX options', async ({ page }) =>
   await expect(panel.locator('[data-ex-option="pos1-soltype"]')).toContainText(
     'combined-nophasereset',
   )
-  await search.fill('stats-prnpos')
-  const noise = panel.locator('[data-ex-option="stats-prnpos"] input')
+  await search.fill('pos2-rejionno')
+  const phaseRejection = panel.getByRole('textbox', { name: 'Phase residual rejection threshold' })
+  await expect(phaseRejection).toHaveValue('6')
+  await expect(phaseRejection).toHaveAttribute('title', /pos2-rejphase.*pos2-rejionno/)
+  await search.fill('position process noise')
+  const noise = panel.getByRole('textbox', { name: 'Position process noise' })
   await expect(noise).toHaveValue('0.02')
   await noise.fill('0.03')
   await noise.press('Tab')
   await panel.getByRole('button', { name: 'Save .conf', exact: true }).click()
   await expect(panel.locator('.ex-config-path')).toHaveText('C:/ex/export.conf')
-  expect(await page.evaluate(() => Reflect.get(window, '__rtklibExSaved'))).toMatchObject({
+  const saved = await page.evaluate(() => Reflect.get(window, '__rtklibExSaved'))
+  expect(saved).toMatchObject({
     defaultPath: configPath,
     content: expect.stringContaining('stats-prnpos=0.03\n'),
     protectedPaths: expect.arrayContaining([exPath]),
   })
+  expect(saved.content).toContain('pos2-rejphase=6\n')
+  expect(saved.content).not.toContain('pos2-rejionno=')
 
   await panel.getByRole('tab', { name: 'Inputs', exact: true }).click()
   await expect(

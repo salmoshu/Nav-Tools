@@ -47,6 +47,7 @@ const recentStore = new RecentInputFiles(new JsonStorage(localStorage))
 
 let worker: Worker | null = null
 let loadSeq = 0
+let settleDecode: (() => void) | undefined
 /** RTCM 源字节（导出 RINEX 用；RINEX 源不需要保留） */
 let sourceBytes: Uint8Array | null = null
 
@@ -63,9 +64,11 @@ function ensureWorker(): Worker {
 function teardownWorker(): void {
   worker?.terminate()
   worker = null
+  settleDecode?.()
+  settleDecode = undefined
 }
 
-async function startLoad(loadKind: GnssRawKind, items: LoadedRtcmBytes[]): Promise<void> {
+async function startLoad(loadKind: GnssRawKind, items: LoadedRtcmBytes[]): Promise<boolean> {
   const seq = ++loadSeq
   teardownWorker()
   status.value = 'loading'
@@ -116,6 +119,7 @@ async function startLoad(loadKind: GnssRawKind, items: LoadedRtcmBytes[]): Promi
   )
 
   await new Promise<void>((resolve) => {
+    settleDecode = resolve
     w.onmessage = (event: MessageEvent) => {
       if (seq !== loadSeq) return resolve()
       const message = event.data
@@ -152,6 +156,9 @@ async function startLoad(loadKind: GnssRawKind, items: LoadedRtcmBytes[]): Promi
     }
     w.postMessage({ type: 'decode', kind: loadKind, buffers }, buffers)
   })
+  if (seq !== loadSeq) return false
+  settleDecode = undefined
+  return (status.value as GnssRawStatus) === 'ready'
 }
 
 async function loadItems(items: LoadedRtcmBytes[], forcedKind?: GnssRawKind): Promise<boolean> {
@@ -168,8 +175,7 @@ async function loadItems(items: LoadedRtcmBytes[], forcedKind?: GnssRawKind): Pr
     return fail('请一次加载同类型文件：RTCM 单文件，或 RINEX obs/nav 组合')
   }
   if (first === 'rtcm' && items.length > 1) return fail('RTCM 流文件请一次加载一个')
-  await startLoad(first, items)
-  return status.value === 'ready'
+  return startLoad(first, items)
 }
 
 export function useGnssRaw() {
@@ -213,7 +219,9 @@ export function useGnssRaw() {
   }
   /** 浏览器 File 对象（拖拽 / input[type=file]）；RINEX 可多选（obs+nav）。 */
   async function loadFromFiles(files: File[], forcedKind?: GnssRawKind): Promise<boolean> {
+    const seq = loadSeq
     const items = await Promise.all(files.map((file) => readRtcmFromFile(file)))
+    if (seq !== loadSeq) return false
     return loadItems(items, forcedKind)
   }
 
@@ -224,10 +232,13 @@ export function useGnssRaw() {
 
   /** 本地路径（Electron 对话框 / 最近文件）；RINEX 可多个（obs+nav）。 */
   async function loadFromPaths(paths: string[], forcedKind?: GnssRawKind): Promise<boolean> {
+    const seq = loadSeq
     try {
       const items = await Promise.all(paths.map((path) => readRtcmFromPath(path)))
+      if (seq !== loadSeq) return false
       return await loadItems(items, forcedKind)
     } catch (error) {
+      if (seq !== loadSeq) return false
       errorText.value = error instanceof Error ? error.message : String(error)
       status.value = 'error'
       return false

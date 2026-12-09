@@ -151,4 +151,13 @@ describe('RTKNAVI solution parser', () => {
     expect(parseRtkNaviSolutionRecord('% GPST latitude longitude height Q ns')).toBeNull()
     expect(parseRtkNaviSolutionRecord('2005/04/02 00:00:30.000 35.1')).toBeNull()
   })
+
+  it('accepts the StarRTK-OG native GPS week and seconds columns', () => {
+    expect(parseRtkNaviSolutionRecord('2311 207411.000 39.980 116.477 53.7 2 8')).toMatchObject({
+      time: '2024/04/23 09:36:51.000',
+      quality: 2,
+      satellites: 8,
+    })
+    expect(parseRtkNaviSolutionRecord('2311 604800 39.980 116.477 53.7 2 8')).toBeNull()
+  })
 })

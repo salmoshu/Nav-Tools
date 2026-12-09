@@ -1,5 +1,6 @@
 export type SatelliteRendererKind = 'webgl2' | 'webgl1' | 'canvas'
 export type SatelliteSeriesColor = readonly [number, number, number, number]
+export type SatelliteSeriesMode = 'line' | 'points' | 'both'
 export type SatelliteSeriesPoint = readonly [number, number] | null | undefined
 export type SatelliteSeriesInput = Float32Array | ReadonlyArray<SatelliteSeriesPoint>
 
@@ -25,7 +26,7 @@ export interface SatelliteSeriesGeometry {
 export interface SatelliteTimeSeriesRenderer {
   readonly kind: SatelliteRendererKind
   init(canvas: HTMLCanvasElement): boolean
-  addSeries(id: string, color?: SatelliteSeriesColor): void
+  addSeries(id: string, color?: SatelliteSeriesColor, mode?: SatelliteSeriesMode): void
   removeSeries(id: string): void
   setSeriesData(id: string, xy: SatelliteSeriesInput, segments?: SatelliteSeriesSegments): void
   appendSeriesData(id: string, xy: SatelliteSeriesInput, segments?: SatelliteSeriesSegments): void
@@ -58,6 +59,7 @@ interface Bounds {
 interface SeriesBase {
   id: string
   color: [number, number, number, number]
+  mode: SatelliteSeriesMode
   visible: boolean
   vertexData: Float32Array
   vertexCount: number
@@ -387,11 +389,16 @@ export class WebGLSatelliteTimeSeriesRenderer
     return true
   }
 
-  addSeries(id: string, color: SatelliteSeriesColor = DEFAULT_COLOR): void {
+  addSeries(
+    id: string,
+    color: SatelliteSeriesColor = DEFAULT_COLOR,
+    mode: SatelliteSeriesMode = 'both',
+  ): void {
     this.removeSeries(id)
     const state: WebGLSeriesState = {
       id,
       color: copyColor(color),
+      mode,
       visible: true,
       vertexData: new Float32Array(0),
       vertexCount: 0,
@@ -510,15 +517,15 @@ export class WebGLSatelliteTimeSeriesRenderer
         gl.vertexAttribPointer(this.positionLoc, FLOATS_PER_VERTEX, gl.FLOAT, false, 0, 0)
       }
       // 先画线：线色可被整体覆盖为中性灰（点线图形态），否则用系列色
-      if (this.pointsFlagLoc) gl.uniform1f(this.pointsFlagLoc, 0)
-      if (this.colorLoc) {
-        gl.uniform4fv(this.colorLoc, this.lineOverrideColor ?? state.color)
-      }
-      for (const segment of state.segments) {
-        if (segment.count >= 2) gl.drawArrays(gl.LINE_STRIP, segment.start, segment.count)
+      if (state.mode !== 'points') {
+        if (this.pointsFlagLoc) gl.uniform1f(this.pointsFlagLoc, 0)
+        if (this.colorLoc) gl.uniform4fv(this.colorLoc, this.lineOverrideColor ?? state.color)
+        for (const segment of state.segments) {
+          if (segment.count >= 2) gl.drawArrays(gl.LINE_STRIP, segment.start, segment.count)
+        }
       }
       // 再画点：始终用系列色（如质量分色），与线的覆盖色互相独立
-      if (this.pointDiameter > 0) {
+      if (state.mode !== 'line' && this.pointDiameter > 0) {
         if (this.pointsFlagLoc) gl.uniform1f(this.pointsFlagLoc, 1)
         if (this.pointSizeLoc) gl.uniform1f(this.pointSizeLoc, this.pointDiameter * this.dpr)
         if (this.colorLoc) gl.uniform4fv(this.colorLoc, state.color)
@@ -632,11 +639,16 @@ export class CanvasSatelliteTimeSeriesRenderer
     return true
   }
 
-  addSeries(id: string, color: SatelliteSeriesColor = DEFAULT_COLOR): void {
+  addSeries(
+    id: string,
+    color: SatelliteSeriesColor = DEFAULT_COLOR,
+    mode: SatelliteSeriesMode = 'both',
+  ): void {
     this.removeSeries(id)
     this.series.set(id, {
       id,
       color: copyColor(color),
+      mode,
       visible: true,
       vertexData: new Float32Array(0),
       vertexCount: 0,
@@ -760,22 +772,26 @@ export class CanvasSatelliteTimeSeriesRenderer
       if (!state || !state.visible) continue
       const [r, g, b, a] = state.color
       // 线色可整体覆盖为中性灰（点线图形态），点保持系列色
-      ctx.strokeStyle = overrideStyle ?? `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${a})`
-      for (const segment of state.segments) {
-        if (segment.count < 2) continue
-        ctx.beginPath()
-        for (let i = 0; i < segment.count; i++) {
-          const offset = (segment.start + i) * FLOATS_PER_VERTEX
-          const x = ((state.vertexData[offset] - this.viewport.minX) / xSpan) * this.cssWidth
-          const y =
-            this.cssHeight -
-            ((state.vertexData[offset + 1] - this.viewport.minY) / ySpan) * this.cssHeight
-          if (i === 0) ctx.moveTo(x, y)
-          else ctx.lineTo(x, y)
+      if (state.mode !== 'points') {
+        ctx.strokeStyle =
+          overrideStyle ??
+          `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${a})`
+        for (const segment of state.segments) {
+          if (segment.count < 2) continue
+          ctx.beginPath()
+          for (let i = 0; i < segment.count; i++) {
+            const offset = (segment.start + i) * FLOATS_PER_VERTEX
+            const x = ((state.vertexData[offset] - this.viewport.minX) / xSpan) * this.cssWidth
+            const y =
+              this.cssHeight -
+              ((state.vertexData[offset + 1] - this.viewport.minY) / ySpan) * this.cssHeight
+            if (i === 0) ctx.moveTo(x, y)
+            else ctx.lineTo(x, y)
+          }
+          ctx.stroke()
         }
-        ctx.stroke()
       }
-      if (this.pointDiameter > 0) {
+      if (state.mode !== 'line' && this.pointDiameter > 0) {
         ctx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${a})`
         const radius = this.pointDiameter / 2
         for (let i = 0; i < state.vertexCount; i++) {

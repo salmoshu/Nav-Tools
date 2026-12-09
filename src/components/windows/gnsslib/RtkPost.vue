@@ -117,7 +117,17 @@
             ></el-button>
           </div>
 
-          <div class="section-title">{{ t('gnssRaw.rtkpost.inputs') }}</div>
+          <div class="section-title input-files-title">
+            {{ t('gnssRaw.rtkpost.inputs') }}
+            <el-switch
+              :model-value="store.settings.linkInputDirectories"
+              :disabled="store.running.value"
+              :active-text="t('gnssRaw.rtkpost.linkInputDirectories')"
+              :aria-label="t('gnssRaw.rtkpost.linkInputDirectories')"
+              size="small"
+              @change="store.setInputDirectoryLink"
+            />
+          </div>
           <div class="file-row">
             <label>{{ t('gnssRaw.rtkpost.roverObs') }}</label>
             <el-input
@@ -125,7 +135,7 @@
               spellcheck="false"
               :disabled="store.running.value"
               placeholder="RINEX OBS"
-              @change="store.suggestOutput(true)"
+              @change="store.commitRoverPath"
             />
             <el-button :disabled="store.running.value" @click="chooseRover"
               ><el-icon><FolderOpened /></el-icon
@@ -191,7 +201,7 @@
                   ? 'gnssRaw.rtkpost.navHint'
                   : relativeMode
                     ? 'gnssRaw.rtkpost.starRtkInputs'
-                    : 'gnssRaw.rtkpost.starRtkSppInputs',
+                    : 'gnssRaw.rtkpost.starRtkSingleInputs',
               )
             }}
           </div>
@@ -316,7 +326,15 @@
       >
         <header class="solver-config-heading">
           <strong>{{ RTK_POST_ENGINE_LABELS[store.settings.engine] }}</strong>
-          <code>{{ store.isStarRtk.value ? 'YAML' : '.conf' }}</code>
+          <code>{{ store.isStarRtk.value ? '.yaml' : '.conf' }}</code>
+          <el-button
+            size="small"
+            class="solver-config-reset"
+            :disabled="
+              store.running.value || store.configSaving.value || store.configStatus.value === 'loading'
+            "
+            @click="store.resetOptions()"
+          >{{ t('gnssLib.configWorkspace.resetDefaults') }}</el-button>
         </header>
         <template v-if="store.isStarRtk.value">
           <div class="file-row solver-config-output">
@@ -331,10 +349,14 @@
             </el-select>
           </div>
           <StarRtkOptions
-            v-model="store.settings.starRtk.processing"
+            v-model:parameters="store.settings.starRtk.nativeParameters"
+            v-model:config-content="store.settings.starRtk.configContent"
+            v-model:config-path="store.settings.starRtk.nativeConfigPath"
+            scope="postprocess"
             :disabled="store.running.value"
-            :apply-config="store.applyStarRtkConfig"
-            :export-config="store.exportStarRtkConfig"
+            :save-config="store.saveRtkLibExConfig"
+            @output-format="store.settings.starRtk.outputFormat = $event"
+            @runtime-options="store.applyStarRtkRuntimeOptions"
           />
         </template>
         <RtkLibExOptions
@@ -502,7 +524,7 @@ import { Download, FolderOpened } from '@element-plus/icons-vue'
 import { t } from '@/i18n'
 import { useRtkPost } from '@/composables/useRtkPost'
 import { formatRtkPostTime, parseCalendarTime } from '@/core/gnsslib/RtkPostProgress'
-import { isStarRtkExecutable } from '@/core/gnsslib/StarRtkConfig'
+import { isStarRtkOgExecutable } from '@/core/gnsslib/StarRtkOgConfig'
 import GnssSolverOptions from './GnssSolverOptions.vue'
 import StarRtkOptions from './StarRtkOptions.vue'
 import RtkLibExOptions from './RtkLibExOptions.vue'
@@ -636,10 +658,7 @@ function switchViewWithKeyboard(event: KeyboardEvent): void {
 
 async function chooseRover(): Promise<void> {
   const path = await chooseFile('rover-obs', obsFilters())
-  if (path) {
-    store.settings.roverObsPath = path
-    store.suggestOutput(true)
-  }
+  if (path) store.commitRoverPath(path)
 }
 
 async function chooseBase(): Promise<void> {
@@ -676,7 +695,7 @@ async function chooseExecutable(): Promise<void> {
     { name: RTK_POST_ENGINE_LABELS[engine], extensions: ['exe'] },
     { name: t('gnssRaw.rtkpost.allFiles'), extensions: ['*'] },
   ])
-  if (path && isStarRtkExecutable(path)) {
+  if (path && isStarRtkOgExecutable(path)) {
     store.settings.engine = 'starrtk'
     store.settings.starRtk.executablePath = path
   } else if (path) {
@@ -895,6 +914,12 @@ function formatBytes(bytes: number): string {
 }
 .section-title:not(:first-child) {
   margin-top: 12px;
+}
+.input-files-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-space-sm);
 }
 .file-row {
   display: flex;

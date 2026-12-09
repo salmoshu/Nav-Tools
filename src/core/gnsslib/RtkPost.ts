@@ -7,12 +7,12 @@ import {
   type RtkLibExParameters,
 } from './RtkLibExConfig'
 import {
-  starRtkProcessing,
-  starRtkRequiresBase,
-  stringifyStarRtkConfig,
-  type StarRtkConfigLayout,
-  type StarRtkProcessingOptions,
-} from './StarRtkConfig'
+  mergeStarRtkOgConfig,
+  parseStarRtkOgConfig,
+  readStarRtkOgRuntimeOptions,
+  starRtkIsSinglePoint,
+  type StarRtkOgConfigFields,
+} from './StarRtkOgConfig'
 
 export type RtkPostConstellation = 'G' | 'R' | 'E' | 'J' | 'C' | 'I'
 // Keep the historical OpenGNSS identifier for existing saved settings.
@@ -20,7 +20,7 @@ export const RTK_POST_ENGINES = ['rtklib-ex', 'rnx2rtkp', 'starrtk'] as const
 export type RtkPostEngine = (typeof RTK_POST_ENGINES)[number]
 export const RTK_POST_ENGINE_LABELS: Readonly<Record<RtkPostEngine, string>> = {
   rnx2rtkp: 'OpenGNSS',
-  starrtk: 'StarRTK',
+  starrtk: 'StarRTK-OG',
   'rtklib-ex': 'RTKLIB-EX',
 }
 export type RtkPostOutputFormat = 'llh' | 'xyz' | 'enu' | 'nmea'
@@ -92,9 +92,8 @@ export interface RtkPostOptions {
   traceLevel: number
 }
 
-export interface RtkPostSettings {
+export interface RtkPostSettings extends StarRtkOgConfigFields {
   engine?: RtkPostEngine
-  starRtkProcessing?: StarRtkProcessingOptions
   rtklibExParameters?: RtkLibExParameters
   executablePath: string
   roverObsPath: string
@@ -103,18 +102,18 @@ export interface RtkPostSettings {
   configPath: string
   outputPath: string
   options: RtkPostOptions
+  configContent?: string
 }
 
 export interface RtkPostRunRequest extends RtkPostSettings {
   runId: string
-  configContent?: string
 }
 
 export interface RtkPostSaveConfigRequest {
   defaultPath: string
   content: string
   protectedPaths: string[]
-  format?: 'yaml'
+  format?: 'conf' | 'yaml'
 }
 
 export interface RtkPostObservationSpans {
@@ -259,9 +258,18 @@ export function defaultRtkPostOutputPath(
 }
 
 export function rtkPostRequiresBase(
-  request: Pick<RtkPostSettings, 'engine' | 'options' | 'starRtkProcessing' | 'rtklibExParameters'>,
+  request: Pick<RtkPostSettings, 'engine' | 'options' | 'rtklibExParameters'> & StarRtkOgConfigFields,
 ): boolean {
-  if (request.engine === 'starrtk') return starRtkRequiresBase(request.starRtkProcessing)
+  if (request.engine === 'starrtk') {
+    try {
+      return !starRtkIsSinglePoint({
+        ...parseStarRtkOgConfig(request.starRtkConfigContent ?? '', 'postprocess'),
+        ...request.starRtkParameters,
+      })
+    } catch {
+      return true // The run validator reports malformed config text separately.
+    }
+  }
   const mode =
     request.engine === 'rtklib-ex'
       ? rtkLibExPositionMode(request.rtklibExParameters)
@@ -270,21 +278,22 @@ export function rtkPostRequiresBase(
 }
 
 function starRtkPostPaths(request: RtkPostSettings) {
-  const rover = requiredPath(request.roverObsPath, '流动站 RINEX OBS')
-  const output = requiredPath(request.outputPath, '解决方案输出')
-  requiredPath(request.executablePath, ' StarRTK 可执行文件')
-  const processing = starRtkProcessing(request.starRtkProcessing)
-  const base = starRtkRequiresBase(processing)
-    ? requiredPath(request.baseObsPath, '基站 RINEX OBS')
+  const runtime = readStarRtkOgRuntimeOptions(request.starRtkConfigContent ?? '', 'postprocess')
+  const rover = requiredPath(optionalPath(request.roverObsPath) || runtime.rover, '流动站 RINEX OBS')
+  const base = rtkPostRequiresBase(request)
+    ? requiredPath(optionalPath(request.baseObsPath) || runtime.base, '基站 RINEX OBS')
     : ''
+  const output = requiredPath(optionalPath(request.outputPath) || runtime.solution, '解决方案输出')
+  requiredPath(request.executablePath, 'StarRTK-OG 可执行文件')
   const navigation = Array.isArray(request.navPaths)
     ? request.navPaths.map(optionalPath).filter(Boolean)
     : []
-  if (navigation.length !== 1) throw new Error('StarRTK 需要一个 RINEX NAV 文件')
+  if (!navigation.length && runtime.navigation) navigation.push(runtime.navigation)
+  if (navigation.length !== 1) throw new Error('StarRTK-OG 需要一个 RINEX NAV 文件')
   if (request.options?.outputFormat !== 'llh' && request.options?.outputFormat !== 'nmea') {
-    throw new Error('StarRTK 支持 POS (LLH) 或 NMEA 输出')
+    throw new Error('StarRTK-OG 工作区支持 POS (LLH) 或 NMEA 输出')
   }
-  return { processing, rover, base, navigation: navigation[0], output }
+  return { rover, base, navigation: navigation[0], output }
 }
 
 export function validateRtkPostSettings(request: RtkPostSettings): void {
@@ -294,9 +303,10 @@ export function validateRtkPostSettings(request: RtkPostSettings): void {
 
 export function buildRtkPostArgs(request: RtkPostRunRequest | RtkPostSettings): string[] {
   if (request.engine === 'starrtk') {
-    const { processing, base, rover, navigation, output } = starRtkPostPaths(request)
-    if (processing.positioning_mode !== 'rtk') throw new Error('StarRTK SPP 和 RTD 需要 YAML 配置')
-    return ['post', base, rover, navigation, output]
+    const { base, rover, navigation, output } = starRtkPostPaths(request)
+    const args = ['post', '-k', requiredPath(request.configPath, 'StarRTK-OG YAML'), '-o', output]
+    appendRtkPostTimeArgs(args, request.options)
+    return [...args, rover, ...(base ? [base] : []), navigation]
   }
   const rover = requiredPath(request.roverObsPath, '流动站 RINEX OBS')
   const output = requiredPath(request.outputPath, '解决方案输出')
@@ -386,27 +396,11 @@ function appendRtkPostTimeArgs(args: string[], options: RtkPostOptions): void {
   }
 }
 
-export function buildStarRtkPostConfig(
-  request: RtkPostSettings,
-  outputPath = request.outputPath,
-  layout: StarRtkConfigLayout = 'flat',
-): string {
-  const processing = starRtkProcessing(request.starRtkProcessing)
-  return stringifyStarRtkConfig(
-    {
-      processing,
-      post: {
-        base_observations: starRtkRequiresBase(processing)
-          ? request.baseObsPath.trim() || undefined
-          : undefined,
-        rover_observations: request.roverObsPath.trim() || undefined,
-        navigation: request.navPaths.find((file) => file.trim())?.trim(),
-        solution_file: outputPath.trim() || undefined,
-        solution_format: request.options.outputFormat === 'nmea' ? 'nmea' : 'pos',
-      },
-    },
-    layout,
-  )
+export function buildStarRtkPostConfig(request: RtkPostSettings): string {
+  return mergeStarRtkOgConfig(request.starRtkConfigContent ?? '', {
+    ...request.starRtkParameters,
+    'out-solformat': request.options.outputFormat === 'nmea' ? 'nmea' : 'llh',
+  }, 'postprocess')
 }
 
 export class RtkPostSolutionParser {

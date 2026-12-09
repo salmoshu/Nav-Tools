@@ -8,7 +8,9 @@ import { createBrowserIpcTransport } from '@/core/platform/IpcTransport'
 import { t } from '@/i18n'
 import type { RtkPostRunResult } from '@/core/gnsslib/RtkPost'
 import { parseRtkNaviSolutionRecord, type RtkNaviStatus } from '@/core/gnsslib/RtkNavi'
-import type { StarRtkSolutionFormat } from '@/core/gnsslib/StarRtkConfig'
+import { rtkLibExOutputTimeSystem } from '@/core/gnsslib/RtkLibExConfig'
+import type { RtkSolutionParserOptions } from '@/core/gnsslib/RtkSolution'
+import type { StarRtkSolutionFormat } from '@/core/gnsslib/StarRtkOgConfig'
 
 function createSolver() {
   const post = useRtkPost()
@@ -47,6 +49,20 @@ function createSolver() {
     if (busy.value || (next !== 'post' && next !== 'realtime')) return
     mode.value = next
     localStorage.setItem('nav-tools:gnsslib-solver-mode', next)
+  }
+
+  function postParserOptions(): RtkSolutionParserOptions & { nmea: boolean } {
+    const options = post.activeOptions.value
+    const timeSystem =
+      post.settings.engine === 'rtklib-ex'
+        ? rtkLibExOutputTimeSystem(post.settings.rtklibEx.parameters)
+        : options.timeSystem
+    return {
+      format: options.outputFormat === 'nmea' ? 'llh' : options.outputFormat,
+      timeFormat: options.timeFormat,
+      timeSystem,
+      nmea: options.outputFormat === 'nmea',
+    }
   }
 
   for (const channel of ['rtkpost-log', 'rtknavi-log']) {
@@ -158,7 +174,7 @@ function createSolver() {
   async function restoreRealtime(status: RtkNaviStatus): Promise<void> {
     if (session.runId.value || status.state !== 'running') return
     mode.value = 'realtime'
-    session.begin(status.runId, 'realtime')
+    session.begin(status.runId, 'realtime', { timeSystem: 'gpst' })
     outputPath.value = status.outputPath
     startedAt.value = Date.now()
     liveBacklog = []
@@ -199,13 +215,7 @@ function createSolver() {
       await realtime.refreshStatus()
       return
     }
-    const options = post.activeOptions.value
-    session.begin(task.runId, 'post', {
-      format: options.outputFormat === 'nmea' ? 'llh' : options.outputFormat,
-      timeFormat: options.timeFormat,
-      timeSystem: options.timeSystem,
-      nmea: options.outputFormat === 'nmea',
-    })
+    session.begin(task.runId, 'post', postParserOptions())
     restoredPostRunId = task.runId
     startedAt.value = Date.now()
     post.restoreTask(task.runId)
@@ -225,18 +235,10 @@ function createSolver() {
       return
     const runId = crypto.randomUUID()
     const runMode = mode.value
-    const options = post.activeOptions.value
     session.begin(
       runId,
       runMode,
-      runMode === 'post'
-        ? {
-            format: options.outputFormat === 'nmea' ? 'llh' : options.outputFormat,
-            timeFormat: options.timeFormat,
-            timeSystem: options.timeSystem,
-            nmea: options.outputFormat === 'nmea',
-          }
-        : {},
+      runMode === 'post' ? postParserOptions() : { timeSystem: 'gpst' },
     )
     errorText.value = ''
     outputPath.value = ''

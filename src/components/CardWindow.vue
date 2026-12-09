@@ -1,22 +1,25 @@
 <template>
-  <div class="card-window component-surface">
+  <div class="card-window component-surface" :class="{ 'has-file-timeline': showFileTimeline }">
     <component v-if="cardComponent" :is="cardComponent" v-bind="cardProps" />
     <div v-else-if="loadError" class="load-error">
       <p class="message">{{ t('app.cardWindow.loadFailed') }}</p>
       <p class="detail">{{ loadError }}</p>
       <button class="close-btn" @click="closeWindow">{{ t('app.cardWindow.close') }}</button>
     </div>
+    <FileTimelineControl v-if="showFileTimeline" class="card-file-timeline" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { markRaw, onMounted, onUnmounted, ref } from 'vue'
+import { computed, markRaw, onMounted, onUnmounted, ref } from 'vue'
 import type { Component } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { routeDataToWindow } from '@/hooks/useDevice'
 import { getWindowById } from '@/settings/config'
 import { buildComponentIconDataUrl } from '@/core/panels/componentIcon'
 import { t } from '@/i18n'
+import { useFileTimeline } from '@/composables/useFileTimeline'
+import FileTimelineControl from './FileTimelineControl.vue'
 
 // 构建后动态 import 的路径会被打包成哈希文件名，
 // 因此用 import.meta.glob 预扫描所有组件，运行时按键查找
@@ -34,6 +37,10 @@ const cardProps = ref<Record<string, any>>({})
 const cardTitle = ref('Card Window')
 const cardWindowId = ref<string | undefined>(undefined)
 const loadError = ref('')
+const fileTimeline = useFileTimeline()
+const showFileTimeline = computed(
+  () => cardWindowId.value === 'gnss-deviation' && fileTimeline.active.value,
+)
 
 onMounted(async () => {
   void pollPendingCloseRequest()
@@ -152,6 +159,16 @@ function closeWindow() {
   overflow: auto;
   color: var(--app-text);
   background: var(--app-surface);
+}
+
+.card-window.has-file-timeline {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.card-file-timeline {
+  justify-content: center;
+  padding: var(--ui-space-xs);
 }
 
 .load-error {

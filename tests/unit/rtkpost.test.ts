@@ -140,14 +140,14 @@ describe('RTKPOST command line', () => {
     )
   })
 
-  it('requires StarRTK, a base observation, and exactly one navigation file', () => {
+  it('requires StarRTK-OG, a base observation, and exactly one navigation file', () => {
     const request = { ...settings(), engine: 'starrtk' as const }
-    expect(() => buildRtkPostArgs(request)).toThrow('StarRTK 可执行文件')
-    request.executablePath = '/tools/StarRTK'
+    expect(() => buildRtkPostArgs(request)).toThrow('StarRTK-OG 可执行文件')
+    request.executablePath = '/tools/StarRTK-OG'
     expect(() => buildRtkPostArgs({ ...request, baseObsPath: '' })).toThrow('基站 RINEX OBS')
     expect(() =>
       buildRtkPostArgs({ ...request, navPaths: ['/data/one.nav', '/data/two.nav'] }),
-    ).toThrow('StarRTK 需要一个 RINEX NAV 文件')
+    ).toThrow('StarRTK-OG 需要一个 RINEX NAV 文件')
   })
 })
 

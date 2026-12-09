@@ -77,7 +77,7 @@ try {
   await expect(panel.locator('.stream-section').nth(1)).toContainText(
     'user:password@host:2101/mountpoint',
   )
-  const optionsTab = panel.getByRole('tab', { name: '处理选项', exact: true })
+  const optionsTab = panel.getByRole('tab', { name: '算法配置', exact: true })
   await expect(optionsTab).toBeVisible()
   await optionsTab.dispatchEvent('click')
   await expect(panel.locator('[data-option="mode"]')).toBeVisible()

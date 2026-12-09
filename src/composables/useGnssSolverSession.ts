@@ -6,6 +6,7 @@ import type { SatelliteDetailSample } from '@/core/gnss/SatelliteDetailEpochStor
 import {
   RtkSolutionParser,
   NmeaRtkSolutionParser,
+  rtkSolutionUtcTimeMs,
   type RtkSolution,
   type RtkSolutionParserOptions,
 } from '@/core/gnsslib/RtkSolution'
@@ -56,9 +57,10 @@ export function createGnssSolverSession() {
   const deviationPoints = shallowRef<Array<[number, number, number]>>([])
   const mapTrackPoints = shallowRef<Array<[number, number, number]>>([])
   const positionEpochHistory = shallowRef(createPositionHistory())
-  const mapPositionEpochHistory = new NumericEpochStore(['LONGITUDE', 'LATITUDE', 'QUALITY'], {
-    valuePrecision: 'float64',
-  })
+  const mapPositionEpochHistory = new NumericEpochStore(
+    ['LONGITUDE', 'LATITUDE', 'QUALITY', 'UTC_TIME'],
+    { valuePrecision: 'float64' },
+  )
   const speedEpochHistory = shallowRef(new NumericEpochStore(['SPEED', 'QUALITY']))
   const satelliteCountEpochHistory = shallowRef(new NumericEpochStore(['SATS_USED', 'QUALITY']))
   const satelliteCountSource = ref<'gga' | 'rtklib-pos'>('gga')
@@ -221,6 +223,7 @@ export function createGnssSolverSession() {
       LONGITUDE: solution.longitude,
       LATITUDE: solution.latitude,
       QUALITY: quality,
+      UTC_TIME: solution.timeSystem ? rtkSolutionUtcTimeMs(solution) : null,
     })
     deviationPoints.value.push([east, north, quality])
     mapTrackPoints.value.push([solution.longitude, solution.latitude, quality])

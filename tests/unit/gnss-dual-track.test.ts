@@ -26,14 +26,15 @@ function pos(time: number, latitude: number, longitude: number, height = 60): st
 }
 
 describe('dual-track file parsing', () => {
-  it('parses RTKLIB POS and converts solution quality to the GNSS quality scale', () => {
+  it('converts a GPST POS to UTC for track comparison', () => {
     const parsed = parseTrackFile(
       `% GPST latitude(deg) longitude(deg) height(m) Q ns\n${pos(0, 39.98, 116.47)}\n${pos(1, 39.98001, 116.47002, 61)}`,
     )
     expect(parsed?.format).toBe('rtklib-pos')
     expect(parsed?.points).toHaveLength(2)
     expect(parsed?.points[0]).toMatchObject({
-      timeMs: Date.UTC(2024, 3, 26, 3, 0, 0),
+      timeMs: Date.UTC(2024, 3, 26, 2, 59, 42),
+      timeLabel: '2024-04-26 02:59:42.000 UTC',
       latitude: 39.98,
       longitude: 116.47,
       quality: 4,
@@ -68,6 +69,20 @@ describe('dual-track file parsing', () => {
     expect(parsed?.points).toHaveLength(1)
     expect(parsed?.points[0].quality).toBe(4)
     expect(parsed?.points[0].height).toBeNull()
+  })
+
+  it('keeps a continuous playback clock for GGA-only tracks across midnight', () => {
+    const text = [
+      nmea('GPGGA,235959.00,3958.800,N,11628.200,E,4,18,0.8,60.5,M,46.9,M,,'),
+      nmea('GPGGA,000001.00,3958.801,N,11628.200,E,4,18,0.8,60.5,M,46.9,M,,'),
+    ].join('\n')
+    const reference = parseTrackFile(text)!.points
+    expect(reference[1].timeMs - reference[0].timeMs).toBe(2000)
+
+    const main = [epoch(Date.UTC(2024, 3, 26, 23, 59, 59)), epoch(Date.UTC(2024, 3, 27, 0, 0, 1))]
+    expect(compareTracks(main, reference)?.differences.map(({ timeMs }) => timeMs)).toEqual(
+      main.map(({ timeMs }) => timeMs),
+    )
   })
 
   it('rejects out-of-range RTKLIB coordinates', () => {

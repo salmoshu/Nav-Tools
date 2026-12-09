@@ -15,11 +15,11 @@ describe('file timeline presentation', () => {
   })
 
   it('hides future chart samples only during replay mode', () => {
-    for (const source of [metric, satellites]) {
-      expect(source).toContain("fileTimeline.mode.value === 'replay'")
-      expect(source).toContain('fileTimeline.elapsedMilliseconds.value')
-      expect(source).toContain('findNearestElapsedTime')
-    }
+    expect(metric).toContain("fileTimeline.mode.value === 'replay'")
+    expect(metric).toContain('replayingFile ? trackingTargetIndex() : store.length - 1')
+    expect(satellites).toContain("fileTimeline.mode.value === 'replay'")
+    expect(satellites).toContain('fileTimeline.elapsedMilliseconds.value')
+    expect(satellites).toContain('findNearestElapsedTime')
   })
 
   it('keeps file messages on mount and follows the timeline cursor', () => {

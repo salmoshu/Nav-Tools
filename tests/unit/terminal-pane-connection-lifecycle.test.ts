@@ -146,6 +146,7 @@ let terminalEventBus: TerminalEventBusHarness
 function provideTerminalDependencies(app: App): void {
   app.provide(TERMINAL_EVENT_BUS_KEY, terminalEventBus)
   app.provide(TERMINAL_TRANSLATE_KEY, (key) => key)
+  app.component('ElCheckbox', Passthrough)
 }
 
 const Passthrough = defineComponent({

@@ -52,6 +52,19 @@ describe('Dashboard fullscreen toolbar/statusbar deferred hide', () => {
     expect(styleBlock).toContain('showToolBar.value === true')
   })
 
+  it('does not show success or hint messages when entering fullscreen or pure content', () => {
+    const pureContentBlock = source.slice(
+      source.indexOf('function togglePureContent'),
+      source.indexOf('const isGridResizing'),
+    )
+    const fullscreenBlock = source.slice(
+      source.indexOf('const toggleCardFullScreen'),
+      source.indexOf('defineExpose'),
+    )
+    expect(pureContentBlock).not.toContain('ElMessage')
+    expect(fullscreenBlock).not.toContain('ElMessage')
+  })
+
   it('synchronizes grid width immediately when a side panel changes', () => {
     expect(source).toContain('ref="gridLayoutRef"')
     expect(source).toContain('gridLayout.state.width = width')

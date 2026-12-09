@@ -141,6 +141,7 @@
   --app-surface: var(--Bg-Primary);
   --app-surface-muted: var(--Bg-Secondary);
   --app-surface-raised: var(--Bg-Primary);
+  --app-primary: var(--Colors-KMBlue);
   --app-hover: var(--Fills-F2-hover);
   --app-border: var(--Separators-S1);
   --app-border-strong: var(--Separators-S1-active);

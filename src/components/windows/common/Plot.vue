@@ -102,7 +102,6 @@ import * as echarts from 'echarts'
 import type { LineSeriesOption } from 'echarts'; 
 import { useFlow } from '@/composables/flow/useFlow'
 import { useDataConfig } from '@/composables/flow/useDataConfig'
-import { ElMessage } from 'element-plus'
 import { InfoFilled } from '@element-plus/icons-vue'
 import { useConsole } from '@/composables/flow/useConsole'
 import { useDevice } from '@/hooks/useDevice'
@@ -197,13 +196,6 @@ function clearPlotData() {
   clearRawData()
   // 重新创建图表
   createChart()
-  // 显示成功消息
-  ElMessage({
-    message: t('common.plot.dataCleared'),
-    type: 'success',
-    placement: 'bottom-right',
-    offset: 50,
-  })
 }
 
 function getScale(singleData: LineSeriesOption) {

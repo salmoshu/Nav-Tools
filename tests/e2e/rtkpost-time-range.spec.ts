@@ -198,12 +198,12 @@ test('provides the observation time range for StarRTK and uses the OpenGNSS labe
   const engineRow = panel.locator('.file-row').filter({ hasText: 'Processing engine' })
   await engineRow.locator('.el-select').click()
   await expect(page.getByRole('option', { name: 'OpenGNSS', exact: true })).toBeVisible()
-  await page.getByRole('option', { name: 'StarRTK', exact: true }).click()
+  await page.getByRole('option', { name: 'StarRTK-OG', exact: true }).click()
   await panel
     .locator('.file-row')
     .filter({ hasText: 'Executable' })
     .locator('input')
-    .fill('/tools/StarRTK')
+    .fill('/tools/StarRTK-OG')
   await panel
     .locator('.file-row')
     .filter({ hasText: 'RINEX NAV' })

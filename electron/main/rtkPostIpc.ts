@@ -5,8 +5,8 @@ import type {
   RtkPostRunRequest,
   RtkPostSaveConfigRequest,
 } from '../../src/core/gnsslib/RtkPost'
-import { parseStarRtkConfig } from '../../src/core/gnsslib/StarRtkConfig'
-import { chooseOpenDirectory, showScopedSaveDialog } from './dialogs'
+import { parseStarRtkOgConfig } from '../../src/core/gnsslib/StarRtkOgConfig'
+import { showScopedSaveDialog } from './dialogs'
 import { RtkPostService } from './services/RtkPostService'
 import { gnssSolverTasks } from './services/GnssSolverTasks'
 import { readRinexObservationSpan } from './services/RinexObservationSpan'
@@ -62,67 +62,32 @@ export function registerRtkPostIpc(service = new RtkPostService()): void {
   ipcMain.handle('rtkpost-read-config', async (_event, filePath: unknown) => {
     return service.readConfig(typeof filePath === 'string' ? filePath : '')
   })
-  ipcMain.handle('starrtk-read-config', async (_event, filePath: unknown) => {
-    if (typeof filePath !== 'string' || !filePath.trim())
-      throw new Error('请选择 StarRTK YAML 文件')
-    const config = parseStarRtkConfig(await service.readConfig(filePath))
-    const directory = path.dirname(path.resolve(filePath))
-    const resolveFile = (value: string) => (value ? path.resolve(directory, value) : '')
-    config.processing.trace_directory = resolveFile(config.processing.trace_directory)
-    if (config.post) {
-      for (const key of [
-        'base_observations',
-        'rover_observations',
-        'navigation',
-        'solution_file',
-      ] as const) {
-        const value = config.post[key]
-        if (value !== undefined) config.post[key] = resolveFile(value)
-      }
-    }
-    if (config.realtime) {
-      if (config.realtime.solution_file !== undefined) {
-        config.realtime.solution_file = resolveFile(config.realtime.solution_file)
-      }
-      for (const stream of [config.realtime.rover, config.realtime.base]) {
-        if (stream?.type !== 'file') continue
-        const [file, ...flags] = stream.path.split('::')
-        stream.path = [resolveFile(file), ...flags].join('::')
-      }
-    }
-    return config
-  })
-  ipcMain.handle('starrtk-choose-trace-directory', async (event) => {
-    const target = BrowserWindow.fromWebContents(event.sender)
-    return chooseOpenDirectory(target, 'starrtk-trace-directory')
-  })
   ipcMain.handle('rtkpost-save-config', async (event, request: RtkPostSaveConfigRequest) => {
     if (!request || typeof request.content !== 'string' || !Array.isArray(request.protectedPaths)) {
       throw new Error('配置文件保存请求无效')
     }
-    const target = BrowserWindow.fromWebContents(event.sender)
     const yaml = request.format === 'yaml'
-    if (yaml) parseStarRtkConfig(request.content)
+    if (yaml) {
+      parseStarRtkOgConfig(request.content, 'postprocess')
+      parseStarRtkOgConfig(request.content, 'realtime')
+    }
+    const target = BrowserWindow.fromWebContents(event.sender)
     const result = await showScopedSaveDialog(
       target,
-      yaml ? 'starrtk-config' : 'gnssraw-rtkpost-config',
+      'gnssraw-rtkpost-config',
       {
-        title: yaml ? '保存 StarRTK 配置文件' : '保存后处理配置文件',
-        defaultPath:
-          typeof request.defaultPath === 'string'
-            ? request.defaultPath
-            : yaml
-              ? 'starrtk.yaml'
-              : 'rtkpost.conf',
-        filters: [
-          yaml
-            ? { name: 'StarRTK YAML', extensions: ['yaml', 'yml'] }
-            : { name: 'RTKLIB 配置文件', extensions: ['conf'] },
-        ],
+        title: '保存 GNSS 解算配置文件',
+        defaultPath: typeof request.defaultPath === 'string' && request.defaultPath.trim()
+          ? request.defaultPath
+          : yaml ? 'starrtk-og.yaml' : 'rtkpost.conf',
+        filters: [{ name: 'GNSS 解算配置文件', extensions: yaml ? ['yaml', 'yml'] : ['conf'] }],
         properties: ['createDirectory', 'showOverwriteConfirmation'],
       },
     )
     if (result.canceled || !result.filePath) return null
+    if (yaml && !/\.ya?ml$/i.test(result.filePath)) {
+      throw new Error('StarRTK-OG 配置文件扩展名必须为 .yaml 或 .yml')
+    }
     const exists = await service.inspectConfigTarget(result.filePath, request.protectedPaths)
     if (exists) {
       const options = {

@@ -277,8 +277,10 @@ function changeSerialDataFormat(_event: IpcMainEvent, format: string) {
 }
 
 async function openNetworkConnection(event: IpcMainInvokeEvent, options: NetworkConnectionOptions) {
-  await invalidateInjectionTarget()
+  const releasing = invalidateInjectionTarget()
   const attempt = primaryGeneration
+  await releasing
+  if (attempt !== primaryGeneration || event.sender.isDestroyed()) return
   cameraCalibrationService.stopForControlLinkChange('控制连接正在改变，已停止自动标定（观测保持运行）')
   const framer = new CameraResponseFramer((text) => {
     if (!event.sender.isDestroyed()) event.sender.send('network-data-to-renderer', text)

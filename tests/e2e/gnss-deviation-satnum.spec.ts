@@ -62,7 +62,7 @@ test('fits Sat Num initially and on reset, with manual Y zoom bounded at ±80', 
         Reflect.set(window, '__satNumViewport', { ...Reflect.get(this, 'viewport') })
         const series = Reflect.get(this, 'series') as Map<
           string,
-          { color: number[]; vertexCount: number }
+          { color: number[]; vertexCount: number; vertexData: Float32Array }
         >
         Reflect.set(
           window,
@@ -70,13 +70,16 @@ test('fits Sat Num initially and on reset, with manual Y zoom bounded at ±80', 
           [...series.entries()].map(([id, state]) => ({
             id,
             color: state.color,
-            count: state.vertexCount,
+            epochs: Array.from(
+              { length: state.vertexCount },
+              (_, index) => state.vertexData[index * 2],
+            ),
           })),
         )
         return render.call(this)
       }
     },
-    [satelliteEpoch(0, 12, 4), satelliteEpoch(1, 13, 4), satelliteEpoch(2, 15, 5)],
+    [satelliteEpoch(0, 12, 5), satelliteEpoch(1, 13, 4), satelliteEpoch(2, 15, 5)],
   )
 
   await page.locator('.view-switch').click()
@@ -103,8 +106,9 @@ test('fits Sat Num initially and on reset, with manual Y zoom bounded at ±80', 
     .poll(() => page.evaluate(() => Reflect.get(window, '__satNumRenderSeries')))
     .toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: 'quality-4', color: [0, 128 / 255, 0, 1], count: 2 }),
-        expect.objectContaining({ id: 'quality-5', color: [1, 165 / 255, 0, 1], count: 2 }),
+        expect.objectContaining({ id: 'primary-line', epochs: [0, 1, 2] }),
+        expect.objectContaining({ id: 'quality-4', color: [0, 128 / 255, 0, 1], epochs: [1] }),
+        expect.objectContaining({ id: 'quality-5', color: [1, 165 / 255, 0, 1], epochs: [0, 2] }),
       ]),
     )
   await expect

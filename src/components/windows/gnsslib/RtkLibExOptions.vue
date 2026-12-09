@@ -1,7 +1,7 @@
 <template>
   <div class="rtklib-ex-options solver-option-editor">
     <div class="options-toolbar">
-      <div class="solver-config-actions">
+      <div v-if="!embedded" class="solver-config-actions">
         <el-button
           size="small"
           :icon="FolderOpened"
@@ -28,8 +28,8 @@
         :prefix-icon="Search"
         spellcheck="false"
         clearable
-        :placeholder="t('gnssLib.rtklibEx.search')"
-        :aria-label="t('gnssLib.rtklibEx.search')"
+        :placeholder="searchLabel ?? t('gnssLib.rtklibEx.search')"
+        :aria-label="searchLabel ?? t('gnssLib.rtklibEx.search')"
       />
     </div>
     <div v-if="configPath" class="ex-config-path" :title="configPath">{{ configPath }}</div>
@@ -88,11 +88,11 @@
               v-for="field in group.fields"
               :key="field.key"
               class="option-field"
-              :class="{ 'is-wide': field.group === 'file' }"
+              :class="{ 'is-wide': field.group === 'file' || field.group === 'files' }"
               :data-ex-option="field.key"
             >
-              <label :for="`${viewId}-${field.key}`" :title="field.detail" class="ex-field-key">
-                {{ field.key }}
+              <label :for="`${viewId}-${field.key}`" :title="fieldTitle(field)" class="ex-field-key">
+                {{ fieldLabel(field) }}
                 <small
                   v-if="field.format === 1 && field.detail.length > 0 && field.detail.length < 12"
                 >
@@ -103,7 +103,7 @@
                 v-if="field.choices.length"
                 :id="`${viewId}-${field.key}`"
                 :model-value="valueOf(field)"
-                :aria-label="field.key"
+                :aria-label="fieldLabel(field)"
                 :disabled="disabled || busy"
                 @update:model-value="(value: string) => change(field, value)"
               >
@@ -118,9 +118,9 @@
                 v-else
                 :id="`${viewId}-${field.key}`"
                 :model-value="draftValues[field.key] ?? valueOf(field)"
-                :aria-label="field.key"
+                :aria-label="fieldLabel(field)"
                 :disabled="disabled || busy"
-                :title="field.detail"
+                :title="fieldTitle(field)"
                 spellcheck="false"
                 @update:model-value="(value: string) => (draftValues[field.key] = value)"
                 @change="(value: string) => change(field, value)"
@@ -138,20 +138,28 @@ import { computed, nextTick, reactive, ref, useId } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download, FolderOpened, Search } from '@element-plus/icons-vue'
 import {
-  parseRtkLibExConfig,
+  parseRtkLibExConfig as parseConfig,
   RTKLIB_EX_OPTIONS,
   validateRtkLibExParameters,
   type RtkLibExOption,
   type RtkLibExParameters,
 } from '@/core/gnsslib/RtkLibExConfig'
-import { t } from '@/i18n'
+import { i18n, t } from '@/i18n'
 
-const props = defineProps<{
-  modelValue: RtkLibExParameters
-  configPath: string
-  disabled: boolean
-  saveConfig(): Promise<string | null>
-}>()
+const props = withDefaults(
+  defineProps<{
+    modelValue: RtkLibExParameters
+    configPath: string
+    disabled: boolean
+    saveConfig(): Promise<string | null>
+    embedded?: boolean
+    searchLabel?: string
+    options?: readonly RtkLibExOption[]
+    labelNamespace?: 'rtklibEx' | 'starRtk'
+    validateParameters?: (parameters: RtkLibExParameters) => RtkLibExParameters
+  }>(),
+  { embedded: false, options: () => RTKLIB_EX_OPTIONS, labelNamespace: 'rtklibEx' },
+)
 const emit = defineEmits<{
   'update:modelValue': [parameters: RtkLibExParameters]
   'update:configPath': [path: string]
@@ -161,16 +169,28 @@ const query = ref('')
 const busy = ref(false)
 const draftValues = reactive<RtkLibExParameters>({})
 const viewId = useId()
-const categories = [...new Set(RTKLIB_EX_OPTIONS.map(({ group }) => group))]
-const activeCategory = ref(categories[0])
+const categories = computed(() => [...new Set(props.options.map(({ group }) => group))])
+const activeCategory = ref(categories.value[0])
 const searching = computed(() => !!query.value.trim())
-const categoryLabel = (id: string) => t(`gnssLib.rtklibEx.groups.${id}`)
+const categoryLabel = (id: string) => t(`gnssLib.${props.labelNamespace}.groups.${id}`)
+const fieldLabel = (field: RtkLibExOption) => {
+  if (props.labelNamespace === 'starRtk') {
+    const path = `gnssLib.starRtk.optionLabels.${field.key}`
+    if (i18n.global.te(path)) return t(path)
+  }
+  const key = field.key === 'pos2-rejionno' ? 'pos2-rejphase' : field.key
+  const path = `gnssLib.rtklibEx.optionLabels.${key}`
+  const label = t(path)
+  return label === path ? field.key : label
+}
+const fieldTitle = (field: RtkLibExOption) =>
+  [field.key, field.legacyKey, field.detail.trim()].filter(Boolean).join(' · ')
 const groups = computed(() => {
   const matches = new Map<string, RtkLibExOption[]>()
   const terms = query.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  for (const field of RTKLIB_EX_OPTIONS) {
+  for (const field of props.options) {
     if (!searching.value && field.group !== activeCategory.value) continue
-    const text = `${field.key} ${field.detail} ${categoryLabel(field.group)}`.toLowerCase()
+    const text = `${fieldLabel(field)} ${fieldTitle(field)} ${categoryLabel(field.group)}`.toLowerCase()
     if (!terms.every((term) => text.includes(term))) continue
     const group = matches.get(field.group)
     if (group) group.push(field)
@@ -195,18 +215,18 @@ function selectCategory(category: string): void {
 function switchCategory(event: KeyboardEvent, index: number): void {
   const next =
     event.key === 'ArrowDown'
-      ? (index + 1) % categories.length
+      ? (index + 1) % categories.value.length
       : event.key === 'ArrowUp'
-        ? (index + categories.length - 1) % categories.length
+        ? (index + categories.value.length - 1) % categories.value.length
         : event.key === 'Home'
           ? 0
           : event.key === 'End'
-            ? categories.length - 1
+            ? categories.value.length - 1
             : -1
   if (next < 0) return
   event.preventDefault()
-  selectCategory(categories[next])
-  void nextTick(() => document.getElementById(`${viewId}-${categories[next]}-tab`)?.focus())
+  selectCategory(categories.value[next])
+  void nextTick(() => document.getElementById(`${viewId}-${categories.value[next]}-tab`)?.focus())
 }
 
 function valueOf(field: RtkLibExOption): string {
@@ -216,7 +236,10 @@ function valueOf(field: RtkLibExOption): string {
 function change(field: RtkLibExOption, raw: string): void {
   try {
     const value = raw.trim() || (field.format === 2 ? '' : field.defaultValue)
-    const parameters = validateRtkLibExParameters({ ...props.modelValue, [field.key]: value })
+    const updated = { ...props.modelValue, [field.key]: value }
+    const parameters = props.validateParameters
+      ? props.validateParameters(updated)
+      : validateRtkLibExParameters(updated, props.options)
     emit('update:modelValue', parameters)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -239,7 +262,7 @@ async function load(): Promise<void> {
     })) as string[] | null
     const path = paths?.[0]
     if (!path) return
-    const parameters = parseRtkLibExConfig(await api(path))
+    const parameters = parseConfig(await api(path), props.options)
     if (!Object.keys(parameters).length) throw new Error(t('gnssLib.rtklibEx.emptyConf'))
     emit('update:modelValue', parameters)
     emit('update:configPath', path)

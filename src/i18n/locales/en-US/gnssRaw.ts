@@ -154,12 +154,12 @@ export default {
     engine: 'Processing engine',
     executable: 'Executable',
     executablePlaceholder: 'Select OpenGNSS rnx2rtkp or leave blank to search PATH',
-    starRtkExecutable: 'Select the StarRTK executable',
+    starRtkExecutable: 'Select a StarRTK-OG executable with YAML support',
     starRtkInputs:
-      'Use uncompressed base OBS, rover OBS, and one RINEX NAV file. StarRTK processes all overlapping epochs.',
-    starRtkSppInputs:
-      'SPP uses uncompressed rover OBS and one RINEX NAV file. No base OBS is needed.',
+      'Use rover OBS, base OBS, and one broadcast NAV file. StarRTK-OG processes overlapping epochs within the selected time span.',
+    starRtkSingleInputs: 'Single-point positioning uses rover OBS and one broadcast NAV file.',
     inputs: 'Input files',
+    linkInputDirectories: 'Link input directories',
     roverObs: 'RINEX OBS: Rover',
     baseObs: 'RINEX OBS: Base station',
     baseRequired: 'Required for relative positioning modes',

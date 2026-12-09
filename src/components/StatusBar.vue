@@ -495,16 +495,6 @@ const addNewStatus = () => {
     code: config.code,
   })
 
-  // 显示成功消息
-  ElMessage({
-    message: t('app.statusbar.statusSuccess', {
-      v: isEditMode.value ? t('app.updated') : t('app.added'),
-    }),
-    type: 'success',
-    placement: 'bottom-right',
-    offset: 50,
-  })
-
   // 关闭对话框并重置
   showAddDialog.value = false
   resetDialog()
@@ -538,25 +528,9 @@ const deleteCustomStatus = (fieldName: string) => {
     closeOnPressEscape: true,
   })
     .then(() => {
-      // 调用store的方法删除配置
       flowStore.removeCustomStatus(fieldName)
-      // 显示成功消息
-      ElMessage({
-        message: t('app.statusbar.deleteSuccess'),
-        type: 'success',
-        placement: 'bottom-right',
-        offset: 50,
-      })
     })
-    .catch(() => {
-      // 用户取消删除
-      ElMessage({
-        message: t('app.statusbar.deleteCancelled'),
-        type: 'info',
-        placement: 'bottom-right',
-        offset: 50,
-      })
-    })
+    .catch(() => undefined)
 }
 
 const dockWidth = 200

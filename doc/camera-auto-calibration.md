@@ -70,10 +70,13 @@
 
 相机参数窗口提供独立的脚本注入卡片（与测量源共用 SSH 配置与凭据存储，独立连接，可与观测并行）：
 
-1. 选择本地 `.sh` 脚本（仅支持 shell），经 SFTP 上传到相机板 `/tmp/navtools_script_*`；
+1. 选择本地 `.sh` 脚本，经 SFTP 上传到相机板 `/tmp/navtools_script_*`；
 2. `chmod +x` 后以 `timeout <时限> bash <脚本>` 执行（时限 1~600 秒），stdout/stderr 实时进入消息组件；
 3. 「停止」断开执行流并向远端 bash 发送 SIGTERM；
-4. 结束后自动删除远端脚本，不留残留。上传/执行异常在界面状态徽章与消息组件中明示。
+4. 结束后自动删除远端脚本，不留残留。上传/执行异常在界面状态徽章与消息组件中明示；
+5. 也可选择 `e-wagon-*-aarch64-*.tar.gz`（host）与 `e-wagon-lidar-*-aarch64-*.tar.gz`（lidar）功能包。单包点击「注入并执行」只部署对应应用，不影响另一个应用；完整配对选择后自动按 host → lidar 顺序联合部署；
+6. 功能包在本机通过 Node 检查 tar 内容、aarch64 架构及 host 静态链接，再经 `ssh2`/SFTP 上传并在目标设备执行安装。部署不调用 `wsl.exe`，不需要 `Ubuntu-20.04` 或 `/home/winchell/E-Wagon`，也不再安装 WSL 公钥。认证失败时检查连接设置中的用户名、密码及设备 SSH 配置；
+7. host 保留包内安装、相机专用配置与按序重启；lidar 保留板上 YAML、unit/logrotate、二进制自检和原 active 状态。部署结束后清理远端临时目录。
 
 ## 8. 真机验收清单（待执行）
 

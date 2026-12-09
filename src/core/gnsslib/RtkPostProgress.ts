@@ -1,5 +1,5 @@
-import type { RtkPostEngine, RtkPostOptions, RtkPostProgress } from './RtkPost'
-import { towToCalendarTime } from './RtkSolution'
+import type { RtkPostOptions, RtkPostProgress } from './RtkPost'
+import { utcToGpsOffset } from '../gnss/GpsTime'
 
 export interface RtkPostTimeSpan {
   start: number
@@ -35,13 +35,7 @@ export class RtkPostProgressTracker {
   public constructor(
     span: RtkPostTimeSpan | undefined,
     options: RtkPostOptions,
-    private readonly engine: RtkPostEngine = 'rnx2rtkp',
   ) {
-    if (engine === 'starrtk') {
-      this.direction = 0
-      this.span = span
-      return
-    }
     this.direction = options.mode === 0 ? 0 : options.solutionType
     const start = span?.start ?? parseCalendarTime(options.startTime)
     const end = span?.end ?? parseCalendarTime(options.endTime)
@@ -55,10 +49,7 @@ export class RtkPostProgressTracker {
   }
 
   public update(line: string): RtkPostProgress | null {
-    const processingTime =
-      this.engine === 'starrtk'
-        ? starRtkProcessingTime(line)
-        : line.match(/^processing\s*:\s*(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)/i)?.[1]
+    const processingTime = line.match(/^processing\s*:\s*(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)/i)?.[1]
     if (!processingTime) return null
     const time = parseCalendarTime(processingTime)
     if (time === undefined) return null
@@ -93,11 +84,6 @@ export class RtkPostProgressTracker {
   }
 }
 
-function starRtkProcessingTime(line: string): string | null {
-  const epoch = /^Time:\s+\d+\s+\d+\s+[\d.]+\s+(\d+)\s+([\d.]+),/.exec(line)
-  return epoch ? towToCalendarTime(Number(epoch[1]), Number(epoch[2])) : null
-}
-
 /** Read bounded head/tail samples, supporting both RINEX 2 and RINEX 3 epochs. */
 export function rinexObservationSpan(head: string, tail: string): RtkPostTimeSpan | undefined {
   const header = head.split('END OF HEADER')[0]
@@ -124,32 +110,6 @@ export function rinexObservationSpan(head: string, tail: string): RtkPostTimeSpa
     if (end !== undefined) end += utcToGpsOffset(end)
   }
   return start !== undefined && end !== undefined && end > start ? { start, end } : undefined
-}
-
-// Same leap-second table used by Open-GNSS src/rtkcmn.c.
-function utcToGpsOffset(time: number): number {
-  const dates = [
-    [2017, 1],
-    [2015, 7],
-    [2012, 7],
-    [2009, 1],
-    [2006, 1],
-    [1999, 1],
-    [1997, 7],
-    [1996, 1],
-    [1994, 7],
-    [1993, 7],
-    [1992, 7],
-    [1991, 1],
-    [1990, 1],
-    [1988, 1],
-    [1985, 7],
-    [1983, 7],
-    [1982, 7],
-    [1981, 7],
-  ]
-  const index = dates.findIndex(([year, month]) => time >= Date.UTC(year, month - 1, 1))
-  return index < 0 ? 0 : (18 - index) * 1000
 }
 
 function observationEpochs(text: string): number[] {

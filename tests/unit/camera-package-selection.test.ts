@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   analyzeCameraPackages,
   matchCameraPackagePair,
+  matchCameraPackages,
 } from '../../src/core/camera/CameraPackageSelection'
 
 const HOST = '/tmp/e-wagon-0.5.3-aarch64-20261026_0845.tar.gz'
@@ -9,6 +10,19 @@ const LIDAR = '/tmp/e-wagon-lidar-1.3.2-aarch64-20261026_0846.tar.gz'
 const HOST_PREVIEW = 'C:\\fw\\e-wagon-0.5.4-preview-aarch64-20261026_2248.tar.gz'
 const LIDAR_PREVIEW = 'C:\\fw\\e-wagon-lidar-1.3.2-aarch64-20261026_2249.tar.gz'
 const MCU = '/tmp/e-wagon-mcu-1.3.2-20261026.tar.gz'
+
+describe('matchCameraPackages', () => {
+  it('支持 host 或 lidar 单包以及完整配对', () => {
+    expect(matchCameraPackages([HOST])).toEqual({ hostPath: HOST })
+    expect(matchCameraPackages([LIDAR])).toEqual({ lidarPath: LIDAR })
+    expect(matchCameraPackages([HOST, LIDAR])).toEqual({ hostPath: HOST, lidarPath: LIDAR })
+  })
+
+  it('没有功能包时不进入部署分支', () => {
+    expect(matchCameraPackages(['/tmp/probe.sh'])).toBeUndefined()
+    expect(matchCameraPackages([MCU])).toBeUndefined()
+  })
+})
 
 describe('matchCameraPackagePair', () => {
   it('识别标准成对包,顺序无关', () => {

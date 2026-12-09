@@ -30,6 +30,7 @@ const PLAYBACK_PREFS_KEY = 'nav-tools:lidar:playback-prefs'
 export const SPEED_OPTIONS = [0.25, 0.5, 1, 2, 4, 8] as const
 
 const status = ref<McapPlayerStatus>('idle')
+let loadGeneration = 0
 const errorText = ref('')
 const fileInfo = ref<{
   name: string
@@ -185,14 +186,15 @@ export function useMcapPlayer() {
   })
 
   /** 加载一个或多个分片（板上 part_N.mcap 轮转产物），按 logTime 归并为单一文档。 */
-  async function loadBytes(parts: LoadedMcapBytes[]): Promise<boolean> {
-    if (parts.length === 0) return false
+  async function loadBytes(parts: LoadedMcapBytes[], generation: number): Promise<boolean> {
+    if (generation !== loadGeneration || parts.length === 0) return false
     status.value = 'loading'
     errorText.value = ''
     try {
       const doc = await McapDocument.load(
         parts.length === 1 ? parts[0].bytes : parts.map((part) => part.bytes),
       )
+      if (generation !== loadGeneration) return false
       docRef.value = doc
       series.value = buildPlotSeries(doc)
       const clock = new PlayerClock(doc.startNs ?? 0, doc.endNs ?? 0)
@@ -227,6 +229,7 @@ export function useMcapPlayer() {
       }
       return true
     } catch (error) {
+      if (generation !== loadGeneration) return false
       status.value = 'error'
       errorText.value = String(error)
       docRef.value = null
@@ -239,6 +242,7 @@ export function useMcapPlayer() {
 
   async function loadFromFiles(files: File[]): Promise<boolean> {
     if (status.value === 'loading') return false
+    const generation = loadGeneration
     const seen = new Set<string>()
     const unique = files.filter((file) => {
       const key = `${file.name}:${file.size}`
@@ -252,11 +256,12 @@ export function useMcapPlayer() {
       const path = window.electronAPI?.getPathForFile?.(unique[0])
       if (path) {
         const family = await expandMcapPartPaths([path])
+        if (generation !== loadGeneration) return false
         if (family.length > 1) return loadFromPaths(family)
       }
     }
     const parts = await readMcapFromFiles(unique)
-    return loadBytes(parts)
+    return loadBytes(parts, generation)
   }
 
   async function loadFromPath(path: string): Promise<boolean> {
@@ -265,13 +270,15 @@ export function useMcapPlayer() {
 
   async function loadFromPaths(paths: string[]): Promise<boolean> {
     if (status.value === 'loading') return false
+    const generation = loadGeneration
     const unique = [...new Set(paths)]
     if (unique.length === 0) return false
     try {
       // 手动导入单个分片(路径输入/单选/最近文件重开)时自动补齐同族分片
       const parts = await readMcapFromPaths(await expandMcapPartPaths(unique))
-      return await loadBytes(parts)
+      return await loadBytes(parts, generation)
     } catch (error) {
+      if (generation !== loadGeneration) return false
       status.value = 'error'
       errorText.value = String(error)
       return false
@@ -294,6 +301,7 @@ export function useMcapPlayer() {
   }
 
   function reset(): void {
+    ++loadGeneration
     pause()
     status.value = 'idle'
     errorText.value = ''

@@ -93,9 +93,12 @@ test('deviation keeps only the current Float status in small windows and restore
   await expect(rms.locator('span').last()).toHaveText(/^2D /)
   expect(
     await rms.evaluate(
-      (row) =>
-        row.lastElementChild!.getBoundingClientRect().right <=
-        row.getBoundingClientRect().right + 1,
+      (row) => {
+        const label = row.firstElementChild!.getBoundingClientRect()
+        const last = row.lastElementChild!.getBoundingClientRect()
+        return Math.abs(last.top - label.top) < 2 &&
+          last.right <= row.getBoundingClientRect().right + 1
+      },
     ),
   ).toBe(true)
   await expect(card.locator('.status-card-metric').nth(0)).toContainText('U')
@@ -137,7 +140,7 @@ test('deviation keeps only the current Float status in small windows and restore
     for (let index = 1; index < bounds.length; index += 1) {
       expect(bounds[index].x - bounds[index - 1].x - bounds[index - 1].width).toBe(6)
     }
-    await expect(card.locator('.status-card-heading > span:last-child')).toBeHidden()
+    await expect(card.locator('.status-card-title')).toBeHidden()
     await expect(card.locator('.status-card-indicator')).toBeVisible()
     await expect(card).toHaveClass(/is-compact/)
     const cardWidth = (await card.boundingBox())?.width ?? Number.POSITIVE_INFINITY
