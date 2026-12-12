@@ -135,7 +135,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, useId } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { Download, FolderOpened, Search } from '@element-plus/icons-vue'
 import {
   parseRtkLibExConfig as parseConfig,

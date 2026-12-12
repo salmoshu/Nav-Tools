@@ -519,7 +519,7 @@
 
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { Download, FolderOpened } from '@element-plus/icons-vue'
 import { t } from '@/i18n'
 import { useRtkPost } from '@/composables/useRtkPost'

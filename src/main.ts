@@ -14,6 +14,7 @@ import './styles/kimi-tokens.css'
 import './styles/interaction-spacing.css'
 import VirtualScroller from 'vue-virtual-scroller'
 import { i18n } from './i18n'
+import { ElMessage } from './components/appMessage'
 
 const app = createApp(App)
 const pinia = createPinia()
@@ -34,6 +35,7 @@ app.use(VirtualScroller)
 app.use(ElementPlus, {
   message: messageDefaults,
 })
+app.config.globalProperties.$message = ElMessage
 
 // 使用 vue-i18n（中英文）
 app.use(i18n)

@@ -1,5 +1,5 @@
 import { computed, readonly, shallowRef, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { t } from '@/i18n'
 import { useApplicationSelector } from '@/composables/useApplicationSelector'
 import { useDevice } from '@/hooks/useDevice'

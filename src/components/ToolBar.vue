@@ -785,9 +785,9 @@ import {
 import { showStatusBar, toolbarPosition } from '@/composables/useStatusManager'
 
 import emitter from '@/hooks/useMitt'
+import { ElMessage } from '@/components/appMessage'
 import {
   ElDialog,
-  ElMessage,
   ElTabs,
   ElTabPane,
   ElButton,

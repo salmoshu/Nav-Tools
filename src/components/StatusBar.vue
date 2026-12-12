@@ -320,8 +320,8 @@ import { useFlowStore } from '@/stores/flow'
 import { Plus, Close, Delete, Edit, InfoFilled, DataAnalysis, Rank } from '@element-plus/icons-vue'
 import AppDialogTitle from '@/components/AppDialogTitle.vue'
 import { t } from '@/i18n'
+import { ElMessage } from '@/components/appMessage'
 import {
-  ElMessage,
   ElDialog,
   ElButton,
   ElInput,

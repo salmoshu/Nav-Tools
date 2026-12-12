@@ -3,7 +3,7 @@
 // 主数据源 → useDevice；RTSP/标定 SSH → 相机主进程服务快照；MCAP → useMcapPlayer；
 // RTCM/RINEX → useGnssRaw。终端组件自管连接（多实例多配置），不参与总览。
 import { computed, ref, watch, type ComputedRef } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { t } from '@/i18n'
 import { useApplicationSelector } from '@/composables/useApplicationSelector'
 import { useDevice } from '@/hooks/useDevice'

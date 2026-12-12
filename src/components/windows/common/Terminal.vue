@@ -286,7 +286,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   Close,
   Connection,
@@ -300,7 +300,8 @@ import {
   Refresh,
   Setting,
 } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import draggable from 'vuedraggable'
 import {
   createEmptyPane,
@@ -1232,14 +1233,16 @@ async function handleHostKeyPrompt(_event: unknown, prompt: HostKeyPromptEvent):
 
 function handleHostKeyMismatch(_event: unknown, event: HostKeyMismatchEvent): void {
   ElMessage.error({
-    message: t('common.terminal.hostKeyMismatch') + '\n' + t('common.terminal.hostKeyMismatchMessage', {
-      host: event.host,
-      port: event.port,
-      expected: event.expected,
-      actual: event.actual,
-    }),
+    message: h('details', { class: 'app-message-details' }, [
+      h('summary', t('common.terminal.hostKeyMismatch', { host: event.host, port: event.port })),
+      h('p', t('common.terminal.hostKeyMismatchMessage', {
+        host: event.host,
+        port: event.port,
+        expected: event.expected,
+        actual: event.actual,
+      })),
+    ]),
     duration: 0,
-    customClass: 'app-message-detail',
   })
 }
 

@@ -90,7 +90,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Position, Refresh } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { useTerminalTranslate } from '@/core/terminal/TerminalI18n'
 import { buildShellCdCommand, shellFamilyFor } from '@/core/terminal/ShellQuote'
 import { parentPathOf } from '@/core/terminal/TerminalTypes'

@@ -22,7 +22,7 @@ import {
   buildComponentIconDataUrl,
   createComponentDesktopShortcut,
 } from '@/core/panels/componentIcon'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { t } from '@/i18n'
 import { TERMINAL_EVENT_BUS_KEY, type TerminalEventBus } from '@/core/terminal/TerminalEventBus'
 import { TERMINAL_TRANSLATE_KEY } from '@/core/terminal/TerminalI18n'

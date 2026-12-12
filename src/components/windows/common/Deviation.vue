@@ -100,7 +100,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch, type Ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { useFlow } from '@/composables/flow/useFlow'
 import { useDevice } from '@/hooks/useDevice'
 import { useDataConfig } from '@/composables/flow/useDataConfig'

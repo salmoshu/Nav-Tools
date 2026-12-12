@@ -111,6 +111,7 @@ export default {
       targetCount: 'Target count',
       targetCountOne: 'Single target',
       targetCountTwo: 'Two targets',
+      targetCountMismatch: 'Targets in range: {inRange}. Configured: {expected}. Check target count and angles.',
       targetGroup: 'Target {n}',
       targetDistance: 'Reference distance (m)',
       azimuthMinDeg: 'Azimuth from (°)',
@@ -646,7 +647,7 @@ export default {
     hostKeyPrompt:
       'First connection to {host}:{port}\nHost fingerprint: {fingerprint}\nTrust and save this fingerprint?',
     trustAndConnect: 'Trust and Connect',
-    hostKeyMismatch: 'SSH Host Key Changed',
+    hostKeyMismatch: 'SSH key changed for {host}:{port}. Connection blocked.',
     hostKeyMismatchMessage:
       'The host key for {host}:{port} differs from the saved value.\nSaved: {expected}\nCurrent: {actual}\nThe connection was blocked.',
   },

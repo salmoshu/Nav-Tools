@@ -1,6 +1,6 @@
 import { BrowserWindow, ipcMain } from 'electron'
-import type { CameraCalibrationConfig } from '../../src/core/camera/CameraCalibrationTypes'
-import type { CameraCalibrationService } from './services/CameraCalibrationService'
+import type { CameraCalibrationConfig, CameraCalibrationStartResult } from '../../src/core/camera/CameraCalibrationTypes'
+import { CalibrationTargetCountError, type CameraCalibrationService } from './services/CameraCalibrationService'
 import type { CameraMeasurementAccessStore } from './services/CameraMeasurementAccessStore'
 import type { CameraMeasurementAccess } from './services/CameraSshMeasurementChannel'
 
@@ -67,10 +67,20 @@ export function registerCameraCalibrationIpc(
     }
     return state
   })
-  ipcMain.handle('camera-calibration-start', (event, config: CameraCalibrationConfig) => {
-    if (!config || typeof config !== 'object') throw new Error('标定配置无效')
-    return service.start(event.sender.id, config)
-  })
+  ipcMain.handle(
+    'camera-calibration-start',
+    async (event, config: CameraCalibrationConfig): Promise<CameraCalibrationStartResult> => {
+      if (!config || typeof config !== 'object') throw new Error('标定配置无效')
+      try {
+        return await service.start(event.sender.id, config)
+      } catch (error) {
+        if (error instanceof CalibrationTargetCountError) {
+          return { issue: 'target-count', inRange: error.inRange, expected: error.expected }
+        }
+        throw error
+      }
+    },
+  )
   ipcMain.handle('camera-calibration-stop', () => service.stop())
   ipcMain.handle('camera-calibration-close', (event) => service.close(event.sender.id))
   ipcMain.handle('camera-calibration-restore', (event) => service.restore(event.sender.id))

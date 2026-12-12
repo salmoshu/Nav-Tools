@@ -1,5 +1,6 @@
 import { computed, reactive, ref, toRef, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import type { AppHandoffArtifact, AppHandoffFile } from '@/core/handoff/AppHandoff'
 import { useApplicationSelector } from '@/composables/useApplicationSelector'
 import { useNmea } from '@/composables/gnss/useNmea'

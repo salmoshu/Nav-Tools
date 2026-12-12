@@ -484,7 +484,7 @@ test('acquires and releases its own observation lease when another observer is a
   await expect.poll(() => page.evaluate(() => Reflect.get(window, '__closeCalls').length)).toBe(1)
 })
 
-test('shows calibration start failures in an error dialog', async ({ page }) => {
+test('shows actionable calibration failures in a compact bottom-right notification', async ({ page }) => {
   await page.addInitScript(
     (snapshot) => {
       localStorage.setItem('nav-tools:locale', 'zh-CN')
@@ -526,7 +526,11 @@ test('shows calibration start failures in an error dialog', async ({ page }) => 
           }),
           cameraCalibrationObserve: async () => snapshot,
           cameraCalibrationStart: async () => {
-            throw new Error('模拟标定启动失败')
+            if (!Reflect.get(window, '__retried')) {
+              Reflect.set(window, '__retried', true)
+              return { issue: 'target-count', inRange: 1, expected: 2 }
+            }
+            throw new Error("Error invoking remote method 'camera-calibration-start': Error: 模拟标定启动失败")
           },
         },
       })
@@ -549,9 +553,28 @@ test('shows calibration start failures in an error dialog', async ({ page }) => 
   })
   await page.getByRole('tab', { name: '自动标定', exact: true }).click()
   await page.getByRole('button', { name: '开始标定', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '标定失败', exact: true })
-  await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('模拟标定启动失败')
+  const toast = page.locator('.el-message--error')
+  await expect(toast).toHaveText('角度范围内有 1 个目标，已配置 2 个。请核对目标数和角度范围。')
+  const rect = await toast.boundingBox()
+  expect(rect!.width).toBeLessThanOrEqual(396)
+  expect(rect!.x).toBeGreaterThan(page.viewportSize()!.width / 2)
+  expect(rect!.y).toBeGreaterThan(page.viewportSize()!.height / 2)
+  await toast.locator('.el-message__closeBtn').click()
+  await expect(toast).toHaveCount(0)
+  await page.getByRole('button', { name: '开始标定', exact: true }).click()
+  await expect(toast).toHaveText('模拟标定启动失败')
+  await toast.locator('.el-message__closeBtn').click()
+  await expect(toast).toHaveCount(0)
+
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.evaluate(async () => {
+    const { ElMessage } = await import('/src/components/appMessage.ts')
+    ElMessage({ message: 'Read failed: ' + 'x'.repeat(2000) + '.log', type: 'error', duration: 0 })
+  })
+  await expect(toast).toContainText('…')
+  expect(await toast.evaluate((el) => el.scrollWidth <= el.clientWidth && el.clientWidth <= 288)).toBe(true)
+  await toast.locator('.el-message__closeBtn').click()
+  await expect(toast).toHaveCount(0)
 })
 
 test('remembers both calibration angle ranges across reloads and target count changes', async ({

@@ -121,14 +121,33 @@ code {
 }
 
 /* Teleported messages must remain above app chrome and open dialogs. */
-.el-message {
+body .el-message {
   z-index: 9100 !important;
+  max-width: min(396px, calc(100vw - 32px));
+  min-width: 0;
 }
 
-.app-message-detail .el-message__content {
-  white-space: pre-wrap;
+body .el-message .el-message__content,
+body .el-message .app-message-details {
+  min-width: 0;
+  line-height: 1.45;
   overflow-wrap: anywhere;
-  line-height: 1.4;
+  word-break: normal;
+}
+
+body .el-message .el-message__icon,
+body .el-message .el-message__closeBtn {
+  flex-shrink: 0;
+}
+
+.app-message-details summary {
+  cursor: pointer;
+}
+
+.app-message-details p {
+  max-height: 40vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
 }
 
 .el-button.el-button--small.panel-icon-action {

@@ -109,6 +109,7 @@ export default {
       targetCount: '目标数目',
       targetCountOne: '单目标',
       targetCountTwo: '双目标',
+      targetCountMismatch: '角度范围内有 {inRange} 个目标，已配置 {expected} 个。请核对目标数和角度范围。',
       targetGroup: '目标 {n}',
       targetDistance: '参考距离 (m)',
       azimuthMinDeg: '角度 From (°)',
@@ -632,7 +633,7 @@ export default {
     unknownHost: '未知 SSH 主机',
     hostKeyPrompt: '首次连接 {host}:{port}\n主机指纹：{fingerprint}\n确认信任并保存此指纹吗？',
     trustAndConnect: '信任并连接',
-    hostKeyMismatch: 'SSH 主机指纹已改变',
+    hostKeyMismatch: '{host}:{port} 的 SSH 指纹已改变，连接已阻止',
     hostKeyMismatchMessage:
       '{host}:{port} 的主机指纹与已保存记录不一致。\n原指纹：{expected}\n当前指纹：{actual}\n连接已被阻止。',
   },

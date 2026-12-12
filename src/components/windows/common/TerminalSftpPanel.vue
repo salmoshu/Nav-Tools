@@ -123,7 +123,8 @@ import {
   Refresh,
   Upload,
 } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { useTerminalTranslate } from '@/core/terminal/TerminalI18n'
 import type { SftpEntry, SftpTransferEvent } from '@/core/terminal/TerminalTypes'
 

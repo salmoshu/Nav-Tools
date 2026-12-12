@@ -118,7 +118,8 @@
 
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import type { LoadFunction } from 'element-plus'
 import { Document, Folder } from '@element-plus/icons-vue'
 import {

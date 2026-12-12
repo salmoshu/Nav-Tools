@@ -317,7 +317,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ArrowDown, FolderOpened } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { t } from '@/i18n'
 import {
   cloneIapConfig,
@@ -519,7 +520,6 @@ function handleUpgradeEvent(_event: unknown, value: IapUpgradeEvent): void {
     ElMessage.error({
       message: value.snapshot.error || t('common.iap.failed'),
       duration: 7000,
-      customClass: 'app-message-detail',
     })
   }
 }

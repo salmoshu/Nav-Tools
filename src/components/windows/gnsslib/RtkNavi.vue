@@ -437,7 +437,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useId, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { FolderOpened, Refresh } from '@element-plus/icons-vue'
 import { t } from '@/i18n'
 import { useRtkNavi } from '@/composables/useRtkNavi'

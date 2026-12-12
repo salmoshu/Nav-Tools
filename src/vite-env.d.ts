@@ -68,7 +68,7 @@ interface Window {
     }) => Promise<import('./core/camera/CameraCalibrationTypes').CameraCalibrationSnapshot>
     cameraCalibrationStart: (
       config: import('./core/camera/CameraCalibrationTypes').CameraCalibrationConfig,
-    ) => Promise<import('./core/camera/CameraCalibrationTypes').CameraCalibrationSnapshot>
+    ) => Promise<import('./core/camera/CameraCalibrationTypes').CameraCalibrationStartResult>
     cameraCalibrationStop: () => Promise<
       import('./core/camera/CameraCalibrationTypes').CameraCalibrationSnapshot
     >

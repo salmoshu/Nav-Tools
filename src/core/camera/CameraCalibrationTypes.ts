@@ -129,6 +129,10 @@ export interface CameraCalibrationSnapshot extends CameraCalibrationProgress {
   recovery: CameraCalibrationRecovery | null
 }
 
+export type CameraCalibrationStartResult =
+  | CameraCalibrationSnapshot
+  | { issue: 'target-count'; inRange: number; expected: number }
+
 export function isCalibrationRunning(phase: CameraCalibrationPhase): boolean {
   return ['sampling', 'verifying', 'writing', 'settling', 'paused'].includes(phase)
 }

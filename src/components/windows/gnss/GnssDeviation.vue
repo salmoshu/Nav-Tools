@@ -459,7 +459,7 @@ import {
   Odometer,
   RefreshLeft,
 } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { useNmea, numberToQuality } from '@/composables/gnss/useNmea'
 import { useFileTimeline } from '@/composables/useFileTimeline'
 import { useApplicationSelector } from '@/composables/useApplicationSelector'

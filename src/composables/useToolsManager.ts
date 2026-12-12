@@ -1,7 +1,7 @@
 import { getWindowsByIds, type ButtonItem } from '@/settings/config'
 import { toolBarIcon } from '@/settings/icons'
 import emitter from '@/hooks/useMitt'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { t } from '@/i18n'
 
 const getWindowButtonList = (windowIds: readonly string[]): ButtonItem[] =>

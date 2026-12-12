@@ -735,7 +735,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import {
   Aim,
   Connection,
@@ -1004,11 +1004,7 @@ watch(
 
 function reportCalibrationError(error: unknown): void {
   const message = error instanceof Error ? error.message : String(error)
-  ElMessage.error({
-    message: `${t('common.camera.calibration.phase.failed')}\n${message}`,
-    customClass: 'app-message-detail',
-    duration: 7000,
-  })
+  ElMessage.error({ message, duration: 5000 })
 }
 
 // 测量源 = 主进程 SSH 测量通道（旁听相机板 ttyS6 的 INSSEG 报文流）
@@ -1151,7 +1147,15 @@ async function startCalibration() {
     maxDurationMs: calDurationS.value * 1000,
   }
   try {
-    calState.value = await window.electronAPI.cameraCalibrationStart(config)
+    const result = await window.electronAPI.cameraCalibrationStart(config)
+    if ('issue' in result) {
+      ElMessage.error(t('common.camera.calibration.targetCountMismatch', {
+        inRange: result.inRange,
+        expected: result.expected,
+      }))
+      return
+    }
+    calState.value = result
     // 标定信息(进度/历史)在卡片底部:启动即进入置底跟随, 结束/恢复清单出现后仍稳定在底部
     calScrollFollow.value = true
     await nextTick()

@@ -671,7 +671,8 @@
 
 <script lang="ts" setup>
 import { ref, onMounted, onUnmounted, watch, computed, reactive } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { t } from '@/i18n'
 import {
   DEFAULT_MOTOR_MESSAGE_FIELD_ORDER,

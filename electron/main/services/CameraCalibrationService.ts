@@ -17,6 +17,15 @@ import type {
 
 type Endpoint = { host: string; port: number }
 
+export class CalibrationTargetCountError extends Error {
+  public constructor(
+    public readonly inRange: number,
+    public readonly expected: number,
+  ) {
+    super(`角度范围内有 ${inRange} 个目标，与配置的 ${expected} 个目标不符`)
+  }
+}
+
 export interface CameraCalibrationHost {
   now(): number
   tcpTarget(): Endpoint | undefined
@@ -230,18 +239,7 @@ export class CameraCalibrationService {
     const last = this.state.lastFrame
     const eligibleCount = last ? filterCalibrationTargets(last.targets, config).length : 0
     if (!last || eligibleCount !== config.targets.length) {
-      const reported = last
-        ? `${last.targets.length} 个目标（${last.targets
-            .map((t) => `${t.distance.toFixed(2)}m`)
-            .join('、')}）`
-        : '尚无有效帧'
-      throw new Error(
-        this.calibSwitchOn
-          ? `串口当前上报 ${reported}，角度范围内 ${eligibleCount} 个，与配置的 ${config.targets.length} 个目标不符。` +
-              `标定开关已开启（固件应全量上报），请核对现场人数、角度范围与目标对应关系`
-          : `串口当前上报 ${reported}，角度范围内 ${eligibleCount} 个，与配置的 ${config.targets.length} 个目标不符。` +
-              `注意：固件仅上报 1.5 m 内的非跟随目标，RTSP 画面中更远的目标不会出现在串口流里`,
-      )
+      throw new CalibrationTargetCountError(eligibleCount, config.targets.length)
     }
     this.state.config = { ...config }
 

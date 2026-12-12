@@ -51,7 +51,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Download, FolderOpened } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import type { RtkLibExParameters } from '@/core/gnsslib/RtkLibExConfig'
 import {
   parseStarRtkOgConfig,

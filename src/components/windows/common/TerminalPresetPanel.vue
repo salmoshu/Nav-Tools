@@ -127,7 +127,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { CaretRight, Delete, Edit, Plus } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { decodeBase64Text } from '@/core/terminal/CommandBlocks'
 import { parseCommandTemplate } from '@/core/terminal/CommandTemplate'
 import { useTerminalTranslate } from '@/core/terminal/TerminalI18n'

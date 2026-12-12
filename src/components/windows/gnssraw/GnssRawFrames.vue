@@ -79,7 +79,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import { t } from '@/i18n'
 import { useGnssRaw } from '@/composables/useGnssRaw'
 import { useAppHandoff } from '@/composables/useAppHandoff'

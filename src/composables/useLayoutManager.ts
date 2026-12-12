@@ -1,6 +1,6 @@
 import { computed, defineAsyncComponent, markRaw, ref, watch } from 'vue'
 import type { DefineComponent } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/components/appMessage'
 import {
   getWindowById,
   getWindowsByIds,
