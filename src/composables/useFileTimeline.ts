@@ -12,6 +12,7 @@ export interface EpochTimelineSource {
   readonly duration: number
   getElapsedTime(index: number): number
   findNearestElapsedTime(elapsedMilliseconds: number): number
+  findPlaybackIndex?(elapsedMilliseconds: number): number
   formatTime(index: number): string
   getTimestamp?(index: number): number
 }
@@ -85,7 +86,9 @@ export function createFileTimeline() {
       return
     }
 
-    setElapsedTime(target)
+    const index = source.findPlaybackIndex?.(target)
+    if (index === undefined) setElapsedTime(target)
+    else if (index >= 0 && index !== cursorIndex.value) setCursorIndex(index)
     animationFrame = requestAnimationFrame(animationTick)
   }
 
@@ -173,6 +176,8 @@ export function createFileTimeline() {
 
   function beginIndexing(): void {
     pause()
+    dragging.value = false
+    wasPlayingBeforeDrag = false
     source = null
     applyEpoch = null
     active.value = true
@@ -190,6 +195,8 @@ export function createFileTimeline() {
 
   function attachTimeline(epochSource: EpochTimelineSource, options: TimelineOptions): boolean {
     pause()
+    dragging.value = false
+    wasPlayingBeforeDrag = false
     indexing.value = false
     indexingProgress.value = 100
     source = epochSource
@@ -210,7 +217,6 @@ export function createFileTimeline() {
         ? epochSource.findNearestElapsedTime(options.startElapsedMilliseconds ?? 0)
         : epochSource.length - 1
     setCursorIndex(initialIndex)
-    if (options.mode === 'replay' && initialIndex < epochSource.length - 1) play()
     return true
   }
 
@@ -222,6 +228,7 @@ export function createFileTimeline() {
     indexing.value = false
     indexingProgress.value = 0
     dragging.value = false
+    wasPlayingBeforeDrag = false
     cursorIndex.value = 0
     totalEpochs.value = 0
     elapsedMilliseconds.value = 0

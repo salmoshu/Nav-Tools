@@ -44,7 +44,7 @@ import { RtcmSppSession, type SppBatch, type SppObservations } from '@/core/gnss
 import { RtcmMessageStream, type RtcmConsoleMessage, type RtcmMessageRoute } from '@/core/gnss/RtcmMessages'
 import { detectDataFormat, DETECTABLE_FORMATS, FORMAT_LABELS, isTextFormat, type DataFormat, type DetectableFormat, type FormatDetection } from '@/core/data/DataFormat'
 import { useAutoFormatSettings } from '@/composables/useAutoFormatSettings'
-import { FilePlaybackService } from '@/core/file/FilePlaybackService'
+import { FilePlaybackService, type FileReplayCheckpoint } from '@/core/file/FilePlaybackService'
 import { TextFileStreamService } from '@/core/file/TextFileStreamService'
 import { buildTextTimeline } from '@/core/file/TextEpochStore'
 import { LogRecordingService } from '@/core/file/LogRecordingService'
@@ -61,7 +61,6 @@ const {
   rebuildDeviationFromPositionHistory,
   statusEpochHistory,
   applyTimelineEpoch,
-  prepareTimelineProjection,
 } = useNmea()
 const {
   addRawData: addFlowData,
@@ -1017,11 +1016,9 @@ async function loadGnssTimelineSource(
     }
     appendGnssDataByParser('\n', parserOverride)
     routeAuxiliaryText('\n')
-    if (timelineMode === 'loaded') {
-      rebuildMapTrackFromPositionHistory()
-      rebuildDeviationFromPositionHistory()
-    }
-    prepareTimelineProjection(timelineMode)
+    // The timeline selects the current fix, not the end of the visible track.
+    rebuildMapTrackFromPositionHistory()
+    rebuildDeviationFromPositionHistory()
   } catch (error) {
     if (generation !== workspaceDataGeneration) return
     throw error
@@ -1045,8 +1042,9 @@ async function streamFileContent(
   file: File,
   onChunk: (chunk: string) => void,
   onProgress: (progress: number) => void,
+  preserveByteOffsets = false,
 ): Promise<void> {
-  const decoder = new TextDecoder()
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: preserveByteOffsets })
   let processedBytes = 0
   let bytesSinceYield = 0
 
@@ -1068,7 +1066,7 @@ async function streamFileContent(
     return
   }
 
-  const content = await file.text()
+  const content = preserveByteOffsets ? decoder.decode(await file.arrayBuffer()) : await file.text()
   const chunkSize = 32 * 1024
   for (let offset = 0; offset < content.length; offset += chunkSize) {
     const chunk = content.slice(offset, offset + chunkSize)
@@ -1099,13 +1097,15 @@ async function loadGnssTimelinePath(
 }
 
 /**
- * 文本回放（无 RTKLIB time-tag 时的回落）：读入全文，按样本时钟构建虚拟时间轴
- * （记录 time 字段优先，否则按 sampleIntervalMs 递增），控制台逐行投影、
- * 图表按历元增量投影，加载完成后从起始偏移自动播放。
+ * Build a paused text timeline from the RTKLIB time tags, or use the text's
+ * sample clock if no sidecar is present. Playback starts in the toolbar.
  */
 async function loadTextTimelineSource(
   readSource: GnssTimelineReader,
-  options: { projectFlow?: boolean } = {},
+  options: {
+    projectFlow?: boolean
+    readCheckpoints?: () => Promise<readonly FileReplayCheckpoint[] | undefined>
+  } = {},
 ): Promise<void> {
   const generation = workspaceDataGeneration
   fileTimeline.beginIndexing()
@@ -1115,6 +1115,8 @@ async function loadTextTimelineSource(
   beginFileReplayMessages()
 
   try {
+    const checkpoints = await options.readCheckpoints?.()
+    if (generation !== workspaceDataGeneration) return
     const chunks: string[] = []
     await readSource((chunk) => {
       if (chunk && generation === workspaceDataGeneration) chunks.push(chunk)
@@ -1130,6 +1132,7 @@ async function loadTextTimelineSource(
       regexPattern: activeRegexPattern.value,
       sampleIntervalMs: fileSampleInterval.value,
       isCsv,
+      checkpoints,
     })
     if (store.length === 0) throw new Error(t('data.noTextRecords'))
 
@@ -1183,12 +1186,25 @@ async function loadTextTimelineSource(
 function loadTextTimeline(path: string): Promise<void> | null {
   const readSource: GnssTimelineReader | null =
     selectedFile.value && selectedFilePath.value === path
-      ? (onChunk, onProgress) => streamFileContent(selectedFile.value as File, onChunk, onProgress)
+      ? (onChunk, onProgress) =>
+          streamFileContent(selectedFile.value as File, onChunk, onProgress, !!window.ipcRenderer)
       : window.ipcRenderer
         ? (onChunk, onProgress) => textFileStreamService.read(path, { onChunk, onProgress })
         : null
   if (!readSource) return null
-  return loadTextTimelineSource(readSource)
+  const positionBytes = filePositionBytes.value
+  return loadTextTimelineSource(readSource, {
+    readCheckpoints: window.ipcRenderer
+      ? async () => {
+          try {
+            return (await filePlaybackService.readCheckpoints(path, positionBytes)) ?? undefined
+          } catch (error) {
+            if (isTimeTagMissingError(error)) return undefined
+            throw error
+          }
+        }
+      : undefined,
+  })
 }
 
 /** time-tag 缺失/无效（纯文本文件没有伴生 .tag）时回落到样本时钟回放。 */
@@ -1197,94 +1213,38 @@ function isTimeTagMissingError(error: unknown): boolean {
   return /ENOENT|TIMETAG|时间戳文件/i.test(message)
 }
 
-function startTimestampPlayback(path: string): void {
+function prepareFileReplay(path: string): void {
   const generation = workspaceDataGeneration
-  if (isGnssSolutionParser(activeDataParser.value)) {
-    const loadTimeline =
-      selectedFile.value && selectedFilePath.value === path
-        ? loadGnssTimelineFile(selectedFile.value, 'replay')
-        : window.ipcRenderer
-          ? loadGnssTimelinePath(path, 'replay')
-          : null
+  const gnss = isGnssSolutionParser(activeDataParser.value)
+  const loadTimeline = gnss
+    ? selectedFile.value && selectedFilePath.value === path
+      ? loadGnssTimelineFile(selectedFile.value, 'replay')
+      : window.ipcRenderer
+        ? loadGnssTimelinePath(path, 'replay')
+        : null
+    : loadTextTimeline(path)
 
-    if (!loadTimeline) {
-      ElMessage({
-        message: t('data.reselectFile'),
-        type: 'warning',
-        placement: 'bottom-right',
-        offset: 50,
-      })
-      return
-    }
-
-    void filePlaybackService.stop()
-    void loadTimeline.catch((error) => {
-      if (generation !== workspaceDataGeneration) return
-      fileTimeline.clearTimeline()
-      clearGnssData()
-      globalDevice.value.connected = false
-      ElMessage({
-        message: t('data.tsPlayFailed', {
-          message: error instanceof Error ? error.message : String(error),
-        }),
-        type: 'error',
-        placement: 'bottom-right',
-        offset: 50,
-      })
-    })
+  if (!loadTimeline) {
+    ElMessage.warning(t('data.reselectFile'))
     return
   }
 
-  fileTimeline.clearTimeline()
-  clearGnssBuffer()
-  clearGnssData()
-  clearFlowData()
-  clearFlowConsole()
-  void filePlaybackService
-    .start({
-      path,
-      replaySpeed: fileReplaySpeed.value,
-      startOffset: fileStartOffset.value,
-      filePositionBytes: filePositionBytes.value,
-    })
-    .catch((error) => {
-      if (generation !== workspaceDataGeneration) return
-      // 纯文本文件没有伴生 .tag：回落为样本时钟回放（虚拟时间轴），
-      // 其余 time-tag 错误维持原失败提示。
-      if (isTimeTagMissingError(error)) {
-        const textTimeline = loadTextTimeline(path)
-        if (textTimeline) {
-          void textTimeline.catch((fallbackError) => {
-            if (generation !== workspaceDataGeneration) return
-            fileTimeline.clearTimeline()
-            if (globalDevice.value.type === 'file' && globalDevice.value.path === path) {
-              globalDevice.value.connected = false
-            }
-            ElMessage({
-              message: t('data.tsPlayFailed', {
-                message:
-                  fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
-              }),
-              type: 'error',
-              placement: 'bottom-right',
-              offset: 50,
-            })
-          })
-          return
-        }
-      }
-      if (globalDevice.value.type === 'file' && globalDevice.value.path === path) {
-        globalDevice.value.connected = false
-      }
-      ElMessage({
-        message: t('data.tsPlayFailed', {
-          message: error instanceof Error ? error.message : String(error),
-        }),
-        type: 'error',
-        placement: 'bottom-right',
-        offset: 50,
-      })
-    })
+  if (!gnss) {
+    clearGnssBuffer()
+    clearGnssData()
+  }
+  void filePlaybackService.stop()
+  void loadTimeline.catch((error) => {
+    if (generation !== workspaceDataGeneration || globalDevice.value.path !== path) return
+    fileTimeline.clearTimeline()
+    if (gnss) clearGnssData()
+    globalDevice.value.connected = false
+    ElMessage.error(
+      t('data.tsPlayFailed', {
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    )
+  })
 }
 
 /**
@@ -1975,7 +1935,7 @@ export function useDevice() {
     saveDataSourceSettings()
 
     if (fileTimeTag.value) {
-      startTimestampPlayback(fileCmd)
+      prepareFileReplay(fileCmd)
       return fileCmd
     }
 
@@ -2127,9 +2087,6 @@ export function useDevice() {
           })
       } else if (globalDevice.value.type === 'network') {
         openNetworkDevice()
-      } else if (globalDevice.value.type === 'file' && globalDevice.value.path) {
-        if (fileTimeline.active.value) fileTimeline.play()
-        else if (fileTimeTag.value) startTimestampPlayback(globalDevice.value.path)
       }
     }
   }

@@ -25,7 +25,6 @@ const MAX_NMEA_DATA = 12 * 3600
 const HISTORY_TRIM_SIZE = 3600
 const SATELLITE_TTL_MS = 3000
 const satelliteSystems = ['OTHER', 'GPS', 'GLONASS', 'GALILEO', 'BEIDOU', 'QZSS', 'SBAS', 'NAVIC']
-const TIMELINE_INCREMENTAL_POINT_LIMIT = 1024
 const nmeaData = shallowRef<NmeaData[]>([])
 const ggaData = shallowRef<GgaData[]>([])
 const deviationPoints = shallowRef<Array<[number, number, number]>>([])
@@ -94,9 +93,6 @@ let latestSpeedQuality = 0
 type MapTrackSource = 'GGA' | 'RMC'
 let lastMapTrackEpochTime = ''
 let lastMapTrackSource: MapTrackSource | null = null
-let timelineProjectionActive = false
-let timelineDeviationIndex = -1
-let timelineMapIndex = -1
 
 function trimHistory<T>(records: T[]): void {
   if (records.length > MAX_NMEA_DATA) {
@@ -248,13 +244,10 @@ function upsertMapTrackPoint(
   return true
 }
 
-function rebuildMapTrackFromPositionHistory(
-  maxPoints = MAX_NMEA_DATA,
-  endIndex = mapPositionEpochHistory.length - 1,
-): void {
+function rebuildMapTrackFromPositionHistory(maxPoints = MAX_NMEA_DATA): void {
   const history = mapPositionEpochHistory
-  const lastIndex = Math.min(history.length - 1, Math.max(-1, Math.floor(endIndex)))
-  const sourceLength = lastIndex + 1
+  const sourceLength = history.length
+  const lastIndex = sourceLength - 1
   const pointBudget = Math.max(2, Math.floor(maxPoints))
   const stride = Math.max(
     1,
@@ -286,7 +279,6 @@ function rebuildMapTrackFromPositionHistory(
   }
 
   mapTrackPoints.value = points
-  timelineMapIndex = lastIndex
   lastMapTrackEpochTime = ''
   lastMapTrackSource = null
   mapTrackPointsDirty = true
@@ -313,13 +305,10 @@ function appendMapPositionEpoch(
   )
 }
 
-function rebuildDeviationFromPositionHistory(
-  maxPoints = MAX_NMEA_DATA,
-  endIndex = positionEpochHistory.value.length - 1,
-): void {
+function rebuildDeviationFromPositionHistory(maxPoints = MAX_NMEA_DATA): void {
   const history = positionEpochHistory.value
-  const lastIndex = Math.min(history.length - 1, Math.max(-1, Math.floor(endIndex)))
-  const sourceLength = lastIndex + 1
+  const sourceLength = history.length
+  const lastIndex = sourceLength - 1
   const pointBudget = Math.max(2, Math.floor(maxPoints))
   const selectedIndices = new Set<number>()
 
@@ -346,7 +335,6 @@ function rebuildDeviationFromPositionHistory(
         history.getValue('QUALITY', index) ?? 0,
       ],
     )
-  timelineDeviationIndex = lastIndex
   deviationPointsDirty = true
   publishPendingData()
 }
@@ -460,97 +448,10 @@ function applyStatusEpoch(index: number): void {
   status.threeDAcc = fixed('THREE_D_ACC', 2)
 }
 
-function appendTimelineDeviationThrough(targetIndex: number): void {
-  const history = positionEpochHistory.value
-  for (let index = timelineDeviationIndex + 1; index <= targetIndex; index += 1) {
-    deviationPoints.value.push([
-      history.getValue('E', index) ?? 0,
-      history.getValue('N', index) ?? 0,
-      history.getValue('QUALITY', index) ?? 0,
-    ])
-    trimHistory(deviationPoints.value)
-  }
-  timelineDeviationIndex = targetIndex
-  deviationPointsDirty = true
-}
-
-function appendTimelineMapThrough(targetIndex: number): void {
-  const history = mapPositionEpochHistory
-  for (let index = timelineMapIndex + 1; index <= targetIndex; index += 1) {
-    const longitude = history.getValue('LONGITUDE', index)
-    const latitude = history.getValue('LATITUDE', index)
-    if (
-      longitude === null ||
-      latitude === null ||
-      (longitude === 0 && latitude === 0) ||
-      Math.abs(longitude) > 180 ||
-      Math.abs(latitude) > 90
-    ) {
-      continue
-    }
-    const previous = mapTrackPoints.value.at(-1)
-    if (previous && previous[0] === longitude && previous[1] === latitude) continue
-    mapTrackPoints.value.push([
-      longitude,
-      latitude,
-      history.getValue('QUALITY', index) ?? 0,
-    ])
-    trimHistory(mapTrackPoints.value)
-  }
-  timelineMapIndex = targetIndex
-  mapTrackPointsDirty = true
-}
-
 function relativeTimelineElapsed(history: { length: number; getTimestamp(index: number): number }, elapsed: number): number {
   return history.length
     ? elapsed - recordingClockDifference(history.getTimestamp(0), statusEpochHistory.value.getTimestamp(0))
     : elapsed
-}
-
-function syncTimelineProjection(elapsedMilliseconds: number): void {
-  if (!timelineProjectionActive) return
-
-  runInBatch(() => {
-    const deviationTarget =
-      positionEpochHistory.value.findNearestElapsedTime(relativeTimelineElapsed(positionEpochHistory.value, elapsedMilliseconds))
-    if (
-      deviationTarget < timelineDeviationIndex ||
-      deviationTarget - timelineDeviationIndex > TIMELINE_INCREMENTAL_POINT_LIMIT
-    ) {
-      rebuildDeviationFromPositionHistory(MAX_NMEA_DATA, deviationTarget)
-    } else if (deviationTarget > timelineDeviationIndex) {
-      appendTimelineDeviationThrough(deviationTarget)
-    }
-
-    const mapTarget = mapPositionEpochHistory.findNearestElapsedTime(relativeTimelineElapsed(mapPositionEpochHistory, elapsedMilliseconds))
-    if (
-      mapTarget < timelineMapIndex ||
-      mapTarget - timelineMapIndex > TIMELINE_INCREMENTAL_POINT_LIMIT
-    ) {
-      rebuildMapTrackFromPositionHistory(MAX_NMEA_DATA, mapTarget)
-    } else if (mapTarget > timelineMapIndex) {
-      appendTimelineMapThrough(mapTarget)
-    }
-  })
-}
-
-function prepareTimelineProjection(mode: 'loaded' | 'replay'): void {
-  timelineProjectionActive = mode === 'replay'
-  timelineDeviationIndex = positionEpochHistory.value.length - 1
-  timelineMapIndex = mapPositionEpochHistory.length - 1
-
-  if (!timelineProjectionActive) return
-
-  runInBatch(() => {
-    deviationPoints.value = []
-    mapTrackPoints.value = []
-    timelineDeviationIndex = -1
-    timelineMapIndex = -1
-    lastMapTrackEpochTime = ''
-    lastMapTrackSource = null
-    deviationPointsDirty = true
-    mapTrackPointsDirty = true
-  })
 }
 
 function applyTimelineEpoch(index: number): void {
@@ -558,7 +459,6 @@ function applyTimelineEpoch(index: number): void {
   const statusHistory = statusEpochHistory.value
   if (index < 0 || index >= statusHistory.length) return
   const elapsedMilliseconds = statusHistory.getElapsedTime(index)
-  syncTimelineProjection(elapsedMilliseconds)
   if (satelliteDetailEpochHistory.length === 0) return
   const satelliteIndex = satelliteDetailEpochHistory.findNearestElapsedTime(
     relativeTimelineElapsed(satelliteDetailEpochHistory, elapsedMilliseconds),
@@ -1451,9 +1351,6 @@ export function useNmea() {
     latestSpeedQuality = 0
     lastMapTrackEpochTime = ''
     lastMapTrackSource = null
-    timelineProjectionActive = false
-    timelineDeviationIndex = -1
-    timelineMapIndex = -1
     latestSatelliteData.clear()
     pendingSatelliteDetails.clear()
     pendingUsedSatellites.clear()
@@ -1640,7 +1537,6 @@ export function useNmea() {
       clearData,
       applyStatusEpoch,
       applyTimelineEpoch,
-      prepareTimelineProjection,
       clearSatelliteEpochHistory,
       clearSatelliteCountHistory,
       processRawData,

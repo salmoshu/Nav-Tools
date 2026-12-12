@@ -1,4 +1,4 @@
-import { open, readFile, type FileHandle } from 'node:fs/promises'
+import { open, readFile, stat, type FileHandle } from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
 
 const TIME_TAG_RECORDS_OFFSET = 76
@@ -109,8 +109,33 @@ export function buildReplayCheckpoints(
   return checkpoints
 }
 
+function validateTimeTagPositions(
+  entries: TimeTagEntry[],
+  fileSize: number,
+  tagPath: string,
+): void {
+  if (entries.some((entry) => entry.position > fileSize)) {
+    throw new Error(`RTKLIB 时间戳记录超出数据文件长度: ${tagPath}`)
+  }
+}
+
 export class FilePlaybackService {
   private readonly sessions = new Map<number, PlaybackSession>()
+
+  /** Read the recording clock without starting a native playback session. */
+  public async readCheckpoints(value: unknown): Promise<ReplayCheckpoint[] | null> {
+    const request = normalizeRequest(value)
+    const tagPath = `${request.path}.tag`
+    const tag = await readFile(tagPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (!tag) return null
+    const entries = parseRtklibTimeTag(tag, request.filePositionBytes, tagPath)
+    const { size } = await stat(request.path)
+    validateTimeTagPositions(entries, size, tagPath)
+    return buildReplayCheckpoints(entries, size)
+  }
 
   public async start(
     ownerId: number,
@@ -127,11 +152,7 @@ export class FilePlaybackService {
 
     try {
       const stat = await handle.stat()
-      for (const entry of entries) {
-        if (entry.position > stat.size) {
-          throw new Error(`RTKLIB 时间戳记录超出数据文件长度: ${tagPath}`)
-        }
-      }
+      validateTimeTagPositions(entries, stat.size, tagPath)
 
       const session: PlaybackSession = {
         ownerId,

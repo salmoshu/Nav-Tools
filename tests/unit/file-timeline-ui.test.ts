@@ -14,9 +14,13 @@ describe('file timeline presentation', () => {
     expect(timeline).toContain('.timeline-slider::-moz-range-progress')
   })
 
-  it('hides future chart samples only during replay mode', () => {
-    expect(metric).toContain("fileTimeline.mode.value === 'replay'")
-    expect(metric).toContain('replayingFile ? trackingTargetIndex() : store.length - 1')
+  it('draws the full deviation metric viewport independently of the playback cursor', () => {
+    expect(metric).toContain('const end = Math.min(store.length - 1,')
+    expect(metric).not.toContain('replayEnd')
+    expect(metric).toContain('fileTimeline.elapsedFor(store)')
+  })
+
+  it('keeps the GNSS Signals count history aligned with the replay cursor', () => {
     expect(satellites).toContain("fileTimeline.mode.value === 'replay'")
     expect(satellites).toContain('fileTimeline.elapsedMilliseconds.value')
     expect(satellites).toContain('findNearestElapsedTime')

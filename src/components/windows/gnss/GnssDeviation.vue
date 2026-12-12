@@ -1222,13 +1222,20 @@ function resetLayout(): void {
     resetZoom()
     return
   }
-  expandedAxis.value = null
-  eSeriesRef.value?.resetLayout()
-  nSeriesRef.value?.resetLayout()
-  uSeriesRef.value?.resetLayout()
-  horizontalSeriesRef.value?.resetLayout()
-  speedSeriesRef.value?.resetLayout()
-  satNumSeriesRef.value?.resetLayout()
+  if (currentView.value === 'position') {
+    if (horizontalErrorVisible.value) {
+      horizontalSeriesRef.value?.resetLayout()
+    } else {
+      const positionSeries = { E: eSeriesRef, N: nSeriesRef, U: uSeriesRef }
+      const axis = expandedAxis.value
+      if (axis) positionSeries[axis].value?.resetLayout()
+      else for (const series of Object.values(positionSeries)) series.value?.resetLayout()
+    }
+  } else if (currentView.value === 'speed') {
+    speedSeriesRef.value?.resetLayout()
+  } else {
+    satNumSeriesRef.value?.resetLayout()
+  }
 }
 
 function selectLayer(layer: DeviationLayer): void {
@@ -1304,8 +1311,8 @@ function updateStatusCardCompact(): void {
 // 文件与实时数据使用不同的默认视口：文件全览，数据接入跟随最新历元。
 // 只在输入模式变化时设置默认值，用户之后手动切换 Track 不会被逐帧覆盖。
 watch(
-  fileTimeline.active,
-  (active) => {
+  [fileTimeline.active, fileTimeline.indexing],
+  ([active]) => {
     isTracking.value = !active
   },
   { immediate: true },
@@ -1980,9 +1987,9 @@ function handleNmeaUpdate(): boolean {
     !isTracking.value &&
     sourceChanged &&
     !hasMorePoints &&
-    chartContainerRef.value
+    visualContainerRef.value
   ) {
-    const { clientWidth, clientHeight } = chartContainerRef.value
+    const { clientWidth, clientHeight } = visualContainerRef.value
     const fitted = fitDeviationPoints(
       plotData.value,
       clientWidth / Math.max(1, clientHeight),
@@ -2232,7 +2239,6 @@ function handleMouseMove(e: MouseEvent): void {
       tooltipText.value = `${trackLabel(track)}\n${tooltipText.value}\nU: ${formatDistance(epoch?.up)}\n${epoch?.timeLabel ?? ''}`
     } else {
       tooltipText.value += `\n${t('gnss.deviation.tooltipQuality')}: ${numberToQuality(picked.quality)}`
-      if (fileTimeline.active.value) tooltipText.value += `\n${t('gnss.deviation.seekEpochHint')}`
     }
     tooltipStyle.value = {
       left: `${x + 12}px`,
@@ -2274,17 +2280,12 @@ function handleDoubleClick(event: MouseEvent): void {
   event.preventDefault()
   event.stopPropagation()
   const history = positionEpochHistory.value
-  const end =
-    fileTimeline.mode.value === 'replay'
-      ? history.findNearestElapsedTime(fileTimeline.elapsedFor(history))
-      : history.length - 1
   const index = findPositionEpoch(
     history,
     ['E', 'N'],
     point.x,
     point.y,
     fileTimeline.elapsedFor(history),
-    end,
   )
   if (index >= 0) fileTimeline.seekEpoch(history, index)
 }
@@ -3018,14 +3019,18 @@ onUnmounted(() => {
   padding: 4px 12px;
   overflow: hidden;
   color: var(--app-text-secondary);
-  font-size: 10.5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  line-height: 1.4;
+  line-height: 1.5;
+  letter-spacing: 0.015em;
   border-top: 1px solid color-mix(in srgb, var(--app-border) 72%, transparent);
 }
 .bottom-status-message {
   min-width: 0;
   overflow: hidden;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3034,7 +3039,7 @@ onUnmounted(() => {
   padding-left: 10px;
   overflow: hidden;
   color: var(--app-text);
-  font-weight: 500;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
   border-left: 1px solid color-mix(in srgb, var(--app-border) 64%, transparent);
@@ -3055,7 +3060,9 @@ onUnmounted(() => {
   min-height: 22px;
   padding: 0 6px;
   background-color: transparent;
-  font-size: 10.5px;
+  font-family: var(--system-fonts);
+  font-size: 11px;
+  font-weight: 500;
 }
 .bottom-status-legend {
   display: flex;
@@ -3066,11 +3073,15 @@ onUnmounted(() => {
   white-space: nowrap;
   scrollbar-width: none;
 }
+.bottom-status-legend > span {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
 .bottom-status-legend::-webkit-scrollbar {
   display: none;
 }
 .bottom-status-current-quality {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .view-switch {

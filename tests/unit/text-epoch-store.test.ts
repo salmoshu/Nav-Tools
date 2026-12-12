@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  TextEpochStore,
-  buildTextTimeline,
-  formatElapsedTime,
-} from '@/core/file/TextEpochStore'
+import { TextEpochStore, buildTextTimeline, formatElapsedTime } from '@/core/file/TextEpochStore'
 
 describe('TextEpochStore', () => {
   it('clamps appended times to non-negative and non-decreasing', () => {
@@ -51,6 +47,17 @@ describe('TextEpochStore', () => {
     expect(() => store.getElapsedTime(1)).toThrow(RangeError)
     expect(() => store.formatTime(-1)).toThrow(RangeError)
   })
+
+  it('plays all rows due at a release tick and does not reveal the next tick early', () => {
+    const store = new TextEpochStore()
+    for (const time of [30, 30, 150, 150, 500]) store.append(time)
+
+    expect(store.findPlaybackIndex(29)).toBe(-1)
+    expect(store.findPlaybackIndex(30)).toBe(1)
+    expect(store.findPlaybackIndex(149)).toBe(1)
+    expect(store.findPlaybackIndex(150)).toBe(3)
+    expect(store.findPlaybackIndex(999)).toBe(4)
+  })
 })
 
 describe('buildTextTimeline', () => {
@@ -70,9 +77,11 @@ describe('buildTextTimeline', () => {
   })
 
   it('normalizes numeric time fields to a zero-based axis', () => {
-    const content = ['{"time": 10.5, "v": 1}', '{"time": 11.0, "v": 2}', '{"time": 10.9, "v": 3}'].join(
-      '\n',
-    )
+    const content = [
+      '{"time": 10.5, "v": 1}',
+      '{"time": 11.0, "v": 2}',
+      '{"time": 10.9, "v": 3}',
+    ].join('\n')
     const { store, records } = buildTextTimeline(content, {
       parser: 'json',
       sampleIntervalMs: 20,
@@ -115,6 +124,28 @@ describe('buildTextTimeline', () => {
     // time 列驱动时间轴：相对首条记录 0.5s
     expect(store.getElapsedTime(1)).toBe(0)
     expect(store.getElapsedTime(2)).toBe(500)
+  })
+
+  it('uses sidecar release times at UTF-8 byte positions, including the BOM and CRLF', () => {
+    const first = '\uFEFF{"time": 10, "label": "測試"}\r\n'
+    const second = '{"time": 11, "v": 2}\r\n'
+    const third = '{"time": 12, "v": 3}'
+    const byteLength = (value: string) => new TextEncoder().encode(value).length
+    const { store, records } = buildTextTimeline(first + second + third, {
+      parser: 'json',
+      sampleIntervalMs: 20,
+      isCsv: false,
+      checkpoints: [
+        { tick: 0, position: byteLength(first) - 3 },
+        { tick: 300, position: byteLength(first) },
+        { tick: 450, position: byteLength(first + second) },
+        { tick: 600, position: byteLength(first + second + third) },
+      ],
+    })
+
+    expect(records.map(({ epochIndex }) => store.getElapsedTime(epochIndex))).toEqual([
+      300, 450, 600,
+    ])
   })
 
   it('strips console export prefixes before parsing', () => {

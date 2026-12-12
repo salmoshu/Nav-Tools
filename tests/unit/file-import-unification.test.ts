@@ -7,7 +7,8 @@ describe('unified file import pipeline', () => {
 
   it('routes dropped GNSS files through full timeline indexing', () => {
     expect(device).toContain("await loadGnssTimelineFile(file, 'loaded')")
-    expect(device).toContain('prepareTimelineProjection(timelineMode)')
+    expect(device).toContain('rebuildMapTrackFromPositionHistory()')
+    expect(device).toContain('rebuildDeviationFromPositionHistory()')
     expect(device).toContain('filePath.value = droppedPath')
     expect(device).toContain('saveDataSourceSettings()')
   })

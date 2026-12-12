@@ -124,48 +124,76 @@ test.beforeEach(async ({ page }) => {
     .toBeGreaterThan(500)
 })
 
-test('shows the complete loaded position and speed tracks with Track off by default', async ({
-  page,
-}) => {
-  await page.evaluate(async () => {
-    const { useNmea } = await import('/src/composables/gnss/useNmea.ts')
-    const { useFileTimeline } = await import('/src/composables/useFileTimeline.ts')
-    const data = useNmea()
-    const sentences = Array.from({ length: 200 }, (_, index) => {
-      const minute = String(Math.floor(index / 60)).padStart(2, '0')
-      const second = String(index % 60).padStart(2, '0')
-      const body = `GPRMC,03${minute}${second}.00,A,3958.8,N,11628.2,E,${5 + index / 10},0.0,260424,,,R`
-      const checksum = [...body].reduce((sum, character) => sum ^ character.charCodeAt(0), 0)
-      return `$${body}*${checksum.toString(16).toUpperCase().padStart(2, '0')}\r\n`
+for (const mode of ['loaded', 'replay'] as const) {
+  test(`shows the complete Position, Speed and Sat Num tracks in ${mode} mode`, async ({
+    page,
+  }) => {
+    await page.evaluate(async (mode) => {
+      const { useNmea } = await import('/src/composables/gnss/useNmea.ts')
+      const { useFileTimeline } = await import('/src/composables/useFileTimeline.ts')
+      const data = useNmea()
+      data.clearData()
+      const sentence = (body: string) => {
+        const checksum = [...body].reduce((sum, character) => sum ^ character.charCodeAt(0), 0)
+        return `$${body}*${checksum.toString(16).toUpperCase().padStart(2, '0')}\r\n`
+      }
+      const sentences = Array.from({ length: 200 }, (_, index) => {
+        const minute = String(Math.floor(index / 60)).padStart(2, '0')
+        const second = String(index % 60).padStart(2, '0')
+        const time = `03${minute}${second}.00`
+        const longitude = (11_628.2 + index * 0.0006).toFixed(4)
+        return (
+          sentence(`GPRMC,${time},A,3958.8,N,${longitude},E,${5 + index / 10},0.0,260424,,,R`) +
+          sentence(`GPGGA,${time},3958.8,N,${longitude},E,1,${12 + Math.floor(index / 10)},0.9,545.4,M,46.9,M,,`)
+        )
+      })
+      data.processRawData(sentences.join(''))
+      useFileTimeline().attachTimeline(data.statusEpochHistory.value, {
+        mode,
+        speed: 1,
+        applyEpoch: data.applyTimelineEpoch,
+      })
+    }, mode)
+
+    await expect(page.locator('.tracking-switch')).toHaveAttribute('aria-pressed', 'false')
+    const timeline = page.locator('.file-timeline')
+    const epoch = timeline.locator('.timeline-epoch')
+    if (mode === 'replay') {
+      await expect(epoch).toHaveText('1 / 200')
+      await timeline.getByTitle('Play', { exact: true }).click()
+      await expect(timeline.getByTitle('Pause', { exact: true })).toBeVisible()
+    }
+
+    for (const [view, container, lateValue] of [
+      ['Position', '.position-chart-grid', 150],
+      ['Speed', '.speed-chart-container', 45],
+      ['Sat Num', '.sat-num-chart-container', 30],
+    ] as const) {
+      if (view !== 'Position') {
+        await page.locator('.view-switch').click()
+        await page.getByRole('option', { name: view, exact: true }).click()
+      }
+      const chart = page.locator(`${container} .metric-chart`).first()
+      await expect(chart).toBeVisible()
+      await expect(page.locator(`${container} .metric-x-scrollbar`)).toHaveCount(0)
+      await expect.poll(async () => (await xTicks(chart)).at(0)).toBe('03:00:00.000')
+      await expect.poll(async () => (await xTicks(chart)).at(-1)).toBe('03:03:19.000')
+      await expect.poll(async () => Math.max(...(await yTicks(chart)))).toBeGreaterThan(lateValue)
+    }
+
+    if (mode === 'replay') {
+      const cursor = async () => Number((await epoch.textContent())?.split('/')[0])
+      await expect.poll(cursor).toBeGreaterThan(1)
+      expect(await cursor()).toBeLessThan(50)
+    }
+
+    await page.evaluate(async () => {
+      const { useFileTimeline } = await import('/src/composables/useFileTimeline.ts')
+      useFileTimeline().clearTimeline()
     })
-    data.processRawData(sentences.join(''))
-    useFileTimeline().attachTimeline(data.statusEpochHistory.value, {
-      mode: 'loaded',
-      speed: 1,
-      applyEpoch: data.applyTimelineEpoch,
-    })
+    await expect(page.locator('.tracking-switch')).toHaveAttribute('aria-pressed', 'true')
   })
-
-  const position = page.locator('.position-chart-grid .metric-chart').first()
-  await expect(page.locator('.tracking-switch')).toHaveAttribute('aria-pressed', 'false')
-  await expect(page.locator('.position-chart-grid .metric-x-scrollbar')).toHaveCount(0)
-  await expect.poll(async () => (await xTicks(position)).at(0)).toBe('03:00:00.000')
-  await expect.poll(async () => (await xTicks(position)).at(-1)).toBe('03:03:19.000')
-
-  await page.locator('.view-switch').click()
-  await page.getByRole('option', { name: 'Speed', exact: true }).click()
-  const speed = page.locator('.speed-chart-container .metric-chart')
-  await expect(speed).toBeVisible()
-  await expect(page.locator('.speed-chart-container .metric-x-scrollbar')).toHaveCount(0)
-  await expect.poll(async () => (await xTicks(speed)).at(0)).toBe('03:00:00.000')
-  await expect.poll(async () => (await xTicks(speed)).at(-1)).toBe('03:03:19.000')
-
-  await page.evaluate(async () => {
-    const { useFileTimeline } = await import('/src/composables/useFileTimeline.ts')
-    useFileTimeline().clearTimeline()
-  })
-  await expect(page.locator('.tracking-switch')).toHaveAttribute('aria-pressed', 'true')
-})
+}
 
 test('double-clicks the trajectory size slider button to restore the default size', async ({
   page,
@@ -276,9 +304,7 @@ test('fits each position Y axis when switching from deviation after data arrives
   }
 })
 
-test('maximizes each position axis into the three-axis area and restores the grid', async ({
-  page,
-}) => {
+test('resets each maximized position axis without restoring the grid', async ({ page }) => {
   const grid = page.locator('.position-chart-grid')
   const charts = grid.locator('.metric-chart')
   await expect(charts).toHaveCount(3)
@@ -307,16 +333,23 @@ test('maximizes each position axis into the three-axis area and restores the gri
     expect(expanded.width).toBeCloseTo(initial[index].width, 0)
     expect(expanded.height).toBeGreaterThan(initial[index].height * 2)
 
-    if (index < 2) {
-      await charts.nth(index).getByTestId('collapse-axis-view').click()
-      await expect(grid).not.toHaveClass(/is-expanded/)
-      await expect(grid.getByTestId('expand-axis-view')).toHaveCount(3)
-    }
+    const chart = charts.nth(index)
+    await expect.poll(async () => (await yTicks(chart)).length).toBeGreaterThan(2)
+    const originalY = await yTicks(chart)
+    await chart.locator('.metric-plot').hover()
+    await page.mouse.wheel(0, -240)
+    await expect.poll(() => yTicks(chart)).not.toEqual(originalY)
+
+    await page.getByRole('button', { name: 'Reset Layout', exact: true }).click()
+    await expect(grid).toHaveClass(/is-expanded/)
+    await expect(chart.getByTestId('collapse-axis-view')).toBeVisible()
+    await expect.poll(() => yTicks(chart)).toEqual(originalY)
+
+    await chart.getByTestId('collapse-axis-view').click()
+    await expect(grid).not.toHaveClass(/is-expanded/)
+    await expect(grid.getByTestId('expand-axis-view')).toHaveCount(3)
   }
 
-  await page.getByRole('button', { name: 'Reset Layout', exact: true }).click()
-  await expect(grid).not.toHaveClass(/is-expanded/)
-  await expect(grid.getByTestId('expand-axis-view')).toHaveCount(3)
   for (let index = 0; index < 3; index += 1) await expect(charts.nth(index)).toBeVisible()
 })
 

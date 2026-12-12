@@ -232,7 +232,6 @@ for (const mode of ['loaded', 'replay'] as const) {
       const { useNmea } = await import('/src/composables/gnss/useNmea.ts')
       const { useFileTimeline } = await import('/src/composables/useFileTimeline.ts')
       const nmea = useNmea()
-      nmea.prepareTimelineProjection(mode)
       const timeline = useFileTimeline()
       timeline.attachTimeline(nmea.statusEpochHistory.value, {
         mode,
@@ -324,7 +323,6 @@ for (const mode of ['loaded', 'replay'] as const) {
       const { useNmea } = await import('/src/composables/gnss/useNmea.ts')
       const { useFileTimeline } = await import('/src/composables/useFileTimeline.ts')
       const nmea = useNmea()
-      nmea.prepareTimelineProjection(mode)
       const timeline = useFileTimeline()
       timeline.attachTimeline(nmea.statusEpochHistory.value, {
         mode,

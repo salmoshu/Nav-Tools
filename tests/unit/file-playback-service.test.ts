@@ -55,6 +55,30 @@ describe('FilePlaybackService', () => {
     ])
   })
 
+  it('reads sidecar release checkpoints without starting playback', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'nav-tools-playback-index-'))
+    tempDirectories.push(directory)
+    const filePath = path.join(directory, 'capture.log')
+    const service = new FilePlaybackService()
+    const request = { path: filePath, filePositionBytes: 8 }
+    await writeFile(filePath, 'abcdefghi')
+    await expect(service.readCheckpoints(request)).resolves.toBeNull()
+    await writeFile(
+      `${filePath}.tag`,
+      Buffer.concat([
+        createRtklibTimeTagHeader(Date.now()),
+        createRtklibTimeTagRecord(50, 3, 8),
+        createRtklibTimeTagRecord(100, 6, 8),
+      ]),
+    )
+
+    await expect(service.readCheckpoints(request)).resolves.toEqual([
+      { tick: 0, position: 3 },
+      { tick: 50, position: 6 },
+      { tick: 100, position: 9 },
+    ])
+  })
+
   it('streams a data file according to its sibling tag file', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'nav-tools-playback-'))
     tempDirectories.push(directory)

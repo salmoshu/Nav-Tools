@@ -14,6 +14,7 @@ import {
   type ParsedTextRecord,
   type TextDataParser,
 } from '../data/TextRecordParser'
+import type { FileReplayCheckpoint } from './FilePlaybackService'
 
 function pad(value: number, length: number): string {
   return String(value).padStart(length, '0')
@@ -79,6 +80,18 @@ export class TextEpochStore {
     return target - this.timesMs[previous] <= this.timesMs[low] - target ? previous : low
   }
 
+  /** Playback delivers every row at a tick, without revealing the next tick early. */
+  public findPlaybackIndex(elapsedMilliseconds: number): number {
+    let low = 0
+    let high = this.timesMs.length
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if (this.timesMs[middle] <= elapsedMilliseconds) low = middle + 1
+      else high = middle
+    }
+    return low - 1
+  }
+
   private assertIndex(index: number): void {
     if (!Number.isInteger(index) || index < 0 || index >= this.timesMs.length) {
       throw new RangeError(`epoch index out of range: ${index}`)
@@ -93,6 +106,8 @@ export interface TextTimelineBuildOptions {
   sampleIntervalMs: number
   /** 是否按 CSV 解析并探测表头（通常由 .csv 扩展名决定）。 */
   isCsv: boolean
+  /** Optional RTKLIB release times at original UTF-8 byte offsets. */
+  checkpoints?: readonly FileReplayCheckpoint[]
 }
 
 export interface TextTimelineRecord {
@@ -119,18 +134,32 @@ export function buildTextTimeline(
   content: string,
   options: TextTimelineBuildOptions,
 ): TextTimelineBuildResult {
-  const normalized = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-  const lines = normalized.split('\n')
   const interval = options.sampleIntervalMs > 0 ? options.sampleIntervalMs : 20
   const store = new TextEpochStore()
   const records: TextTimelineRecord[] = []
+  const checkpoints = options.checkpoints ?? []
+  const encoder = checkpoints.length ? new TextEncoder() : undefined
+  let checkpointIndex = 0
+  let bytePosition = 0
 
   let csvKeys: string[] | undefined
   let csvHeaderProbePending = options.isCsv
   let firstTimeSeconds: number | null = null
   let lastElapsed = 0
 
-  for (const rawLine of lines) {
+  for (const [line, rawLine] of content.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/g)) {
+    if (!line) break
+    let taggedTime: number | undefined
+    if (encoder) {
+      bytePosition += encoder.encode(line).byteLength
+      while (
+        checkpointIndex < checkpoints.length - 1 &&
+        checkpoints[checkpointIndex].position < bytePosition
+      ) {
+        checkpointIndex++
+      }
+      taggedTime = checkpoints[checkpointIndex].tick
+    }
     if (rawLine.trim() === '') continue
     const cleanedLine = rawLine.replace(CONSOLE_PREFIX_REGEX, '').trim()
 
@@ -139,6 +168,7 @@ export function buildTextTimeline(
       const cells = splitCsvLine(cleanedLine)
       if (isCsvHeaderRow(cells)) {
         csvKeys = csvHeaderKeys(cells)
+        lastElapsed = taggedTime ?? lastElapsed
         store.append(lastElapsed)
         continue
       }
@@ -151,10 +181,10 @@ export function buildTextTimeline(
           : parseTextRecord(cleanedLine, 'csv')
         : parseTextRecord(cleanedLine, options.parser, options.regexPattern)
 
-    let elapsed = store.length === 0 ? 0 : lastElapsed + interval
+    let elapsed = taggedTime ?? (store.length === 0 ? 0 : lastElapsed + interval)
     if (parsed.valid && parsed.record) {
       const time = parsed.record.time
-      if (typeof time === 'number' && Number.isFinite(time)) {
+      if (taggedTime === undefined && typeof time === 'number' && Number.isFinite(time)) {
         if (firstTimeSeconds === null) firstTimeSeconds = time
         elapsed = Math.max(lastElapsed, (time - firstTimeSeconds) * 1000)
       }

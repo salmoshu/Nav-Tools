@@ -14,7 +14,7 @@ describe('GNSS default tracking', () => {
 
   it('uses a full-track overview for files and enables tracking for live input', () => {
     expect(deviationSource).toContain('const isTracking = ref(true)')
-    expect(deviationSource).toContain('watch(\n  fileTimeline.active,')
+    expect(deviationSource).toContain('watch(\n  [fileTimeline.active, fileTimeline.indexing],')
     expect(deviationSource).toContain('isTracking.value = !active')
     expect(deviationSource).toContain('fileTimeline.active.value &&')
     expect(deviationSource).toContain('!isTracking.value &&')

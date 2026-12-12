@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { openSolver } from './support/gnssSolver'
+import { confirmFileInput } from './support/fileInput'
 
 function sentence(body: string): string {
   const checksum = [...body].reduce((value, char) => value ^ char.charCodeAt(0), 0)
@@ -45,27 +46,31 @@ for (const mode of ['loaded', 'replay'] as const) {
           ),
       )
       .join('')
-    await page.evaluate(
-      async ({ text, mode }) => {
+    if (mode === 'replay') {
+      await confirmFileInput(page, 'epoch-selection.nmea', text)
+    } else {
+      await page.evaluate(async (text) => {
         const devicePath = '/src/hooks/useDevice.ts'
-        const timelinePath = '/src/composables/useFileTimeline.ts'
-        const consolePath = '/src/composables/flow/useConsole.ts'
         const { useDevice } = await import(/* @vite-ignore */ devicePath)
-        const { useFileTimeline } = await import(/* @vite-ignore */ timelinePath)
-        const { useConsole } = await import(/* @vite-ignore */ consolePath)
-        useDevice().fileTimeTag.value = mode === 'replay'
         const transfer = new DataTransfer()
         transfer.items.add(new File([text], 'epoch-selection.nmea', { type: 'text/plain' }))
         await useDevice().handleDrop(new DragEvent('drop', { dataTransfer: transfer }))
-        useFileTimeline().seekElapsedTime(useFileTimeline().durationMilliseconds.value)
-        useConsole(true).dataAutoScroll.value = false
-      },
-      { text, mode },
-    )
-    await expect(page.locator('.timeline-epoch')).toHaveText('3 / 3')
+      }, text)
+    }
+    await expect(page.locator('.timeline-epoch')).toHaveText(mode === 'replay' ? '1 / 3' : '3 / 3')
+    await page.evaluate(async () => {
+      const consolePath = '/src/composables/flow/useConsole.ts'
+      const { useConsole } = await import(/* @vite-ignore */ consolePath)
+      useConsole(true).dataAutoScroll.value = false
+    })
     const canvas = await fitGrid(page)
     const box = (await canvas.boundingBox())!
-    await canvas.dblclick({ position: { x: box.width / 2, y: box.height / 2 } })
+    const position = { x: box.width / 2, y: box.height / 2 }
+    await canvas.hover({ position })
+    const tooltip = page.locator('.deviation-tooltip')
+    await expect(tooltip).toBeVisible()
+    await expect(tooltip).not.toContainText(/double-click/i)
+    await canvas.dblclick({ position })
     await expect(page.locator('.timeline-epoch')).toHaveText('2 / 3')
     await expect(page.locator('.flow-console-virtual .timeline-current')).toContainText(
       'GPGGA,123501.00',
@@ -84,17 +89,15 @@ for (const mode of ['loaded', 'replay'] as const) {
       return { quality: useGnssStore().status.quality, playing: useFileTimeline().playing.value }
     })
     expect(snapshot).toEqual({ quality: 5, playing: false })
-    if (mode === 'loaded') {
-      await page.locator('.timeline-slider').focus()
-      await page.locator('.timeline-slider').press('End')
-      await page.locator('.deviation-container .layer-icon-button').nth(1).click()
-      const map = page.locator('.map-view')
-      await expect(map).toBeVisible()
-      await page.waitForTimeout(150)
-      const mapBox = (await map.boundingBox())!
-      await map.dblclick({ position: { x: mapBox.width / 2, y: mapBox.height / 2 } })
-      await expect(page.locator('.timeline-epoch')).toHaveText('2 / 3')
-    }
+    await page.locator('.timeline-slider').press('Home')
+    await expect(page.locator('.timeline-epoch')).toHaveText('1 / 3')
+    await page.locator('.deviation-container .layer-icon-button').nth(1).click()
+    const map = page.locator('.map-view')
+    await expect(map).toBeVisible()
+    await page.waitForTimeout(150)
+    const mapBox = (await map.boundingBox())!
+    await map.dblclick({ position: { x: mapBox.width / 2, y: mapBox.height / 2 } })
+    await expect(page.locator('.timeline-epoch')).toHaveText('2 / 3')
     expect(errors).toEqual([])
   })
 }

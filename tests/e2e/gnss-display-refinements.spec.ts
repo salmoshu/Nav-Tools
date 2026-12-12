@@ -105,6 +105,11 @@ test('deviation keeps only the current Float status in small windows and restore
   await expect(card.locator('[data-quality]')).toHaveCount(0)
   const bottom = page.getByTestId('deviation-bottom-status')
   await expect(bottom).toContainText('E =')
+  await expect(bottom).toHaveCSS('font-size', '11px')
+  await expect(bottom).toHaveCSS('font-weight', '500')
+  expect(await bottom.evaluate((element) => getComputedStyle(element).fontFamily)).toContain(
+    'Geist Mono',
+  )
   await expect(bottom.locator('[data-quality="5"]')).toHaveText('Float')
   await page.locator('.tracking-switch').click()
   const fixedRow = bottom.locator('[data-quality="4"]')

@@ -329,6 +329,9 @@ ipcMain.handle('file-playback-start', (event, request) => {
 })
 
 ipcMain.handle('file-playback-stop', (event) => filePlaybackService.stop(event.sender.id))
+ipcMain.handle('file-playback-checkpoints', (_event, request) =>
+  filePlaybackService.readCheckpoints(request),
+)
 ipcMain.handle('text-file-stream-open', (event, request) => {
   if (!textFileStreamOwners.has(event.sender.id)) {
     textFileStreamOwners.add(event.sender.id)

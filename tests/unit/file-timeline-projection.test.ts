@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useNmea } from '@/composables/gnss/useNmea'
 import { calculateNmeaChecksum } from '@/core/data/NmeaStreamParser'
+import { useGnssStore } from '@/stores/gnss'
 
 function withChecksum(sentenceWithoutChecksum: string): string {
   return `${sentenceWithoutChecksum}*${calculateNmeaChecksum(sentenceWithoutChecksum)}`
@@ -13,7 +14,7 @@ describe('GNSS file replay projection', () => {
     useNmea().clearData()
   })
 
-  it('reveals trajectory points only through the selected replay epoch', () => {
+  it('keeps the full trajectory while changing the selected replay epoch', () => {
     const nmea = useNmea()
     const samples = [
       ['123519.10', '4807.038', '01131.000'],
@@ -21,33 +22,34 @@ describe('GNSS file replay projection', () => {
       ['123519.30', '4807.040', '01131.002'],
     ]
 
-    for (const [time, latitude, longitude] of samples) {
+    for (const [index, [time, latitude, longitude]] of samples.entries()) {
       nmea.parseNmea(
-        withChecksum(`$GPGGA,${time},${latitude},N,${longitude},E,1,08,0.9,545.4,M,46.9,M,,`),
+        withChecksum(
+          `$GPGGA,${time},${latitude},N,${longitude},E,${[1, 5, 4][index]},08,0.9,545.4,M,46.9,M,,`,
+        ),
       )
     }
 
-    expect(nmea.deviationPoints.value).toHaveLength(3)
-    expect(nmea.mapTrackPoints.value).toHaveLength(3)
+    nmea.rebuildDeviationFromPositionHistory()
+    nmea.rebuildMapTrackFromPositionHistory()
+    const deviation = nmea.deviationPoints.value
+    const track = nmea.mapTrackPoints.value
+    expect(deviation).toHaveLength(3)
+    expect(track).toHaveLength(3)
 
-    nmea.prepareTimelineProjection('replay')
-    expect(nmea.deviationPoints.value).toHaveLength(0)
-    expect(nmea.mapTrackPoints.value).toHaveLength(0)
-
-    nmea.applyTimelineEpoch(0)
-    expect(nmea.deviationPoints.value).toHaveLength(1)
-    expect(nmea.mapTrackPoints.value).toHaveLength(1)
-
-    nmea.applyTimelineEpoch(2)
-    expect(nmea.deviationPoints.value).toHaveLength(3)
-    expect(nmea.mapTrackPoints.value).toHaveLength(3)
-
-    nmea.applyTimelineEpoch(1)
-    expect(nmea.deviationPoints.value).toHaveLength(2)
-    expect(nmea.mapTrackPoints.value).toHaveLength(2)
+    for (const [index, quality] of [
+      [0, 1],
+      [2, 4],
+      [1, 5],
+    ]) {
+      nmea.applyTimelineEpoch(index)
+      expect(useGnssStore().status.quality).toBe(quality)
+      expect(nmea.deviationPoints.value).toBe(deviation)
+      expect(nmea.mapTrackPoints.value).toBe(track)
+    }
   })
 
-  it('keeps the full trajectory visible for loaded files', () => {
+  it('keeps distinct deviation epochs at a stationary location while coalescing map points', () => {
     const nmea = useNmea()
     for (const time of ['123519.10', '123519.20']) {
       nmea.parseNmea(
@@ -55,10 +57,11 @@ describe('GNSS file replay projection', () => {
       )
     }
 
-    nmea.prepareTimelineProjection('loaded')
+    nmea.rebuildDeviationFromPositionHistory()
+    nmea.rebuildMapTrackFromPositionHistory()
     nmea.applyTimelineEpoch(0)
 
     expect(nmea.deviationPoints.value).toHaveLength(2)
-    expect(nmea.mapTrackPoints.value).toHaveLength(2)
+    expect(nmea.mapTrackPoints.value).toHaveLength(1)
   })
 })

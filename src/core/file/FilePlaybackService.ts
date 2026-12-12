@@ -7,6 +7,11 @@ export interface FilePlaybackOptions {
   filePositionBytes: 4 | 8
 }
 
+export interface FileReplayCheckpoint {
+  tick: number
+  position: number
+}
+
 export interface FilePlaybackStatus {
   state: 'playing' | 'completed' | 'stopped' | 'error'
   path: string
@@ -18,6 +23,16 @@ export class FilePlaybackService {
 
   public start(options: FilePlaybackOptions): Promise<{ ok: true }> {
     return this.ipc.invoke<{ ok: true }>('file-playback-start', options)
+  }
+
+  public readCheckpoints(
+    path: string,
+    filePositionBytes: 4 | 8,
+  ): Promise<FileReplayCheckpoint[] | null> {
+    return this.ipc.invoke<FileReplayCheckpoint[] | null>('file-playback-checkpoints', {
+      path,
+      filePositionBytes,
+    })
   }
 
   public stop(): Promise<void> {

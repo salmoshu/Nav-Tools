@@ -534,18 +534,7 @@ function renderChart(): void {
   }
 
   const start = Math.max(0, Math.floor(viewport.value.start))
-  const replayingFile = fileTimeline.active.value && fileTimeline.mode.value === 'replay'
-  const selectedTime = selectionTimeMs.value
-  let replayEnd = replayingFile ? trackingTargetIndex() : store.length - 1
-  if (
-    replayingFile &&
-    props.differenceOnly &&
-    selectedTime !== null &&
-    store.getTimestamp(replayEnd) - selectedTime > TRACK_TIME_TOLERANCE_MS
-  ) {
-    replayEnd -= 1
-  }
-  const end = Math.min(replayEnd, Math.max(start, Math.ceil(viewport.value.end) - 1))
+  const end = Math.min(store.length - 1, Math.max(start, Math.ceil(viewport.value.end) - 1))
   if (end < start) {
     renderer.clear()
     renderer.render()
@@ -583,9 +572,6 @@ function renderChart(): void {
     props.referenceTimeOffset,
     viewport.value.start,
     viewport.value.end,
-    replayingFile && selectedTime !== null
-      ? selectedTime - props.referenceTimeOffset + TRACK_TIME_TOLERANCE_MS
-      : Infinity,
   )
   renderer.setSeriesData(
     REFERENCE_LINE_ID,

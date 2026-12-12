@@ -458,7 +458,6 @@ function historyPointTooltip(point: RenderedPoint, sequence: number): string {
     `${t('gnss.map.longitude')}: ${longitude.toFixed(7)}°`,
     `${t('gnss.map.latitude')}: ${latitude.toFixed(7)}°`,
     `${t('gnss.deviation.tooltipQuality')}: ${numberToQuality(point.quality)} (${point.quality})`,
-    ...(fileTimeline.active.value ? [t('gnss.deviation.seekEpochHint')] : []),
   ].join('<br>')
 }
 
@@ -477,17 +476,12 @@ function addHistoryPoint(point: RenderedPoint): void {
     if (!fileTimeline.active.value || fileTimeline.indexing.value) return
     L.DomEvent.stop(event.originalEvent)
     const history = mapPositionEpochHistory
-    const end =
-      fileTimeline.mode.value === 'replay'
-        ? history.findNearestElapsedTime(fileTimeline.elapsedFor(history))
-        : history.length - 1
     const index = findPositionEpoch(
       history,
       ['LONGITUDE', 'LATITUDE'],
       point.latlng[1],
       point.latlng[0],
       fileTimeline.elapsedFor(history),
-      end,
     )
     if (index >= 0) fileTimeline.seekEpoch(history, index)
   })
@@ -788,8 +782,7 @@ function resetTrackHistory() {
   // 各调用点不必补偿
   if (map) {
     positionMarker = createPositionMarker()
-    // A backward seek rebuilds the historical source after the status update.
-    // Restore the cursor marker even when the selected fix has not changed.
+    // Restore the selected fix independently of the historical track.
     updateCurrentPosition()
   }
 }

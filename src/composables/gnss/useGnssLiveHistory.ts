@@ -72,7 +72,6 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
       generation = options.generation()
     } else if (data.statusEpochHistory.value.length) {
       // A historical cursor must not remain the current live position after reconnecting.
-      data.prepareTimelineProjection('loaded')
       data.applyTimelineEpoch(data.statusEpochHistory.value.length - 1)
     }
     data.clearBuffer(fresh)
@@ -163,7 +162,6 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
       // position timeline but must never replace the original message rows.
       if (captureTextMessages && !(await indexMessages())) return false
       if (!valid()) return false
-      data.prepareTimelineProjection('loaded')
       data.rebuildMapTrackFromPositionHistory()
       data.rebuildDeviationFromPositionHistory()
       return timeline.attachTimeline(data.statusEpochHistory.value, {

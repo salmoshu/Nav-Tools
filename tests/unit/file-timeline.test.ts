@@ -97,7 +97,7 @@ describe('useFileTimeline', () => {
     expect(pendingCallback).toBeNull()
   })
 
-  it('begins from the first epoch and auto-plays in replay mode', async () => {
+  it('keeps replay paused at the first epoch until Play is pressed', async () => {
     const timeline = await freshTimeline()
     const store = buildStore()
 
@@ -110,9 +110,16 @@ describe('useFileTimeline', () => {
     expect(timeline.mode.value).toBe('replay')
     expect(timeline.cursorIndex.value).toBe(0)
     expect(timeline.elapsedMilliseconds.value).toBe(0)
-    // Replay mode starts playback immediately.
+    expect(timeline.playing.value).toBe(false)
+    expect(pendingCallback).toBeNull()
+    timeline.setPlaybackSpeed(2)
+    expect(timeline.cursorIndex.value).toBe(0)
+    expect(pendingCallback).toBeNull()
+
+    timeline.play()
     expect(timeline.playing.value).toBe(true)
-    expect(pendingCallback).not.toBeNull()
+    stepPlayback(50)
+    expect(timeline.cursorIndex.value).toBe(1)
   })
 
   it('starts replay at the epoch nearest to the configured time offset', async () => {
@@ -128,7 +135,10 @@ describe('useFileTimeline', () => {
 
     expect(timeline.cursorIndex.value).toBe(4)
     expect(timeline.elapsedMilliseconds.value).toBe(400)
-    expect(timeline.playing.value).toBe(true)
+    expect(timeline.playing.value).toBe(false)
+    timeline.play()
+    stepPlayback(100)
+    expect(timeline.cursorIndex.value).toBe(5)
   })
 
   it('snaps to the nearest epoch for an arbitrary elapsed time', async () => {
@@ -163,6 +173,7 @@ describe('useFileTimeline', () => {
       speed: 1,
       applyEpoch: () => {},
     })
+    timeline.play()
     expect(timeline.playing.value).toBe(true)
 
     runPlaybackToEnd()
@@ -182,6 +193,7 @@ describe('useFileTimeline', () => {
       speed: 1,
       applyEpoch: () => {},
     })
+    timeline.play()
     expect(timeline.playing.value).toBe(true)
 
     // Begin dragging while playing.
@@ -244,6 +256,7 @@ describe('useFileTimeline', () => {
       speed: 1,
       applyEpoch: () => {},
     })
+    timeline.play()
     expect(timeline.playing.value).toBe(true)
     expect(pendingCallback).not.toBeNull()
 
@@ -267,6 +280,7 @@ describe('useFileTimeline', () => {
     positions.append('2026-07-26T12:00:00.500Z', { E: 3, N: 4 })
     const apply = vi.fn()
     timeline.attachTimeline(status, { mode: 'replay', speed: 1, applyEpoch: apply })
+    timeline.play()
     timeline.seekEpoch(positions, 1)
     expect(timeline.playing.value).toBe(false)
     expect(timeline.cursorIndex.value).toBe(5)
