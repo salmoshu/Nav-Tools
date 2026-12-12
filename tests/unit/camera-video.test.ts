@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import type { MessagePortMain } from 'electron'
 import { describe, expect, it } from 'vitest'
 import { JpegStreamParser } from '@/core/camera/JpegStreamParser'
 import { getPanelById } from '@/core/panels/registry'
@@ -64,7 +66,9 @@ describe('camera panels', () => {
   it('distinguishes an active RTSP connection attempt from a playing session', () => {
     const service = new CameraStreamService('/nonexistent/nav-tools-ffmpeg')
     service.start(1, 'rtsp://127.0.0.1:8554/rgbstream', {
-      id: 1,
+      openPort: () => Object.assign(new EventEmitter(), {
+        start() {}, close() {}, postMessage() {},
+      }) as unknown as MessagePortMain,
       isDestroyed: () => false,
       send: () => undefined,
     })

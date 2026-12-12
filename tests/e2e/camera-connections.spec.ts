@@ -42,6 +42,7 @@ async function openCameraConnections(
         observing: true,
         ssh: { state: 'streaming', host: '192.168.3.14', port: 22, detail: '正在采样' },
       }
+      let observing = false
       Object.defineProperty(window, 'ipcRenderer', {
         value: {
           on() {},
@@ -63,6 +64,7 @@ async function openCameraConnections(
             }
             if (channel === 'camera-calibration-reconnect') {
               Reflect.get(window, '__sshReconnectCalls').push(request)
+              observing = true
               return streaming
             }
             if (channel === 'camera-calibration-observe') {
@@ -81,7 +83,12 @@ async function openCameraConnections(
                   ssh: { ...streaming.ssh, state: 'error', detail: '采样进程退出码 1' },
                 }
               }
+              observing = true
               return streaming
+            }
+            if (channel === 'camera-calibration-close') {
+              observing = false
+              return { observing: false, ssh: null }
             }
             if (channel === 'camera-calibration-access') {
               await accessReady
@@ -90,7 +97,7 @@ async function openCameraConnections(
             if (channel === 'camera-calibration-password')
               return hasPassword ? 'saved-camera-test' : ''
             if (channel === 'camera-calibration-snapshot') {
-              return { observing: false, ssh: null }
+              return observing ? streaming : { observing: false, ssh: null }
             }
             if (channel === 'camera-stream-sessions') {
               return Reflect.get(window, '__rtspActive')

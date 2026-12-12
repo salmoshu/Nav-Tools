@@ -120,6 +120,8 @@ export interface CameraCalibrationSnapshot extends CameraCalibrationProgress {
   sourceHost: string | null
   config: CameraCalibrationConfig | null
   lastFrame: InssegFrame | null
+  /** Per-track sums since the last preview update. Calibration still sees every sample. */
+  measurementTotals?: Record<number, { distance: number; azimuth: number; count: number }>
   validFrames: number
   invalidFrames: number
   rawLines: string[]

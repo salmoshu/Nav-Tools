@@ -49,6 +49,8 @@ export class CameraCalibrationService {
   private observationStart: Promise<CameraCalibrationSnapshot> | undefined
   private observationRevision = 0
   private lastFrameAt = -Infinity
+  private previewTimer?: ReturnType<typeof setTimeout>
+  private totals: NonNullable<CameraCalibrationSnapshot['measurementTotals']> = {}
   private rawBuffer = ''
   private writing = false
   private manualWrites = 0
@@ -64,11 +66,11 @@ export class CameraCalibrationService {
   }
 
   public snapshot(): CameraCalibrationSnapshot {
-    return structuredClone({
-      ...this.state,
+    return {
+      ...structuredClone(this.state),
       ...this.engine?.snapshot(),
       busy: this.writing || this.manualWrites > 0,
-    })
+    }
   }
 
   public async manual<T>(action: () => Promise<T>): Promise<T> {
@@ -145,6 +147,7 @@ export class CameraCalibrationService {
     this.calibSwitchOn = false
     this.parser.reset()
     this.rawBuffer = ''
+    this.totals = {}
     this.lastFrameAt = -Infinity
     this.state = {
       ...createCalibrationSnapshot(),
@@ -273,12 +276,13 @@ export class CameraCalibrationService {
     this.rawBuffer = (this.rawBuffer + data).slice(-32768)
     const lines = this.rawBuffer.split('\n')
     this.rawBuffer = lines.pop() ?? ''
-    this.state.rawLines = [
-      ...this.state.rawLines,
-      ...lines.filter((line) => line.startsWith('$ESTAR,INSSEG,')),
-    ].slice(-20)
+    const results = this.parser.push(data)
+    if (!results.length) return
+    const raw = lines.filter((line) => line.startsWith('$ESTAR,INSSEG,'))
+    if (raw.length) this.state.rawLines = [...this.state.rawLines, ...raw].slice(-20)
+    const previousPhase = this.engine?.phase
     let candidate: number | undefined
-    for (const result of this.parser.push(data)) {
+    for (const result of results) {
       if (result.type === 'error') {
         this.state.invalidFrames++
         this.state.reason = result.message
@@ -287,33 +291,51 @@ export class CameraCalibrationService {
         continue
       }
       this.state.validFrames++
+      const previous = this.state.lastFrame
+      const { timestamp, index, pictureIndex, targets } = result.frame
+      if (!targets.length) this.totals = {}
+      if (previous?.index !== index || previous.pictureIndex !== pictureIndex || previous.timestamp !== timestamp) {
+        for (const { trackId, distance, azimuth } of targets) {
+          const sum = (this.totals[trackId] ??= { distance: 0, azimuth: 0, count: 0 })
+          sum.distance += distance
+          sum.azimuth += azimuth
+          sum.count++
+        }
+      }
       this.state.lastFrame = result.frame
       this.state.reportedCount = result.frame.targets.length
       this.lastFrameAt = this.host.now()
       const next = this.engine?.push(result.frame, this.host.now())
       if (next !== undefined) candidate = next
-      if (this.engine?.snapshot().phase !== 'writing') candidate = undefined
+      if (this.engine?.phase !== 'writing') candidate = undefined
     }
-    if (candidate !== undefined && !this.writing) void this.sendCandidate(candidate)
-    this.emit()
+    if (candidate !== undefined && !this.writing) {
+      void this.sendCandidate(candidate)
+    } else if (this.engine?.phase !== previousPhase) {
+      this.emit()
+    } else if (!this.previewTimer) {
+      // Coalesce only display snapshots, after parsing, validation and calibration.
+      this.previewTimer = setTimeout(() => this.emit(), 100)
+    }
   }
 
   public tick(): void {
-    if (this.engine && isCalibrationRunning(this.engine.snapshot().phase)) {
+    if (this.engine && isCalibrationRunning(this.engine.phase)) {
+      const phase = this.engine.phase
       try {
         this.ensureControlLink()
       } catch (error) {
         this.engine.fail(String(error))
       }
       this.engine.tick(this.host.now())
-      this.emit()
+      if (phase !== this.engine.phase) this.emit()
       return
     }
     if (this.engine && !this.finalized && !this.finalizing) void this.finalize()
   }
 
   public stop(reason = '已停止；保留最后发送的参数'): CameraCalibrationSnapshot {
-    if (this.engine && isCalibrationRunning(this.engine.snapshot().phase)) this.engine.stop(reason)
+    if (this.engine && isCalibrationRunning(this.engine.phase)) this.engine.stop(reason)
     this.emit()
     if (this.engine && !this.finalized && !this.finalizing) void this.finalize()
     return this.snapshot()
@@ -423,7 +445,7 @@ export class CameraCalibrationService {
     this.emit()
     if (
       this.engine &&
-      !isCalibrationRunning(this.engine.snapshot().phase) &&
+      !isCalibrationRunning(this.engine.phase) &&
       !this.finalized &&
       !this.finalizing
     ) {
@@ -456,7 +478,7 @@ export class CameraCalibrationService {
     const engine = this.engine
     if (!engine || this.finalizing) return
     this.finalizing = true
-    const phase = engine.snapshot().phase
+    const phase = engine.phase
     // 观测持续运行(测量通道不拆除): strace 现场核查延后到「停止观测」时执行
     const recovery: CameraCalibrationRecovery = {
       straceCleared: true,
@@ -501,7 +523,7 @@ export class CameraCalibrationService {
       !config ||
       this.writing ||
       this.manualWrites ||
-      engine.snapshot().phase !== 'writing'
+      engine.phase !== 'writing'
     )
       return
     this.writing = true
@@ -511,7 +533,7 @@ export class CameraCalibrationService {
       this.state.lastSentParams = content
       this.emit()
       await this.writeWithTimeout(content)
-      const phase = engine.snapshot().phase
+      const phase = engine.phase
       engine.written(offset, this.host.now())
       if (phase !== 'writing' && isCalibrationRunning(phase)) {
         engine.fail('发送期间观测失效，参数可能已改变，请核实后重新开始')
@@ -590,7 +612,11 @@ export class CameraCalibrationService {
   }
 
   private emit(): CameraCalibrationSnapshot {
+    clearTimeout(this.previewTimer)
+    this.previewTimer = undefined
     const state = this.snapshot()
+    if (state.observing && Object.keys(this.totals).length) state.measurementTotals = this.totals
+    this.totals = {}
     this.publish(state)
     return state
   }

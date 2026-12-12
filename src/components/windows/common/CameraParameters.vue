@@ -104,7 +104,7 @@
         </div>
       </el-tab-pane>
 
-      <el-tab-pane name="calibration" class="calibration-pane">
+      <el-tab-pane name="calibration" class="calibration-pane" lazy>
         <template #label>
           <span class="tab-label"
             >{{ t('common.camera.calibration.title')
@@ -195,11 +195,13 @@
                   {{ t('common.camera.calibration.observeIdleHint') }}
                 </p>
                 <details
-                  v-if="calState?.observing && calState.rawLines.length"
+                  v-if="activeTab === 'calibration' && calState?.observing && calState.rawLines.length"
                   class="cal-diagnostics"
+                  :open="showRawFrames"
+                  @toggle="showRawFrames = ($event.target as HTMLDetailsElement).open"
                 >
                   <summary>{{ t('common.camera.calibration.rawData') }}</summary>
-                  <pre class="cal-raw">{{ calState.rawLines.join('\n') }}</pre>
+                  <pre v-if="showRawFrames" class="cal-raw">{{ calState.rawLines.join('\n') }}</pre>
                 </details>
               </div>
 
@@ -734,7 +736,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from '@/components/appMessage'
 import {
   Aim,
@@ -761,7 +763,6 @@ import {
   DEFAULT_CALIBRATION_CONFIG,
   isCalibrationRunning,
   type CameraCalibrationConfig,
-  type CameraCalibrationPhase,
   type CameraCalibrationSnapshot,
   type CameraCalibrationTargetConfig,
 } from '@/core/camera/CameraCalibrationTypes'
@@ -923,7 +924,8 @@ async function sendCommand() {
 }
 
 // ---------- 自动标定 ----------
-const calState = ref<CameraCalibrationSnapshot | null>(null)
+const calState = shallowRef<CameraCalibrationSnapshot | null>(null)
+const showRawFrames = ref(false)
 const calForm = reactive({
   ...DEFAULT_CALIBRATION_CONFIG,
   targets: savedSettings.calibrationTargets.targets,
@@ -993,11 +995,11 @@ const calHistoryTable = ref<{ $el: HTMLElement } | null>(null)
 const calScrollFollow = ref(false)
 
 watch(
-  () => [calState.value?.history.length, calState.value?.phase, calState.value?.recovery],
-  async ([, phase]) => {
-    if (isCalibrationRunning(phase as CameraCalibrationPhase)) calScrollFollow.value = true
+  [() => calState.value?.history.length, calRunning, () => calState.value?.recovery?.detail],
+  async ([length, running], [previousLength, wasRunning]) => {
+    if (running && !wasRunning) calScrollFollow.value = true
     await nextTick()
-    scrollCalHistoryToBottom()
+    if (length !== previousLength) scrollCalHistoryToBottom()
     if (calScrollFollow.value) scrollCalView()
   },
 )
@@ -1103,32 +1105,37 @@ onMounted(async () => {
 
 // 标定页独立申请和释放共享观测租约；全局 observing 不代表本页持有租约。
 let calibrationObservationLease = false
+let observationPending = false
+let paneDisposed = false
 async function observeLifecycle() {
-  const shouldObserve = status.value === 'connected' && activeTab.value === 'calibration'
-  if (shouldObserve && !calibrationObservationLease && !calRunning.value) {
-    if (!sshForm.host.trim() || !sshForm.username.trim()) return
-    try {
+  if (observationPending || calRunning.value) return
+  const shouldObserve = !paneDisposed && status.value === 'connected' && activeTab.value === 'calibration'
+  if (shouldObserve === calibrationObservationLease) return
+  if (shouldObserve && (!sshForm.host.trim() || !sshForm.username.trim())) return
+  observationPending = true
+  try {
+    if (shouldObserve) {
       calState.value = await window.electronAPI.cameraCalibrationObserve({
         host: sshForm.host.trim(),
         port: sshForm.port,
         username: sshForm.username.trim(),
         password: sshForm.password,
       })
-      calibrationObservationLease = true
       calScrollFollow.value = false
       sshForm.password = ''
-    } catch {
-      // 静默失败:测量源状态行会显示通道错误, 不在自动流程里弹窗
-    }
-  } else if (!shouldObserve && calibrationObservationLease && !calRunning.value) {
-    calibrationObservationLease = false
-    try {
+    } else {
       calState.value = await window.electronAPI.cameraCalibrationClose()
-    } catch (error) {
-      calibrationObservationLease = true
-      reportCalibrationError(error)
     }
+    calibrationObservationLease = shouldObserve
+  } catch (error) {
+    // The observation status row already reports automatic connection failures.
+    if (!shouldObserve && !paneDisposed) reportCalibrationError(error)
+    return
+  } finally {
+    observationPending = false
   }
+  // The tab can close or reopen during the asynchronous SSH handshake.
+  void observeLifecycle()
 }
 
 async function startCalibration() {
@@ -1264,7 +1271,12 @@ function formatErrorM(valueCm?: number): string {
 }
 
 const calStateListener = (_event: unknown, state: CameraCalibrationSnapshot) => {
-  calState.value = state
+  // A run starts with an empty history and only appends rows. Keep Element Plus
+  // from rebuilding an identical table on each incoming measurement.
+  const previous = calState.value
+  calState.value = previous && previous.history.length === state.history.length
+    ? { ...state, history: previous.history }
+    : state
 }
 
 // ---------- 脚本注入 ----------
@@ -1398,6 +1410,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  paneDisposed = true
+  void observeLifecycle()
   window.ipcRenderer?.off('camera-calibration-state', calStateListener)
   window.ipcRenderer?.off('camera-script-event', scriptEventListener)
   window.ipcRenderer?.off('camera-calibration-switch-write', calibSwitchWriteListener)
@@ -1999,7 +2013,7 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 .cal-history {
-  --el-table-row-hover-bg-color: color-mix(in srgb, var(--app-surface) 93%, var(--app-text));
+  --el-table-row-hover-bg-color: var(--app-surface-muted);
   width: 100%;
   min-width: 0;
   border: 1px solid var(--app-border);

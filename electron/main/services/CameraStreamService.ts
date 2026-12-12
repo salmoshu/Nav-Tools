@@ -1,25 +1,30 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { JpegStreamParser } from '../../../src/core/camera/JpegStreamParser'
+import type { MessagePortMain } from 'electron'
+import type {
+  CameraStreamConnection,
+  CameraStreamReply,
+} from '../../../src/core/camera/CameraStreamProtocol'
 
 export type CameraStreamStatus = 'connecting' | 'playing' | 'stopped' | 'error'
-
 type RtspTransport = 'udp' | 'tcp'
+type StreamMode = CameraStreamConnection['mode']
 
 export interface CameraStreamTarget {
   isDestroyed(): boolean
   send(channel: string, payload: unknown): void
+  openPort(connection: CameraStreamConnection): MessagePortMain
 }
 
-interface CameraStreamSession {
+interface CameraStreamSession extends CameraStreamConnection {
   process: ChildProcess
-  parser: JpegStreamParser
+  port: MessagePortMain
   target: CameraStreamTarget
   url: string
   transport: RtspTransport
   errorOutput: string
-  receivedFrame: boolean
-  pendingFrame?: Uint8Array
-  inFlightFrameId?: number
+  presented: boolean
+  lastDataAt: number
+  inFlight: number
   watchdog?: ReturnType<typeof setTimeout>
 }
 
@@ -28,22 +33,77 @@ export interface CameraStreamStartResult {
   message?: string
 }
 
+const MAX_IN_FLIGHT = 4
+const WATCHDOG_MS = 10_000
+
+function ffmpegArgs(url: string, transport: RtspTransport, mode: StreamMode): string[] {
+  const input = [
+    '-hide_banner',
+    '-loglevel',
+    'warning',
+    '-nostdin',
+    '-rtsp_transport',
+    transport,
+    '-fflags',
+    '+genpts+discardcorrupt',
+    '-analyzeduration',
+    '150000',
+    '-probesize',
+    '524288',
+    '-threads',
+    '2',
+    '-i',
+    url,
+    '-map',
+    '0:v:0',
+    '-an',
+  ]
+  if (mode === 'avc') {
+    // Only remux. Keep native resolution and frame rate; no decode or JPEG encode.
+    return [
+      ...input,
+      '-c:v',
+      'copy',
+      '-f',
+      'flv',
+      '-flvflags',
+      'no_duration_filesize+no_metadata',
+      '-flush_packets',
+      '1',
+      'pipe:1',
+    ]
+  }
+  return [
+    ...input,
+    '-filter_threads',
+    '1',
+    '-vf',
+    "fps=15,scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+    '-threads',
+    '2',
+    '-q:v',
+    '4',
+    '-c:v',
+    'mjpeg',
+    '-f',
+    'image2pipe',
+    '-flush_packets',
+    '1',
+    'pipe:1',
+  ]
+}
+
 export class CameraStreamService {
   private readonly sessions = new Map<number, CameraStreamSession>()
-  private nextFrameId = 0
-
-  // 与 VLC 一致:先尝试 UDP,失败或超时未收到视频帧再回退 TCP
-  private static readonly transports: readonly RtspTransport[] = ['udp', 'tcp']
-  private static readonly frameWatchdogMs = 10_000
+  private nextSessionId = 0
 
   public constructor(private readonly ffmpegExecutable: string) {}
 
   public start(id: number, rawUrl: unknown, target: CameraStreamTarget): CameraStreamStartResult {
     const validation = validateRtspUrl(rawUrl)
     if (!validation.ok) return validation
-
     this.stop(id)
-    this.attempt(id, validation.url!, target, 0)
+    this.attempt(id, validation.url!, target, 'udp', 'avc')
     return { ok: true }
   }
 
@@ -51,156 +111,138 @@ export class CameraStreamService {
     id: number,
     url: string,
     target: CameraStreamTarget,
-    transportIndex: number,
+    transport: RtspTransport,
+    mode: StreamMode,
   ): void {
-    const transport = CameraStreamService.transports[transportIndex]
-    const process = spawn(
-      this.ffmpegExecutable,
-      [
-        '-hide_banner',
-        '-loglevel',
-        'warning',
-        '-rtsp_transport',
-        transport,
-        '-fflags',
-        'nobuffer',
-        '-flags',
-        'low_delay',
-        '-i',
-        url,
-        '-an',
-        '-vf',
-        'fps=15',
-        '-q:v',
-        '2',
-        '-f',
-        'image2pipe',
-        '-vcodec',
-        'mjpeg',
-        'pipe:1',
-      ],
-      { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
-    )
-
+    const sessionId = ++this.nextSessionId
+    target.send('camera-stream-status', {
+      sessionId,
+      status: 'connecting',
+      message: '正在连接相机…',
+    })
+    const port = target.openPort({ sessionId, mode })
+    const process = spawn(this.ffmpegExecutable, ffmpegArgs(url, transport, mode), {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     const session: CameraStreamSession = {
+      sessionId,
+      mode,
       process,
-      parser: new JpegStreamParser(),
+      port,
       target,
       url,
       transport,
       errorOutput: '',
-      receivedFrame: false,
+      presented: false,
+      lastDataAt: -Infinity,
+      inFlight: 0,
     }
     this.sessions.set(id, session)
-    this.sendStatus(session, 'connecting', '正在连接相机…')
+    const current = () => this.sessions.get(id) === session
 
-    // 看门狗:UDP 可能出现 SETUP 成功但 RTP 包被网络吞掉的情况,超时未收到帧则回退
+    // A busy network socket is not proof of playback. Only a frame reaching the
+    // canvas refreshes this timeout, including after playback has already started.
     session.watchdog = setTimeout(() => {
-      if (this.sessions.get(id) !== session) return
-      this.retryOrFail(id, session, transportIndex, '连接超时：未收到视频帧')
-    }, CameraStreamService.frameWatchdogMs)
+      if (!current()) return
+      const receiving = Date.now() - session.lastDataAt < 3000 || session.inFlight === MAX_IN_FLIGHT
+      this.retryOrFail(id, session, '视频画面超时', receiving)
+    }, WATCHDOG_MS)
 
-    process.stdout?.on('data', (chunk: Buffer) => {
-      if (this.sessions.get(id) !== session || target.isDestroyed()) return
-      const latest = session.parser.push(chunk).at(-1)
-      if (!latest) return
-      session.watchdog?.refresh()
-      if (!session.receivedFrame) {
-        session.receivedFrame = true
-        this.sendStatus(session, 'playing', '直播中')
+    port.on('message', ({ data }: { data: CameraStreamReply }) => {
+      if (!current()) return
+      if (data === 'consumed' && session.inFlight > 0) {
+        if (session.inFlight-- === MAX_IN_FLIGHT) process.stdout?.resume()
+      } else if (data === 'presented') {
+        session.watchdog?.refresh()
+        if (!session.presented) {
+          session.presented = true
+          this.sendStatus(session, 'playing', '直播中')
+        }
+      } else if (data === 'unsupported' || data === 'failed') {
+        this.retryOrFail(id, session, '视频解码失败', true)
       }
-      session.pendingFrame = latest
-      this.sendLatestFrame(session)
     })
+    port.on('close', () => {
+      if (current()) this.stop(id)
+    })
+    port.start()
 
+    // Transfer stdout straight to the worker. Never queue an unbounded stream
+    // in Electron, and never discard arbitrary bytes from an inter-frame codec.
+    process.stdout?.on('data', (chunk: Buffer) => {
+      if (!current()) return
+      if (target.isDestroyed()) return this.stop(id)
+      session.lastDataAt = Date.now()
+      if (++session.inFlight === MAX_IN_FLIGHT) process.stdout?.pause()
+      port.postMessage(chunk)
+    })
     process.stderr?.on('data', (chunk: Buffer) => {
-      session.errorOutput = `${session.errorOutput}${chunk.toString('utf8')}`.slice(-3000)
+      session.errorOutput = (session.errorOutput + chunk.toString('utf8')).slice(-3000)
     })
 
     process.on('error', (error) => {
-      if (this.sessions.get(id) !== session) return
-      this.sessions.delete(id)
-      if (session.watchdog) clearTimeout(session.watchdog)
+      if (!current()) return
+      this.dispose(id, session)
       this.sendStatus(session, 'error', formatProcessError(error.message, this.ffmpegExecutable))
     })
-
     process.on('close', (code) => {
-      if (this.sessions.get(id) !== session) return
-      if (session.watchdog) clearTimeout(session.watchdog)
-      const detail = cleanFfmpegError(session.errorOutput)
-      this.retryOrFail(
-        id,
-        session,
-        transportIndex,
-        detail || `视频流已断开${code === null ? '' : `（FFmpeg ${code}）`}`,
-      )
+      if (!current()) return
+      const output = session.errorOutput
+      const unsupported =
+        /not supported|not compatible|write header|\[flv @|muxer does not support/i.test(output)
+      const detail =
+        cleanFfmpegError(output) || `视频流已断开${code === null ? '' : `（FFmpeg ${code}）`}`
+      this.retryOrFail(id, session, detail, unsupported)
     })
   }
 
   private retryOrFail(
     id: number,
     session: CameraStreamSession,
-    transportIndex: number,
     message: string,
+    decodeFailure: boolean,
   ): void {
-    this.sessions.delete(id)
-    clearTimeout(session.watchdog)
-    if (!session.process.killed) session.process.kill()
-
-    const nextIndex = transportIndex + 1
-    if (!session.target.isDestroyed() && !session.receivedFrame && nextIndex < CameraStreamService.transports.length) {
-      this.attempt(id, session.url, session.target, nextIndex)
-      return
+    this.dispose(id, session)
+    if (session.target.isDestroyed()) return
+    if (decodeFailure && session.mode === 'avc') {
+      this.attempt(id, session.url, session.target, session.transport, 'jpeg')
+    } else if (!session.presented && session.transport === 'udp') {
+      this.attempt(id, session.url, session.target, 'tcp', session.mode)
+    } else {
+      this.sendStatus(session, 'error', message)
     }
-
-    const transport = session.transport.toUpperCase()
-    this.sendStatus(session, 'error', `${message}（已尝试 ${transport} 传输）`)
   }
 
-  public acknowledgeFrame(id: number, frameId: unknown): void {
-    const session = this.sessions.get(id)
-    if (!session || typeof frameId !== 'number' || session.inFlightFrameId !== frameId) return
-    session.inFlightFrameId = undefined
-    this.sendLatestFrame(session)
-  }
-
-  private sendLatestFrame(session: CameraStreamSession): void {
-    if (session.inFlightFrameId !== undefined || !session.pendingFrame || session.target.isDestroyed()) return
-    const frameId = ++this.nextFrameId
-    const bytes = session.pendingFrame
-    session.pendingFrame = undefined
-    session.inFlightFrameId = frameId
-    session.target.send('camera-stream-frame', { frameId, bytes })
-  }
-
-  /** 当前运行中的 RTSP 会话列表(供数据接入连接总览展示) */
   public listActive(): Array<{
     url: string
     ownerWindowId: number
     status: 'connecting' | 'playing'
   }> {
-    return [...this.sessions.values()].map((session) => ({
+    return [...this.sessions].map(([ownerWindowId, session]) => ({
       url: session.url,
-      ownerWindowId: (session.target as unknown as { id: number }).id ?? -1,
-      status: session.receivedFrame ? 'playing' : 'connecting',
+      ownerWindowId,
+      status: session.presented ? 'playing' : 'connecting',
     }))
   }
 
-  public stop(id: number): void {
-    const session = this.sessions.get(id)
-    if (!session) return
-
+  private dispose(id: number, session: CameraStreamSession): void {
     this.sessions.delete(id)
     clearTimeout(session.watchdog)
-    session.pendingFrame = undefined
-    session.parser.reset()
-    if (!session.process.killed) {
+    session.port.close()
+    if (!session.process.killed && session.process.exitCode == null) {
       try {
         session.process.kill()
       } catch (error) {
         if ((error as { code?: string }).code !== 'EINVAL') throw error
       }
     }
+  }
+
+  public stop(id: number): void {
+    const session = this.sessions.get(id)
+    if (!session) return
+    this.dispose(id, session)
     this.sendStatus(session, 'stopped', '已停止')
   }
 
@@ -214,7 +256,7 @@ export class CameraStreamService {
     message: string,
   ): void {
     if (!session.target.isDestroyed()) {
-      session.target.send('camera-stream-status', { status, message })
+      session.target.send('camera-stream-status', { sessionId: session.sessionId, status, message })
     }
   }
 }

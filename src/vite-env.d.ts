@@ -34,7 +34,6 @@ interface Window {
     ) => Promise<void>
     stopWindowResize: () => Promise<void>
     startCameraStream: (url: string) => Promise<{ ok: boolean; message?: string }>
-    acknowledgeCameraStreamFrame?: (frameId: number) => void
     stopCameraStream: () => Promise<void>
     stopCameraStreamSession?: (ownerWindowId: number) => Promise<boolean>
     sendCameraCommand: (request: {

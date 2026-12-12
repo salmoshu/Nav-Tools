@@ -6,6 +6,7 @@ import {
   shell,
   ipcMain,
   Menu,
+  MessageChannelMain,
   nativeImage,
   powerSaveBlocker,
   safeStorage,
@@ -298,7 +299,8 @@ ipcMain.handle('window-resize-stop', (event) => {
 })
 
 ipcMain.handle('camera-stream-start', (event, url: unknown) => {
-  const ownerId = event.sender.id
+  const { sender } = event
+  const ownerId = sender.id
   if (!cameraStreamOwners.has(ownerId)) {
     cameraStreamOwners.add(ownerId)
     event.sender.once('destroyed', () => {
@@ -306,11 +308,15 @@ ipcMain.handle('camera-stream-start', (event, url: unknown) => {
       cameraStreamOwners.delete(ownerId)
     })
   }
-  return cameraStreamService.start(ownerId, url, event.sender)
-})
-
-ipcMain.on('camera-stream-frame-rendered', (event, frameId: unknown) => {
-  cameraStreamService.acknowledgeFrame(event.sender.id, frameId)
+  return cameraStreamService.start(ownerId, url, {
+    isDestroyed: () => sender.isDestroyed(),
+    send: (channel, payload) => sender.send(channel, payload),
+    openPort(connection) {
+      const { port1, port2 } = new MessageChannelMain()
+      sender.postMessage('camera-stream-port', connection, [port2])
+      return port1
+    },
+  })
 })
 
 ipcMain.handle('camera-stream-stop', (event) => {

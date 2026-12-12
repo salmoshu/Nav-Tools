@@ -1148,9 +1148,11 @@ watch(inputMainTab, (tab) => {
   if (tab === 'connections' && showInputDialog.value) void refreshAppConnections()
 })
 
-setInterval(() => {
-  if (showInputDialog.value && inputMainTab.value === 'connections') void refreshAppConnections()
-}, 3000)
+watch([showInputDialog, inputMainTab], ([open, tab], _previous, onCleanup) => {
+  if (!open || tab !== 'connections') return
+  const timer = window.setInterval(() => void refreshAppConnections(), 3000)
+  onCleanup(() => window.clearInterval(timer))
+})
 
 const handleList = computed(() => getWindowButtonList(currentApplication.value?.windowIds ?? []))
 

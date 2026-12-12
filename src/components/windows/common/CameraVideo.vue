@@ -2,7 +2,7 @@
   <section class="camera-player">
     <div
       class="video-stage"
-      :class="{ 'has-frame': Boolean(frameUrl), 'has-bbox': Boolean(frameUrl) }"
+      :class="{ 'has-frame': hasFrame, 'has-bbox': hasFrame }"
     >
       <div
         class="video-zoom"
@@ -11,19 +11,19 @@
         @mousedown="handlePanStart"
         @dblclick="resetZoom"
       >
-        <img
-          v-if="frameUrl"
-          :src="frameUrl"
-          :alt="t('common.video.liveVideoAlt')"
+        <canvas
+          v-if="connection"
+          :key="connection.sessionId"
+          ref="videoCanvas"
           class="video-frame"
-          draggable="false"
-          @load="acknowledgeFrame"
-          @error="acknowledgeFrame"
+          :data-mode="connection.mode"
+          :aria-label="t('common.video.liveVideoAlt')"
+          role="img"
         />
       </div>
 
       <div
-        v-if="frameUrl"
+        v-if="hasFrame"
         class="bbox-overlay"
         role="group"
         :aria-label="t('common.video.targetFields')"
@@ -57,7 +57,7 @@
         </div>
       </div>
 
-      <div v-if="!frameUrl" class="stage-placeholder">
+      <div v-if="!hasFrame" class="stage-placeholder">
         <el-icon :size="46"><VideoCamera /></el-icon>
         <strong>{{ placeholderTitle }}</strong>
         <span>{{ placeholderHint }}</span>
@@ -173,7 +173,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from '@/components/appMessage'
 import { Link, Loading, VideoCamera, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { t } from '@/i18n'
@@ -189,9 +189,11 @@ import { showToolBar } from '@/composables/useStatusManager'
 import emitter from '@/hooks/useMitt'
 import { isCameraTcpDataConnected } from '@/core/camera/CameraConnectionStatus'
 import type { CameraCalibrationSnapshot } from '@/core/camera/CameraCalibrationTypes'
+import type { CameraStreamConnection, CameraStreamInit } from '@/core/camera/CameraStreamProtocol'
+import { notificationText } from '@/core/platform/NotificationText'
 
 type StreamStatus = 'idle' | 'connecting' | 'playing' | 'stopped' | 'error' | 'unavailable'
-type StreamStatusPayload = { status?: StreamStatus; message?: string }
+type StreamStatusPayload = { sessionId: number; status: StreamStatus; message?: string }
 
 // IP 与循环重连开关与数据接入 NETWORK 共用，相机只持久化协议/端口/后缀
 const { settings: dataSourceSettings, saveSettings: saveDataSourceSettings } =
@@ -222,23 +224,28 @@ const streamUrl = computed(
 const showCameraSourceDialog = ref(false)
 const status = ref<StreamStatus>('idle')
 const statusMessage = ref(t('common.video.waitingToPlay'))
-const frameUrl = ref('')
-let frameId: number | undefined
+const hasFrame = ref(false)
+const videoCanvas = ref<HTMLCanvasElement>()
+const connection = shallowRef<CameraStreamConnection>()
+let videoWorker: Worker | undefined
+let videoObserver: IntersectionObserver | undefined
+let inViewport = true
+let currentSession = 0
 let streamRevision = 0
 let stopTask: Promise<void> | undefined
-const inssegState = ref<CameraCalibrationSnapshot | null>(null)
+const inssegState = shallowRef<CameraCalibrationSnapshot | null>(null)
 const bboxFresh = ref(false)
 const BBOX_STALE_MS = 1500
 let bboxFreshTimer: ReturnType<typeof setTimeout> | undefined
 let bboxFrameKey = ''
 
 const bboxTargets = computed(() =>
-  frameUrl.value && bboxFresh.value && inssegState.value?.observing
+  hasFrame.value && bboxFresh.value && inssegState.value?.observing
     ? (inssegState.value.lastFrame?.targets ?? [])
     : [],
 )
 
-type MeasurementSample = { at: number; distance: number; azimuth: number }
+type MeasurementSample = { at: number; distance: number; azimuth: number; count: number }
 const measurementSamples = new Map<number, MeasurementSample[]>()
 const measurementAverages = ref<Record<number, { distance: number; azimuth: number }>>({})
 const measurementTargets = computed(() =>
@@ -249,11 +256,12 @@ const measurementTargets = computed(() =>
   })),
 )
 
-function recordMeasurementSamples(targets: typeof bboxTargets.value) {
+function recordMeasurementSamples(targets: typeof bboxTargets.value, totals: CameraCalibrationSnapshot['measurementTotals']) {
   const at = Date.now()
   for (const target of targets) {
     const samples = measurementSamples.get(target.trackId) ?? []
-    samples.push({ at, distance: target.distance, azimuth: target.azimuth })
+    const sum = totals?.[target.trackId]
+    samples.push({ at, ...(sum ?? { distance: target.distance, azimuth: target.azimuth, count: 1 }) })
     measurementSamples.set(target.trackId, samples)
     if (!measurementAverages.value[target.trackId]) {
       measurementAverages.value[target.trackId] = {
@@ -274,9 +282,10 @@ function updateMeasurementAverages() {
       continue
     }
     measurementSamples.set(trackId, recent)
+    const count = recent.reduce((sum, sample) => sum + sample.count, 0)
     next[trackId] = {
-      distance: recent.reduce((sum, sample) => sum + sample.distance, 0) / recent.length,
-      azimuth: recent.reduce((sum, sample) => sum + sample.azimuth, 0) / recent.length,
+      distance: recent.reduce((sum, sample) => sum + sample.distance, 0) / count,
+      azimuth: recent.reduce((sum, sample) => sum + sample.azimuth, 0) / count,
     }
   }
   measurementAverages.value = next
@@ -291,6 +300,7 @@ function clearBboxFreshTimer() {
 }
 
 function updateInssegState(state: CameraCalibrationSnapshot) {
+  if (!inssegListenerActive) return
   inssegState.value = state
   const frame = state.observing ? state.lastFrame : null
   const nextFrameKey = frame ? `${frame.timestamp}/${frame.index}/${frame.pictureIndex}` : ''
@@ -301,7 +311,7 @@ function updateInssegState(state: CameraCalibrationSnapshot) {
     measurementSamples.clear()
     measurementAverages.value = {}
   }
-  recordMeasurementSamples(frame?.targets ?? [])
+  recordMeasurementSamples(frame?.targets ?? [], state.measurementTotals)
   clearBboxFreshTimer()
   bboxFresh.value = Boolean(frame?.targets.length)
   if (!bboxFresh.value) return
@@ -340,13 +350,14 @@ function ensureVideoObservation(): void {
   observationConnecting.value = true
   const task = (async () => {
     const access = await api.cameraCalibrationAccess()
+    if (!observationWanted) return
     const state = await api.cameraCalibrationObserve({
       host: access?.host || dataSourceSettings.network.host.trim(),
       port: access?.port ?? 22,
       username: access?.username || 'root',
     })
     observationLease = true
-    updateInssegState(state)
+    if (observationWanted) updateInssegState(state)
   })()
     .catch(() => undefined)
     .finally(() => {
@@ -363,7 +374,7 @@ async function releaseVideoObservation(): Promise<void> {
   if (generation !== observationGeneration || !observationLease) return
   observationLease = false
   const state = await window.electronAPI?.cameraCalibrationClose?.().catch(() => undefined)
-  if (state) updateInssegState(state)
+  if (generation === observationGeneration && state) updateInssegState(state)
 }
 
 watch(cameraTcpConnected, (connected) => {
@@ -473,10 +484,65 @@ const placeholderHint = computed(() => {
   return t('common.video.configRtspHint')
 })
 
-function revokeFrameUrl() {
-  if (frameUrl.value) URL.revokeObjectURL(frameUrl.value)
-  frameUrl.value = ''
-  frameId = undefined
+function releaseVideo() {
+  videoObserver?.disconnect()
+  videoObserver = undefined
+  videoWorker?.terminate()
+  videoWorker = undefined
+  hasFrame.value = false
+  connection.value = undefined
+}
+
+function updateVideoVisibility() {
+  videoWorker?.postMessage({ visible: inViewport && !document.hidden })
+}
+
+function workerFailed(worker?: Worker) {
+  if (worker !== videoWorker || !isActive.value) return
+  releaseVideo()
+  status.value = 'error'
+  statusMessage.value = t('common.video.errStartStream')
+  void releaseVideoObservation()
+  void window.electronAPI?.stopCameraStream?.().catch(() => undefined)
+  scheduleReconnect()
+}
+
+async function connectVideoWorker(event: MessageEvent<CameraStreamConnection & { type: string }>) {
+  if (event.source !== window || event.data?.type !== 'camera-stream-port') return
+  const port = event.ports[0]
+  if (!port) return
+  const { sessionId, mode } = event.data
+  if (sessionId !== currentSession || stopTask || !isActive.value || connection.value) {
+    port.close()
+    return
+  }
+  connection.value = { sessionId, mode }
+  await nextTick()
+  if (!videoCanvas.value || connection.value?.sessionId !== sessionId) {
+    port.close()
+    return
+  }
+  try {
+    const worker = new Worker(new URL('../../../core/camera/cameraVideo.worker.ts', import.meta.url), {
+      type: 'module',
+    })
+    videoWorker = worker
+    worker.onerror = () => workerFailed(worker)
+    const canvas = videoCanvas.value.transferControlToOffscreen()
+    const init: CameraStreamInit = { canvas, port, sessionId, mode }
+    worker.postMessage(init, [canvas, port])
+    inViewport = true
+    updateVideoVisibility()
+    videoObserver = new IntersectionObserver(([entry]) => {
+      if (worker !== videoWorker || !entry) return
+      inViewport = entry.isIntersecting
+      updateVideoVisibility()
+    })
+    videoObserver.observe(videoCanvas.value)
+  } catch {
+    workerFailed(videoWorker)
+    port.close()
+  }
 }
 
 async function startStream() {
@@ -495,7 +561,7 @@ async function startStream() {
     return
   }
 
-  revokeFrameUrl()
+  releaseVideo()
   status.value = 'connecting'
   statusMessage.value = t('common.video.connectingStatus')
 
@@ -506,10 +572,11 @@ async function startStream() {
   if (revision !== streamRevision) return
   if (!result.ok) {
     status.value = 'error'
-    statusMessage.value = result.message || t('common.video.errStartStream')
+    statusMessage.value = notificationText(result.message || t('common.video.errStartStream'))
     scheduleReconnect()
     return
   }
+  if (!isActive.value) return
   observationGeneration++
   observationWanted = true
   ensureVideoObservation()
@@ -541,7 +608,7 @@ function saveCameraSourceSettings() {
 async function pauseStream() {
   ++streamRevision
   clearReconnectTimer()
-  revokeFrameUrl()
+  releaseVideo()
   status.value = 'stopped'
   statusMessage.value = t('common.video.paused')
   const task = window.electronAPI?.stopCameraStream?.().catch(() => undefined)
@@ -551,43 +618,32 @@ async function pauseStream() {
   if (stopTask === task) stopTask = undefined
 }
 
-function acknowledgeFrame(event: Event) {
-  if ((event.currentTarget as HTMLImageElement).src !== frameUrl.value || frameId === undefined) return
-  window.electronAPI?.acknowledgeCameraStreamFrame?.(frameId)
-  frameId = undefined
-}
-
-const frameListener = (_event: unknown, frame: { frameId: number; bytes: Uint8Array }) => {
-  if (!frame || !Number.isSafeInteger(frame.frameId) || !(frame.bytes instanceof Uint8Array)) return
-  if (stopTask || !isActive.value) {
-    window.electronAPI?.acknowledgeCameraStreamFrame?.(frame.frameId)
+const statusListener = (_event: unknown, payload: StreamStatusPayload) => {
+  if (!payload || !Number.isSafeInteger(payload.sessionId)) return
+  const { sessionId, status: next } = payload
+  if (next === 'connecting') {
+    if (stopTask || sessionId <= currentSession) return
+    currentSession = sessionId
+    clearReconnectTimer()
+    releaseVideo()
+    status.value = 'connecting'
+    statusMessage.value = t('common.video.connectingStatus')
     return
   }
-  const { buffer, byteOffset, byteLength } = frame.bytes
-  const bytes = buffer instanceof ArrayBuffer
-    ? new Uint8Array(buffer, byteOffset, byteLength)
-    : Uint8Array.from(frame.bytes)
-  const nextUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
-  if (frameUrl.value) URL.revokeObjectURL(frameUrl.value)
-  frameUrl.value = nextUrl
-  frameId = frame.frameId
-  status.value = 'playing'
-  statusMessage.value = t('common.video.live')
-}
-
-const statusListener = (_event: unknown, payload: StreamStatusPayload) => {
-  if (!payload || typeof payload !== 'object') return
-  if (stopTask && payload.status !== 'stopped') return
-  if ((payload.status === 'playing' || payload.status === 'error') && !isActive.value) return
-  if (payload.status) status.value = payload.status
-  if (payload.message) statusMessage.value = payload.message
-  if (payload.status === 'error') {
-    revokeFrameUrl()
-    scheduleReconnect()
-  } else if (payload.status === 'stopped') {
+  if (sessionId !== currentSession || !isActive.value) return
+  if (next === 'playing' && videoWorker) {
+    hasFrame.value = true
+    status.value = 'playing'
+    statusMessage.value = t('common.video.live')
+  } else if (next === 'stopped' || next === 'error') {
     clearReconnectTimer()
-    revokeFrameUrl()
+    releaseVideo()
     void releaseVideoObservation()
+    status.value = next
+    statusMessage.value = next === 'stopped'
+      ? t('common.video.paused')
+      : notificationText(payload.message || t('common.video.errStartStream'))
+    if (next === 'error') scheduleReconnect()
   }
 }
 
@@ -598,7 +654,8 @@ const inssegStateListener = (_event: unknown, state: CameraCalibrationSnapshot) 
 }
 
 onMounted(() => {
-  window.ipcRenderer?.on('camera-stream-frame', frameListener)
+  document.addEventListener('visibilitychange', updateVideoVisibility)
+  window.addEventListener('message', connectVideoWorker)
   window.ipcRenderer?.on('camera-stream-status', statusListener)
   window.ipcRenderer?.on('camera-calibration-state', inssegStateListener)
   void window.electronAPI
@@ -615,12 +672,13 @@ onUnmounted(() => {
   clearReconnectTimer()
   clearBboxFreshTimer()
   clearInterval(measurementTimer)
-  window.ipcRenderer?.off('camera-stream-frame', frameListener)
+  document.removeEventListener('visibilitychange', updateVideoVisibility)
+  window.removeEventListener('message', connectVideoWorker)
   window.ipcRenderer?.off('camera-stream-status', statusListener)
   window.ipcRenderer?.off('camera-calibration-state', inssegStateListener)
   void releaseVideoObservation()
-  void window.electronAPI?.stopCameraStream?.()
-  revokeFrameUrl()
+  void window.electronAPI?.stopCameraStream?.().catch(() => undefined)
+  releaseVideo()
 })
 </script>
 
@@ -743,7 +801,12 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+.video-stage:not(.has-frame) .video-frame {
+  visibility: hidden;
+}
+
 .video-frame {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -770,7 +833,6 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
   line-height: 1.45;
   scrollbar-width: thin;
-  backdrop-filter: blur(6px);
 }
 
 .bbox-target {
@@ -896,7 +958,6 @@ onUnmounted(() => {
   color: #dbe5ee;
   background: rgba(5, 10, 15, 0.72);
   font-size: 11px;
-  backdrop-filter: blur(6px);
 }
 
 .status-dot {

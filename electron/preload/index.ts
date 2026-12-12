@@ -1,4 +1,11 @@
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
+import type { CameraStreamConnection } from '../../src/core/camera/CameraStreamProtocol'
+
+// Only the port crosses the isolated-world boundary. Video bytes never go
+// through Vue or the per-message contextBridge callback wrappers.
+ipcRenderer.on('camera-stream-port', (event, connection: CameraStreamConnection) => {
+  window.postMessage({ type: 'camera-stream-port', ...connection }, '*', event.ports)
+})
 
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -14,7 +21,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   startWindowResize: (edge: string) => ipcRenderer.invoke('window-resize-start', edge),
   stopWindowResize: () => ipcRenderer.invoke('window-resize-stop'),
   startCameraStream: (url: string) => ipcRenderer.invoke('camera-stream-start', url),
-  acknowledgeCameraStreamFrame: (frameId: number) => ipcRenderer.send('camera-stream-frame-rendered', frameId),
   stopCameraStream: () => ipcRenderer.invoke('camera-stream-stop'),
   stopCameraStreamSession: (ownerWindowId: number) =>
     ipcRenderer.invoke('camera-stream-stop-session', ownerWindowId),

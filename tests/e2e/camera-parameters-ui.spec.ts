@@ -297,6 +297,11 @@ test('keeps the calibration history table at its latest row while running', asyn
   await scroller.evaluate((el) => {
     el.scrollTop = 0
   })
+  await page.evaluate(async (state) => {
+    window.dispatchEvent(new CustomEvent('camera-calibration-state', { detail: { ...state, validFrames: 500 } }))
+    await new Promise(requestAnimationFrame)
+  }, snapshot)
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(0)
   await page.evaluate(
     (state) => window.dispatchEvent(new CustomEvent('camera-calibration-state', { detail: state })),
     {
@@ -316,7 +321,7 @@ test('keeps the calibration history table at its latest row while running', asyn
   await expect(rows.last()).toContainText('+0.012 m')
   const accepted = rows.last().locator('.el-table-fixed-column--right')
   await accepted.hover()
-  expect(await accepted.evaluate((cell) => {
+  await expect.poll(() => accepted.evaluate((cell) => {
     const context = document.createElement('canvas').getContext('2d')!
     context.clearRect(0, 0, 1, 1)
     context.fillStyle = getComputedStyle(cell).backgroundColor
@@ -450,6 +455,9 @@ test('acquires and releases its own observation lease when another observer is a
           }),
           cameraCalibrationObserve: async () => {
             ;(Reflect.get(window, '__observeCalls') as unknown[]).push(true)
+            if (Reflect.get(window, '__observeCalls').length === 2) {
+              await new Promise<void>((resolve) => Reflect.set(window, '__finishObserve', resolve))
+            }
             return snapshot
           },
           cameraCalibrationClose: async () => {
@@ -482,6 +490,11 @@ test('acquires and releases its own observation lease when another observer is a
   await expect.poll(() => page.evaluate(() => Reflect.get(window, '__observeCalls').length)).toBe(1)
   await page.getByRole('tab', { name: '手动命令', exact: true }).click()
   await expect.poll(() => page.evaluate(() => Reflect.get(window, '__closeCalls').length)).toBe(1)
+  await page.getByRole('tab', { name: '自动标定', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, '__observeCalls').length)).toBe(2)
+  await page.getByRole('tab', { name: '手动命令', exact: true }).click()
+  await page.evaluate(() => Reflect.get(window, '__finishObserve')())
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, '__closeCalls').length)).toBe(2)
 })
 
 test('shows actionable calibration failures in a compact bottom-right notification', async ({ page }) => {

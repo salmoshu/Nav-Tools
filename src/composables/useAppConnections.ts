@@ -67,7 +67,12 @@ let calibrationRevision = 0
 
 function applyMeasurementSnapshot(snapshot: MeasurementSnapshot | null): void {
   calibrationRevision++
-  calibrationSsh.value = snapshot?.ssh ?? null
+  const current = calibrationSsh.value
+  const next = snapshot?.ssh ?? null
+  if (
+    current?.state !== next?.state || current?.host !== next?.host ||
+    current?.port !== next?.port || current?.detail !== next?.detail
+  ) calibrationSsh.value = next
   if (snapshot?.ssh?.state === 'error') {
     cameraSshError.value = snapshot.ssh.detail || t('app.toolbar.appConnSshFailed')
   } else if (snapshot?.ssh?.state === 'streaming') {

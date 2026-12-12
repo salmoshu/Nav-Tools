@@ -1,45 +1,41 @@
-const JPEG_START = Buffer.from([0xff, 0xd8])
-const JPEG_END = Buffer.from([0xff, 0xd9])
-
-/** Extracts complete JPEG images from FFmpeg's image2pipe byte stream. */
+/** Incremental image2pipe parser shared by the browser worker and its tests. */
 export class JpegStreamParser {
-  private buffered = Buffer.alloc(0)
+  private buffer: Uint8Array<ArrayBuffer>
+  private length = 0
+  private previousFF = false
 
-  public constructor(private readonly maxBufferedBytes = 12 * 1024 * 1024) {}
+  public constructor(private readonly maxBufferedBytes = 12 * 1024 * 1024) {
+    this.buffer = new Uint8Array(Math.min(64 * 1024, maxBufferedBytes))
+  }
 
-  public push(chunk: Uint8Array): Uint8Array[] {
-    this.buffered = Buffer.concat([this.buffered, Buffer.from(chunk)])
-    const frames: Uint8Array[] = []
-
-    while (this.buffered.length > 0) {
-      const start = this.buffered.indexOf(JPEG_START)
-      if (start === -1) {
-        this.buffered = this.buffered.subarray(Math.max(0, this.buffered.length - 1))
-        break
+  public push(chunk: Uint8Array): Uint8Array<ArrayBuffer>[] {
+    const frames: Uint8Array<ArrayBuffer>[] = []
+    for (let i = 0; i < chunk.length; i++) {
+      const byte = chunk[i]
+      if (this.previousFF && byte === 0xd8) {
+        this.buffer[0] = 0xff
+        this.length = 1
       }
-
-      if (start > 0) this.buffered = this.buffered.subarray(start)
-      const end = this.buffered.indexOf(JPEG_END, JPEG_START.length)
-      if (end === -1) break
-
-      const frameEnd = end + JPEG_END.length
-      frames.push(Uint8Array.from(this.buffered.subarray(0, frameEnd)))
-      this.buffered = this.buffered.subarray(frameEnd)
+      if (this.length >= this.maxBufferedBytes) this.length = 0
+      if (this.length) {
+        if (this.length === this.buffer.length) {
+          const larger = new Uint8Array(Math.min(this.length * 2, this.maxBufferedBytes))
+          larger.set(this.buffer)
+          this.buffer = larger
+        }
+        this.buffer[this.length++] = byte
+        if (this.previousFF && byte === 0xd9) {
+          frames.push(this.buffer.slice(0, this.length))
+          this.length = 0
+        }
+      }
+      this.previousFF = byte === 0xff
     }
-
-    if (this.buffered.length > this.maxBufferedBytes) {
-      const latestStart = this.buffered.lastIndexOf(JPEG_START)
-      const keep = latestStart >= 0 && this.buffered.length - latestStart <= this.maxBufferedBytes
-      // Retain a possible split marker while dropping the oversized partial frame.
-      this.buffered = keep
-        ? Buffer.from(this.buffered.subarray(latestStart))
-        : Buffer.from(this.buffered.subarray(this.buffered.length - 1))
-    }
-
     return frames
   }
 
   public reset(): void {
-    this.buffered = Buffer.alloc(0)
+    this.length = 0
+    this.previousFF = false
   }
 }

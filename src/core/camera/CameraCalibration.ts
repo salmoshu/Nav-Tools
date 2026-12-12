@@ -2,6 +2,7 @@ import {
   createCalibrationProgress,
   isCalibrationRunning,
   type CameraCalibrationConfig,
+  type CameraCalibrationPhase,
   type CameraCalibrationProgress,
   type CameraCalibrationTargetConfig,
   type InssegFrame,
@@ -179,6 +180,10 @@ export class CameraCalibration {
       offset: config.initialOffset,
       reason: `等待稳定的 ${config.targets.length} 个目标；将按实测偏差逐步修正 OFFSET`,
     }
+  }
+
+  public get phase(): CameraCalibrationPhase {
+    return this.progress.phase
   }
 
   public snapshot(): CameraCalibrationProgress {

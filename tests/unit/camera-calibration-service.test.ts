@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { CameraCalibrationService } from '../../electron/main/services/CameraCalibrationService'
 import type {
   CameraMeasurementAccess,
@@ -412,6 +412,36 @@ describe('CameraCalibrationService 全量上报开关', () => {
     expect(host.channelOpen).toBe(false)
     expect(host.writes).toEqual([])
     expect(service.snapshot().observing).toBe(false)
+  })
+
+  it('合并预览刷新，完整处理每条测量，停止后不再重放预览', async () => {
+    const host = new FakeHost()
+    const service = new CameraCalibrationService(host as unknown as CameraCalibrationHost)
+    await service.observe(1, ACCESS)
+    const publish = vi.fn()
+    service.configure(publish)
+    vi.useFakeTimers()
+    try {
+      for (let i = 1; i <= 50; i++) service.receive(frameWithOptionalDistractor(i))
+      expect(service.snapshot().validFrames).toBe(50)
+      expect(publish).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(100)
+      expect(publish).toHaveBeenCalledTimes(1)
+      const [state] = publish.mock.calls[0]
+      expect(state.lastFrame.index).toBe(50)
+      expect(state.measurementTotals[10].count).toBe(50)
+      expect(state.measurementTotals[10].distance).toBeCloseTo(50 * 1.26)
+      expect(state.rawLines).toHaveLength(20)
+      service.receive(frameWithOptionalDistractor(51))
+      service.close(1)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(publish.mock.calls.at(-1)?.[0].observing).toBe(false)
+      publish.mockClear()
+      vi.advanceTimersByTime(200)
+      expect(publish).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('目标数不符时拒绝启动但保持观测和全量上报', async () => {

@@ -34,6 +34,7 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "test:e2e:production": "pnpm run build:dir && playwright test --config playwright.production.config.ts",
+    "test:desktop:camera": "node tests/desktop/camera-stream.mjs",
     "test:desktop:injection": "node tests/desktop/data-injection.mjs",
     "lint": "eslint \"src/core/**/*.ts\" \"electron/main/services/**/*.ts\" \"tests/**/*.ts\" \"*.config.ts\"",
     "lint:all": "eslint \"src/**/*.{ts,vue}\" \"electron/**/*.ts\"",

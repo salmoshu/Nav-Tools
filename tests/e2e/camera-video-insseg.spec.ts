@@ -53,6 +53,8 @@ test('starts observation with video and shows person fields or an empty connecti
     )
     Reflect.set(window, '__observeCalls', [])
     Reflect.set(window, '__closeCalls', [])
+    let sessionId = 0
+    let videoPort: MessagePort | undefined
     Object.defineProperty(window, 'ipcRenderer', {
       value: {
         on(channel: string, listener: (event: unknown, data: unknown) => void) {
@@ -72,8 +74,29 @@ test('starts observation with video and shows person fields or an empty connecti
         getAppVersion: async () => '1.8.8',
         getWindowState: async () => ({ maximized: false, alwaysOnTop: false }),
         setUpdaterPrefs() {},
-        startCameraStream: async () => ({ ok: true }),
-        stopCameraStream: async () => ({ ok: true }),
+        startCameraStream: async () => {
+          const emit = Reflect.get(window, '__emitCamera')
+          const id = ++sessionId
+          emit('camera-stream-status', { sessionId: id, status: 'connecting' })
+          const { port1, port2 } = new MessageChannel()
+          videoPort = port1
+          port1.onmessage = ({ data }) => {
+            if (data === 'presented') emit('camera-stream-status', { sessionId: id, status: 'playing' })
+          }
+          window.postMessage({ type: 'camera-stream-port', sessionId: id, mode: 'jpeg' }, '*', [port2])
+          const frame = document.createElement('canvas')
+          frame.width = 64
+          frame.height = 32
+          const ctx = frame.getContext('2d')!
+          ctx.fillStyle = 'red'
+          ctx.fillRect(0, 0, frame.width, frame.height)
+          const data = atob(frame.toDataURL('image/jpeg').split(',')[1])
+          const bytes = Uint8Array.from(data, (char) => char.charCodeAt(0))
+          port1.postMessage(bytes.slice(0, 1))
+          port1.postMessage(bytes.slice(1))
+          return { ok: true }
+        },
+        stopCameraStream: async () => videoPort?.close(),
         cameraCalibrationSnapshot: async () => initialState,
         cameraCalibrationAccess: async () => ({
           host: '192.168.3.14',
@@ -100,18 +123,19 @@ test('starts observation with video and shows person fields or an empty connecti
   )
   await page.waitForFunction(() => {
     const hasListener = Reflect.get(window, '__cameraHasListener') as (channel: string) => boolean
-    return hasListener('camera-stream-frame') && hasListener('camera-calibration-state')
+    return hasListener('camera-stream-status') && hasListener('camera-calibration-state')
   })
   await page.getByRole('button', { name: '播放', exact: true }).click()
   await expect.poll(() => page.evaluate(() => Reflect.get(window, '__observeCalls').length)).toBe(1)
-  await page.evaluate(() => {
-    const emit = Reflect.get(window, '__emitCamera') as (channel: string, data: unknown) => void
-    emit('camera-stream-frame', { frameId: 1, bytes: Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) })
-  })
-
   const stage = page.locator('.video-stage')
   const overlay = page.locator('.bbox-overlay')
   await expect(overlay).toBeVisible()
+  await expect.poll(() => page.locator('canvas.video-frame').evaluate((source: HTMLCanvasElement) => {
+    const dest = document.createElement('canvas')
+    const ctx = dest.getContext('2d')!
+    ctx.drawImage(source, 0, 0)
+    return ctx.getImageData(0, 0, 1, 1).data[0]
+  })).toBeGreaterThan(240)
   await expect(overlay.locator('.bbox-target')).toHaveCount(0)
   await expect(overlay.locator('.bbox-empty')).toContainText('暂未检测到人员')
   await page.evaluate(async () => {
@@ -130,10 +154,7 @@ test('starts observation with video and shows person fields or an empty connecti
   await page.getByRole('button', { name: '暂停', exact: true }).click()
   await page.getByRole('button', { name: '播放', exact: true }).click()
   await expect.poll(() => page.evaluate(() => Reflect.get(window, '__observeCalls').length)).toBe(2)
-  await page.evaluate(() => {
-    const emit = Reflect.get(window, '__emitCamera') as (channel: string, data: unknown) => void
-    emit('camera-stream-frame', { frameId: 2, bytes: Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) })
-  })
+  await expect(overlay).toBeVisible()
 
   await page.evaluate((state) => {
     const emit = Reflect.get(window, '__emitCamera') as (channel: string, data: unknown) => void
@@ -254,8 +275,11 @@ test('starts observation with video and shows person fields or an empty connecti
   await expect(overlay).toHaveCount(0)
   await page.evaluate(() => {
     const emit = Reflect.get(window, '__emitCamera') as (channel: string, data: unknown) => void
-    emit('camera-stream-status', { status: 'playing', message: 'Late video status' })
-    emit('camera-stream-frame', { frameId: 3, bytes: Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) })
+    emit('camera-stream-status', { sessionId: 2, status: 'playing', message: 'Late video status' })
+    emit('camera-stream-status', { sessionId: 1, status: 'connecting' })
+    const { port1, port2 } = new MessageChannel()
+    window.postMessage({ type: 'camera-stream-port', sessionId: 1, mode: 'jpeg' }, '*', [port2])
+    port1.close()
   })
   await expect(page.locator('.video-frame')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '播放', exact: true })).toBeEnabled()
