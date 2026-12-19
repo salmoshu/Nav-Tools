@@ -3,7 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TextFileStreamService as MainTextFileStreamService } from '../../electron/main/services/TextFileStreamService'
-import { TextFileStreamService as RendererTextFileStreamService } from '@/core/file/TextFileStreamService'
+import {
+  TextFileStreamService as RendererTextFileStreamService,
+  streamFileContent,
+  guardedTextReader,
+} from '@/core/file/TextFileStreamService'
 import type { IpcListener, IpcTransport } from '@/core/platform/IpcTransport'
 
 const temporaryDirectories: string[] = []
@@ -40,6 +44,56 @@ describe('main TextFileStreamService', () => {
 })
 
 describe('renderer TextFileStreamService', () => {
+  it('stops native reads and closes the handle when the source is superseded', async () => {
+    let current = true
+    const calls: string[] = []
+    const service = new RendererTextFileStreamService({
+      invoke: async <T>(channel: string) => {
+        calls.push(channel)
+        if (channel === 'text-file-stream-read') {
+          current = false
+          return { data: 'obsolete', processedBytes: 8, totalBytes: 100, done: false } as T
+        }
+        return undefined as T
+      },
+      send: () => {},
+      on: () => () => {},
+    })
+    const read = guardedTextReader(
+      (onChunk, onProgress) => service.read('a.log', { onChunk, onProgress }),
+      () => current,
+    )
+    await expect(
+      read(
+        () => {
+          throw new Error('leaked a row')
+        },
+        () => {},
+      ),
+    ).rejects.toThrow(/取消/)
+    expect(calls).toEqual([
+      'text-file-stream-open',
+      'text-file-stream-read',
+      'text-file-stream-close',
+    ])
+  })
+
+  it('decodes split UTF-8 on browser slices, keeping the BOM for byte-position tags', async () => {
+    const text = '\uFEFF' + 'x'.repeat(128 * 1024 - 4) + '中文🌄'
+    const file = new File([text], 'sample.log')
+    const chunks: string[] = []
+    const progress: number[] = []
+    await streamFileContent(
+      file,
+      (chunk) => chunks.push(chunk),
+      (value) => progress.push(value),
+      true,
+    )
+    expect(chunks.join('')).toBe(text)
+    expect(progress).toHaveLength(2)
+    expect(progress.at(-1)).toBe(100)
+  })
+
   it('reports progress while pulling chunks through IPC', async () => {
     const responses = [
       { data: 'first', processedBytes: 5, totalBytes: 10, done: false },

@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { TextLines } from '@/core/data/TextLines'
+import { TextLines, fileRows } from '@/core/data/TextLines'
 import {
   DEFAULT_KEY_VALUE_REGEX,
   csvHeaderKeys,
@@ -140,17 +140,23 @@ function consume(line: string, parser: TextDataParser, pattern: string, live: bo
   else droppedLines.value++
 }
 
+function beginFlowFile(parser: TextDataParser = 'json', regexPattern = DEFAULT_KEY_VALUE_REGEX) {
+  clearRawData()
+  flowData.value.isBatchData = true
+  return fileRows(
+    (line) => consume(line, parser, regexPattern, false),
+    (count) => (droppedLines.value += count),
+  )
+}
+
 function initRawData(
   data: string,
   parser: TextDataParser = 'json',
   regexPattern = DEFAULT_KEY_VALUE_REGEX,
 ) {
-  clearRawData()
-  flowData.value.isBatchData = true
-  const file = new TextLines(Number.MAX_SAFE_INTEGER)
-  const add = (line: string) => consume(line, parser, regexPattern, false)
-  file.push(data, add)
-  file.finish(add)
+  const file = beginFlowFile(parser, regexPattern)
+  file.push(data)
+  file.finish()
 }
 
 function addRawData(
@@ -261,6 +267,7 @@ export function useFlow() {
     droppedLines,
     evictedRows,
     initRawData,
+    beginFlowFile,
     appendRecord,
     clearRawData,
     saveData,

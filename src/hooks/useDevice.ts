@@ -75,8 +75,13 @@ import {
 } from '@/core/data/DataFormat'
 import { useAutoFormatSettings } from '@/composables/useAutoFormatSettings'
 import { FilePlaybackService, type FileReplayCheckpoint } from '@/core/file/FilePlaybackService'
-import { TextFileStreamService } from '@/core/file/TextFileStreamService'
-import { buildTextTimeline } from '@/core/file/TextEpochStore'
+import {
+  TextFileStreamService,
+  guardedTextReader,
+  streamFileContent,
+  type TextSourceReader,
+} from '@/core/file/TextFileStreamService'
+import { loadTextRows, indexTextRows } from '@/composables/flow/useTextFileImport'
 import { LogRecordingService } from '@/core/file/LogRecordingService'
 import { t } from '@/i18n'
 
@@ -95,10 +100,7 @@ const {
 const {
   addRawData: addFlowData,
   finishRawData: finishFlowData,
-  initRawData: initFlowData,
-  appendRecord: appendFlowRecord,
   clearRawData: clearFlowData,
-  flowData,
 } = useFlow()
 const {
   addMessages: initFlowConsole,
@@ -109,7 +111,6 @@ const {
   beginFileReplayMessages,
   addFileReplayData,
   endFileReplayMessages,
-  setFileReplayElapsedResolver,
   clearMessages: clearFlowConsole,
   dataFormat: flowDataFormat,
   regexPattern: flowRegexPattern,
@@ -199,31 +200,30 @@ const { settings: dataSourceSettings, saveSettings: saveDataSourceSettings } =
 const isWindowActive = (windowId: string) =>
   currentWindows.value.some((windowDefinition) => windowDefinition.id === windowId)
 
-const loadTextIntoActiveWindows = (content: string) => {
-  let handled = false
-  if (
-    isWindowActive('plot') ||
-    activeDataModes.value.includes('flow') ||
-    activeDataModes.value.includes('motor')
-  ) {
-    // .csv 文件按 CSV 表头解析（首行表头作为字段 key），与解析器下拉选择解耦
-    const parser = activeDataParser.value === 'rtklib-pos' ? 'raw' : activeDataParser.value
-    initFlowData(content, parser, activeRegexPattern.value)
-    handled = true
+const projectsTextPlot = () =>
+  isWindowActive('plot') ||
+  activeDataModes.value.includes('flow') ||
+  activeDataModes.value.includes('motor')
+
+async function loadPlainText(source: File | string) {
+  const generation = workspaceDataGeneration
+  const current = () => generation === workspaceDataGeneration
+  fileTimeline.clearTimeline()
+  const read: TextSourceReader =
+    typeof source === 'string'
+      ? (onChunk, onProgress) => textFileStreamService.read(source, { onChunk, onProgress })
+      : (onChunk, onProgress) => streamFileContent(source, onChunk, onProgress)
+  const handled = await loadTextRows(guardedTextReader(read, current), {
+    parser: activeDataParser.value === 'rtklib-pos' ? 'raw' : activeDataParser.value,
+    regexPattern: activeRegexPattern.value,
+    projectFlow: projectsTextPlot(),
+    messages: isWindowActive('raw-messages'),
+  })
+  if (!handled && current() && typeof source !== 'string') {
+    // Preserve the legacy picker event for applications with no message or plot panel.
+    const data = await source.text()
+    if (current()) emitter.emit('file-imported', { type: 'text', data, filename: source.name })
   }
-  if (isWindowActive('raw-messages')) {
-    initFlowConsole(content)
-    handled = true
-  }
-  // GNSS 应用或选择 NMEA 格式的任意应用，都把加载文本送入 GNSS 解析管线，
-  // 否则轨迹与 Status View 会空白、只有 raw-messages 面板能看到导入内容。
-  // 与重播路径保持一致：先清空旧轨迹再解析，保证导入数据干净可见。
-  if (isGnssSolutionParser(activeDataParser.value)) {
-    clearGnssData()
-    appendGnssDataByParser(content)
-    handled = true
-  }
-  return handled
 }
 
 // 串口配置
@@ -1090,10 +1090,6 @@ async function toggleLogRecording(): Promise<void> {
   }
 }
 
-function yieldFileImport(): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, 0))
-}
-
 type GnssTimelineReader = (
   onChunk: (chunk: string, observations?: SppObservations) => void,
   onProgress: (progress: number) => void,
@@ -1151,9 +1147,16 @@ async function loadGnssTimelineSource(
 
   try {
     const order = new SolutionFileOrder(appendChunk)
-    await readSource(parser === 'nmea' ? appendChunk : (text) => order.push(text), (progress) => {
-      if (generation === workspaceDataGeneration) fileTimeline.updateIndexingProgress(progress)
-    })
+    const consume = parser === 'nmea' ? appendChunk : (text: string) => order.push(text)
+    await readSource(
+      (text, observations) => {
+        if (generation !== workspaceDataGeneration) throw new Error('文件导入已取消')
+        consume(text, observations)
+      },
+      (progress) => {
+        if (generation === workspaceDataGeneration) fileTimeline.updateIndexingProgress(progress)
+      },
+    )
     if (generation !== workspaceDataGeneration) return
     order.finish()
     if (pendingDetectionText) {
@@ -1197,48 +1200,6 @@ async function loadGnssTimelineSource(
   if (mixed) await mixed.showPage(fileTimeline.cursorIndex.value)
 }
 
-async function streamFileContent(
-  file: File,
-  onChunk: (chunk: string) => void,
-  onProgress: (progress: number) => void,
-  preserveByteOffsets = false,
-): Promise<void> {
-  const decoder = new TextDecoder('utf-8', { ignoreBOM: preserveByteOffsets })
-  let processedBytes = 0
-  let bytesSinceYield = 0
-
-  if (typeof file.stream === 'function') {
-    const reader = file.stream().getReader()
-    for (;;) {
-      const result = await reader.read()
-      if (result.done) break
-      onChunk(decoder.decode(result.value, { stream: true }))
-      processedBytes += result.value.byteLength
-      bytesSinceYield += result.value.byteLength
-      onProgress(file.size <= 0 ? 0 : (processedBytes / file.size) * 100)
-      if (bytesSinceYield >= 2 * 1024 * 1024) {
-        bytesSinceYield = 0
-        await yieldFileImport()
-      }
-    }
-    onChunk(decoder.decode())
-    return
-  }
-
-  const content = preserveByteOffsets ? decoder.decode(await file.arrayBuffer()) : await file.text()
-  const chunkSize = 32 * 1024
-  for (let offset = 0; offset < content.length; offset += chunkSize) {
-    const chunk = content.slice(offset, offset + chunkSize)
-    onChunk(chunk)
-    onProgress(content.length === 0 ? 0 : ((offset + chunk.length) / content.length) * 100)
-    bytesSinceYield += chunk.length
-    if (bytesSinceYield >= 2 * 1024 * 1024) {
-      bytesSinceYield = 0
-      await yieldFileImport()
-    }
-  }
-}
-
 async function loadGnssTimelineFile(file: File, timelineMode: FileTimelineMode): Promise<void> {
   await loadGnssTimelineSource(timelineMode, (onChunk, onProgress) =>
     streamFileContent(file, onChunk, onProgress),
@@ -1273,60 +1234,18 @@ async function loadTextTimelineSource(
   try {
     const checkpoints = await options.readCheckpoints?.()
     if (generation !== workspaceDataGeneration) return
-    const chunks: string[] = []
-    await readSource(
-      (chunk) => {
-        if (chunk && generation === workspaceDataGeneration) chunks.push(chunk)
-      },
-      (progress) => {
-        if (generation === workspaceDataGeneration) fileTimeline.updateIndexingProgress(progress)
-      },
-    )
-    if (generation !== workspaceDataGeneration) return
-    const content = chunks.join('')
-
-    const isCsv = activeDataParser.value === 'csv'
-    const { store, records } = buildTextTimeline(content, {
-      parser: isCsv ? 'csv' : activeDataParser.value,
+    const current = () => generation === workspaceDataGeneration
+    const { store, applyEpoch } = await indexTextRows(guardedTextReader(readSource, current), {
+      parser: activeDataParser.value,
       regexPattern: activeRegexPattern.value,
       sampleIntervalMs: fileSampleInterval.value,
-      isCsv,
       checkpoints,
+      projectFlow: options.projectFlow ?? projectsTextPlot(),
+      progress: (percent) => fileTimeline.updateIndexingProgress(percent),
     })
-    if (store.length === 0) throw new Error(t('data.noTextRecords'))
-
-    // 控制台行与历元逐行对齐（仅计非空行，与 addFileReplayData 一致）
-    setFileReplayElapsedResolver((line, lineIndex) =>
-      lineIndex < store.length ? store.getElapsedTime(lineIndex) : null,
-    )
-    addFileReplayData(content)
+    if (!current()) return
     endFileReplayMessages()
-
-    // 跨应用交接必须显式使用目标应用面板，不能读取导航前的来源应用上下文。
-    const projectFlow =
-      options.projectFlow ??
-      (isWindowActive('plot') ||
-        activeDataModes.value.includes('flow') ||
-        activeDataModes.value.includes('motor'))
-    let recordCursor = 0
-    let appliedEpoch = -1
-    const applyEpoch = (index: number) => {
-      if (!projectFlow) return
-      if (index < appliedEpoch) {
-        clearFlowData()
-        flowData.value.isBatchData = true
-        recordCursor = 0
-        appliedEpoch = -1
-      }
-      while (recordCursor < records.length && records[recordCursor].epochIndex <= index) {
-        const { epochIndex, record } = records[recordCursor]
-        appendFlowRecord({ ...record, time: store.getElapsedTime(epochIndex) / 1000 })
-        appliedEpoch = epochIndex
-        recordCursor += 1
-      }
-    }
-    if (projectFlow) flowData.value.isBatchData = true
-
+    if (!store.length) throw new Error(t('data.noTextRecords'))
     const attached = fileTimeline.attachTimeline(store, {
       mode: options.mode ?? 'replay',
       speed: fileReplaySpeed.value,
@@ -1336,8 +1255,8 @@ async function loadTextTimelineSource(
     if (!attached) throw new Error(t('data.noTextRecords'))
   } catch (error) {
     if (generation !== workspaceDataGeneration) return
-    setFileReplayElapsedResolver(null)
-    endFileReplayMessages()
+    clearFlowConsole()
+    clearFlowData()
     throw error
   }
 }
@@ -1483,6 +1402,27 @@ export function useDevice() {
       : result
   })
   const sourceFormatAttempted = computed(() => formatAttempted[activeTab.value])
+  // A second drop or a source change also cancels reads in the same application.
+  // Independent useDevice() callers share the generation as well as the stores.
+  function startNewInput(): number {
+    const generation = ++workspaceDataGeneration
+    if (fileTimeline.indexing.value) {
+      fileTimeline.clearTimeline()
+      clearGnssData()
+      clearFlowConsole()
+      clearFlowData()
+    }
+    if (mcapPlayer.status.value === 'loading') mcapPlayer.reset()
+    if (
+      gnssRaw.status.value === 'loading' &&
+      globalDevice.value.type !== 'serial' &&
+      globalDevice.value.type !== 'network'
+    )
+      gnssRaw.reset()
+    fileInputLoading.value = false
+    return generation
+  }
+
   let fileDetectionRevision = 0
   let fileProbeBytes = new Uint8Array()
   const detectSelectedFile = async (
@@ -1762,9 +1702,9 @@ export function useDevice() {
     event.preventDefault()
     event.stopPropagation()
     isDragOver.value = false
-    const generation = workspaceDataGeneration
 
     if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+      const generation = startNewInput()
       const files = Array.from(event.dataTransfer.files)
       const mode = dataSourceSettings.file.format
       const inspected = await Promise.all(
@@ -1919,7 +1859,7 @@ export function useDevice() {
               break
             }
 
-            await handleTextFile(file)
+            await loadPlainText(file)
           } else {
             initFlowConsole(
               Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(
@@ -1950,37 +1890,6 @@ export function useDevice() {
         }
       }
     }
-  }
-
-  // 处理文本文件
-  const handleTextFile = (file: File): Promise<void> => {
-    const generation = workspaceDataGeneration
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader()
-
-      reader.onload = (e) => {
-        if (generation !== workspaceDataGeneration) return resolve()
-        try {
-          const content = e.target?.result as string
-
-          if (!loadTextIntoActiveWindows(content)) {
-            emitter.emit('file-imported', { type: 'text', data: content, filename: file.name })
-          }
-          resolve()
-        } catch (error) {
-          ElMessage({
-            message: t('data.textFileReadFailed', { name: file.name, error }),
-            type: 'error',
-            placement: 'bottom-right',
-            offset: 50,
-          })
-          reject(error)
-        }
-      }
-
-      reader.onerror = () => reject(new Error(t('data.fileReadFailed')))
-      reader.readAsText(file)
-    })
   }
 
   /**
@@ -2308,70 +2217,16 @@ export function useDevice() {
       return fileCmd
     }
 
-    // 如果有文件对象引用，直接使用它读取内容
-    if (selectedFile.value && selectedFilePath.value === fileCmd) {
-      fileTimeline.clearTimeline()
-      const reader = new FileReader()
-      reader.onload = (e) => {
+    const file = selectedFilePath.value === fileCmd ? selectedFile.value : undefined
+    if (file || window.ipcRenderer) {
+      void loadPlainText(file ?? fileCmd).catch((error) => {
         if (generation !== workspaceDataGeneration) return
-        const content = e.target?.result as string
-        try {
-          loadTextIntoActiveWindows(content)
-        } catch (error) {
-          ElMessage({
-            message: t('data.dataLoadFailed', { error }),
-            type: 'error',
-            placement: 'bottom-right',
-            offset: 50,
-          })
-        }
-      }
-
-      reader.onerror = () => {
-        if (generation !== workspaceDataGeneration) return
-        ElMessage({
-          message: t('data.fileReadError'),
-          type: 'error',
-          placement: 'bottom-right',
-          offset: 50,
-        })
-      }
-
-      reader.readAsText(selectedFile.value)
-    } else if (window.ipcRenderer) {
-      // 原生文件对话框只返回路径（没有浏览器 File 对象）：
-      // Electron 下按路径经主进程读全文，与拖放（带 File 对象）行为对齐。
-      fileTimeline.clearTimeline()
-      const chunks: string[] = []
-      void textFileStreamService
-        .read(fileCmd, {
-          onChunk: (chunk) => chunks.push(chunk),
-          onProgress: () => undefined,
-        })
-        .then(() => {
-          if (generation !== workspaceDataGeneration) return
-          try {
-            loadTextIntoActiveWindows(chunks.join(''))
-          } catch (error) {
-            ElMessage({
-              message: t('data.dataLoadFailed', { error }),
-              type: 'error',
-              placement: 'bottom-right',
-              offset: 50,
-            })
-          }
-        })
-        .catch((error) => {
-          if (generation !== workspaceDataGeneration) return
-          ElMessage({
-            message: t('data.dataLoadFailed', {
-              error: error instanceof Error ? error.message : String(error),
-            }),
-            type: 'error',
-            placement: 'bottom-right',
-            offset: 50,
-          })
-        })
+        ElMessage.error(
+          t('data.dataLoadFailed', {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
+      })
     } else {
       // 浏览器端没有文件对象时无法按路径读取，显示提示信息
       ElMessage({
@@ -2432,7 +2287,11 @@ export function useDevice() {
     const device = globalDevice.value
     const closing = closeCurrDevice()
     if (!clearWorkspace) {
-      if (device.type === 'file') fileTimeline.clearTimeline()
+      if (device.type === 'file') {
+        startNewInput()
+        clearMixedGnss()
+        fileTimeline.clearTimeline()
+      }
       void closing
         .then(() => {
           if (globalDevice.value === device) globalDevice.value = { connected: null }
@@ -2520,7 +2379,7 @@ export function useDevice() {
     loader: 'gnss' | 'text',
     targetAppId?: string,
   ): Promise<boolean> => {
-    const generation = workspaceDataGeneration
+    let generation = workspaceDataGeneration
     if (!window.ipcRenderer || !file.path) throw new Error(t('app.handoff.loadUnavailable'))
     const format = file.format
     if (format !== 'nmea-rtcm3' && !isTextFormat(format)) throw new Error('INVALID_HANDOFF_FORMAT')
@@ -2599,6 +2458,7 @@ export function useDevice() {
     }
 
     if (generation !== workspaceDataGeneration) return false
+    generation = startNewInput()
     await closeCurrDevice()
     if (generation !== workspaceDataGeneration) return false
     selectedFiles.value = []
@@ -2849,7 +2709,7 @@ export function useDevice() {
   let submittingInput = false
   const handleInputSubmit = async () => {
     if (submittingInput || fileInputLoading.value) return
-    const generation = workspaceDataGeneration
+    const generation = startNewInput()
     submittingInput = true
     try {
       await submitInput(generation)

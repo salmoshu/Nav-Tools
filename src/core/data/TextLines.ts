@@ -1,3 +1,20 @@
+export const MAX_FILE_LINE = 1024 * 1024
+
+/** Batch imports retain the full sample series, with a bound on any unfinished line. */
+export function fileRows(consume: (line: string) => void, onDropped: (count: number) => void) {
+  const lines = new TextLines(MAX_FILE_LINE)
+  return {
+    push(text: string) {
+      const before = lines.dropped
+      lines.push(text, consume)
+      if (lines.dropped !== before) onDropped(lines.dropped - before)
+    },
+    finish() {
+      lines.finish(consume)
+    },
+  }
+}
+
 /** CR, LF, and CRLF all terminate records. Never parse the suffix of an oversized record.
  * Call finish at a known EOF. Serial packet boundaries are not record boundaries. */
 export class TextLines {

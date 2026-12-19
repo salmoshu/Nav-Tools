@@ -1,7 +1,7 @@
 import { ref, shallowRef, computed } from 'vue'
 import type { Ref } from 'vue'
 import type { MixedFrame } from '@/core/data/MixedGnss'
-import { TextLines } from '@/core/data/TextLines'
+import { fileRows, MAX_FILE_LINE, TextLines } from '@/core/data/TextLines'
 import { validateNmeaChecksum } from '@/core/data/NmeaStreamParser'
 import { activeDataTransport } from '@/core/device/ActiveDataTransport'
 import { formatMessageContent } from '@/core/data/MessageFormat'
@@ -81,9 +81,11 @@ export interface ConsoleState {
   skippedLines: Ref<number>
   historyTruncated: Ref<boolean>
   addMessages: (rawData: string) => void
+  beginMessageFile: () => ReturnType<typeof fileRows>
   addRtcmMessages: (records: readonly RtcmConsoleMessage[]) => void
   beginFileReplayMessages: () => void
   addFileReplayData: (rawData: string) => void
+  appendFileReplayLine: (line: string, elapsed?: number) => void
   endFileReplayMessages: () => void
   setFileReplayElapsedResolver: (resolver: FileReplayElapsedResolver | null) => void
   clearMessages: () => void
@@ -130,7 +132,7 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
   const validRtcmCount = ref(0)
   const fileTimeline = timeline
   const hasFileReplayMessages = ref(false)
-  const fileReplayBuffer = new TextLines(1024 * 1024)
+  const fileReplayBuffer = new TextLines(MAX_FILE_LINE)
   const mixedMessages = ref(false)
   const skippedLines = ref(0)
   const historyTruncated = ref(false)
@@ -405,7 +407,7 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
     return fileReplayLastElapsed
   }
 
-  const appendFileReplayLine = (line: string) => {
+  const appendFileReplayLine = (line: string, elapsed?: number) => {
     if (line.trim() === '') return
     const timestamp = generateTimestamp()
     let dataType: ConsoleMessage['dataType'] = 'none'
@@ -445,7 +447,9 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
       isValid,
       key: generateKey(timestamp),
       fileElapsedMilliseconds:
-        fileReplayElapsedResolver?.(line, lineIndex) ?? resolveFileElapsedMilliseconds(line),
+        elapsed ??
+        fileReplayElapsedResolver?.(line, lineIndex) ??
+        resolveFileElapsedMilliseconds(line),
     })
   }
 
@@ -528,80 +532,84 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
   }
 
   // 批量导入文件数据
-  const addMessages = (rawData: string) => {
+  const beginMessageFile = () => {
     clearMessages()
     const baseTime = new Date()
     const baseTimestamp =
       baseTime.toLocaleTimeString() + '.' + baseTime.getMilliseconds().toString().padStart(3, '0')
-    const lines = rawData.split('\n')
+    let i = 0
+    return fileRows(
+      (line) => {
+        const row = i++
+        let cleanedLine = ''
 
-    // 批量添加消息
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]
-      let cleanedLine = ''
+        // 合并时间戳和消息前缀的正则表达式
+        const combined_reg =
+          /^(\d{2}:\d{2}:\d{2}\.\d+)?\s*(\[MSG ⬅️\]:\s+|\[STR ➡️\]:\s+|\[HEX ➡️\]:\s+)?/
+        const matchResult = line.match(combined_reg)
 
-      // 合并时间戳和消息前缀的正则表达式
-      const combined_reg =
-        /^(\d{2}:\d{2}:\d{2}\.\d+)?\s*(\[MSG ⬅️\]:\s+|\[STR ➡️\]:\s+|\[HEX ➡️\]:\s+)?/
-      const matchResult = line.match(combined_reg)
-
-      // 提取文件中记录的时间和消息前缀，如果没有则使用当前时间
-      let messageTimestamp
-      if (matchResult && matchResult[1]) {
-        // 使用文件中记录的时间 + 前缀
-        messageTimestamp =
-          matchResult[1] + ' ' + (matchResult[2] ? matchResult[2].trim().slice(0, -1) : '')
-      } else {
-        // 使用唯一的时间戳
-        messageTimestamp =
-          baseTimestamp +
-          '.' +
-          (baseTime.getMilliseconds() + i).toString().padStart(3, '0') +
-          ' ' +
-          (matchResult && matchResult[2] ? matchResult[2].trim().slice(0, -1) : '')
-      }
-
-      // 一次性移除时间戳和消息前缀
-      cleanedLine = line.replace(combined_reg, '').trim()
-
-      if (cleanedLine.trim() !== '') {
-        // 检测是否为JSON格式
-        let isValid = false
-        let dataType: 'json' | 'nmea' | 'regex' | 'csv' = 'json'
-
-        // 自动检测数据类型
-        if (dataFormat.value === 'regex') {
-          dataType = 'regex'
-          isValid = parseTextRecord(cleanedLine, 'regex', regexPattern.value).valid
-        } else if (dataFormat.value === 'csv') {
-          dataType = 'csv'
-          isValid = parseTextRecord(cleanedLine, 'csv').valid
-        } else if (cleanedLine.startsWith('$')) {
-          dataType = 'nmea'
-          isValid = validateNmeaMessage(cleanedLine)
-        } else if (cleanedLine.startsWith('{') && cleanedLine.endsWith('}')) {
-          dataType = 'json'
-          isValid = validateJsonMessage(cleanedLine)
+        // 提取文件中记录的时间和消息前缀，如果没有则使用当前时间
+        let messageTimestamp
+        if (matchResult && matchResult[1]) {
+          // 使用文件中记录的时间 + 前缀
+          messageTimestamp =
+            matchResult[1] + ' ' + (matchResult[2] ? matchResult[2].trim().slice(0, -1) : '')
         } else {
-          // 无法识别的格式，默认按JSON处理
-          dataType = 'json'
-          isValid = false
+          // 使用唯一的时间戳
+          messageTimestamp =
+            baseTimestamp +
+            '.' +
+            (baseTime.getMilliseconds() + row).toString().padStart(3, '0') +
+            ' ' +
+            (matchResult && matchResult[2] ? matchResult[2].trim().slice(0, -1) : '')
         }
 
-        const message: ConsoleMessage = {
-          timestamp: messageTimestamp,
-          raw: cleanedLine,
-          dataType,
-          isValid,
-          key: generateKey(messageTimestamp),
+        // 一次性移除时间戳和消息前缀
+        cleanedLine = line.replace(combined_reg, '').trim()
+
+        if (cleanedLine.trim() !== '') {
+          // 检测是否为JSON格式
+          let isValid = false
+          let dataType: 'json' | 'nmea' | 'regex' | 'csv' = 'json'
+
+          // 自动检测数据类型
+          if (dataFormat.value === 'regex') {
+            dataType = 'regex'
+            isValid = parseTextRecord(cleanedLine, 'regex', regexPattern.value).valid
+          } else if (dataFormat.value === 'csv') {
+            dataType = 'csv'
+            isValid = parseTextRecord(cleanedLine, 'csv').valid
+          } else if (cleanedLine.startsWith('$')) {
+            dataType = 'nmea'
+            isValid = validateNmeaMessage(cleanedLine)
+          } else if (cleanedLine.startsWith('{') && cleanedLine.endsWith('}')) {
+            dataType = 'json'
+            isValid = validateJsonMessage(cleanedLine)
+          } else {
+            // 无法识别的格式，默认按JSON处理
+            dataType = 'json'
+            isValid = false
+          }
+
+          const message: ConsoleMessage = {
+            timestamp: messageTimestamp,
+            raw: cleanedLine,
+            dataType,
+            isValid,
+            key: generateKey(messageTimestamp),
+          }
+
+          appendConsoleMessage(message)
         }
+      },
+      (count) => (skippedLines.value += count),
+    )
+  }
 
-        appendConsoleMessage(message)
-      }
-    }
-
-    // 限制消息数量
-    trimMessages(maxMessages * 2)
+  const addMessages = (rawData: string) => {
+    const file = beginMessageFile()
+    file.push(rawData)
+    file.finish()
   }
 
   const beginFileReplayMessages = () => {
@@ -791,9 +799,11 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
     skippedLines,
     historyTruncated,
     addMessages,
+    beginMessageFile,
     addRtcmMessages,
     beginFileReplayMessages,
     addFileReplayData,
+    appendFileReplayLine,
     endFileReplayMessages,
     setFileReplayElapsedResolver,
     clearMessages,

@@ -14,6 +14,7 @@ import {
   type ParsedTextRecord,
   type TextDataParser,
 } from '../data/TextRecordParser'
+import { MAX_FILE_LINE } from '../data/TextLines'
 import type { FileReplayCheckpoint } from './FilePlaybackService'
 
 function pad(value: number, length: number): string {
@@ -108,6 +109,8 @@ export interface TextTimelineBuildOptions {
   isCsv: boolean
   /** Optional RTKLIB release times at original UTF-8 byte offsets. */
   checkpoints?: readonly FileReplayCheckpoint[]
+  /** Message-only views need timestamps without retaining every parsed object. */
+  keepRecords?: boolean
 }
 
 export interface TextTimelineRecord {
@@ -125,15 +128,12 @@ export interface TextTimelineBuildResult {
 const CONSOLE_PREFIX_REGEX =
   /^(\d{2}:\d{2}:\d{2}\.\d+)?\s*(\[MSG ⬅️\]:\s+|\[STR ➡️\]:\s+|\[HEX ➡️\]:\s+)?/
 
-/**
- * 把文本内容构建成样本时钟时间轴：每个非空行一个历元。
- * 有效记录（能解析出字段的行）挂载到对应历元上供图表投影；表头行、垃圾行
- * 只占历元不产生记录，保证控制台投影与原始文件逐行对齐。
- */
-export function buildTextTimeline(
-  content: string,
+/** Build one epoch and one console entry for each complete, nonblank row.
+ * Keep only the unterminated suffix between reads, including across a split CRLF. */
+export function createTextTimelineBuilder(
   options: TextTimelineBuildOptions,
-): TextTimelineBuildResult {
+  onLine?: (line: string, elapsed: number) => void,
+) {
   const interval = options.sampleIntervalMs > 0 ? options.sampleIntervalMs : 20
   const store = new TextEpochStore()
   const records: TextTimelineRecord[] = []
@@ -141,28 +141,43 @@ export function buildTextTimeline(
   const encoder = checkpoints.length ? new TextEncoder() : undefined
   let checkpointIndex = 0
   let bytePosition = 0
-
   let csvKeys: string[] | undefined
   let csvHeaderProbePending = options.isCsv
   let firstTimeSeconds: number | null = null
   let lastElapsed = 0
+  let tail = ''
+  let pendingCR = false
+  let skipping = false
+  let dropped = 0
 
-  for (const [line, rawLine] of content.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/g)) {
-    if (!line) break
+  function append(part: string) {
+    if (skipping || tail.length + part.length > MAX_FILE_LINE) {
+      if (encoder) bytePosition += encoder.encode(tail).length + encoder.encode(part).length
+      if (!skipping) dropped++
+      tail = ''
+      skipping = true
+    } else tail += part
+  }
+
+  function complete(terminatorBytes: number) {
+    const rawLine = tail
+    tail = ''
+    if (encoder) bytePosition += encoder.encode(rawLine).length + terminatorBytes
+    if (skipping) {
+      skipping = false
+      return
+    }
+    if (!rawLine.trim()) return
     let taggedTime: number | undefined
     if (encoder) {
-      bytePosition += encoder.encode(line).byteLength
       while (
         checkpointIndex < checkpoints.length - 1 &&
         checkpoints[checkpointIndex].position < bytePosition
-      ) {
+      )
         checkpointIndex++
-      }
       taggedTime = checkpoints[checkpointIndex].tick
     }
-    if (rawLine.trim() === '') continue
     const cleanedLine = rawLine.replace(CONSOLE_PREFIX_REGEX, '').trim()
-
     if (csvHeaderProbePending) {
       csvHeaderProbePending = false
       const cells = splitCsvLine(cleanedLine)
@@ -170,17 +185,14 @@ export function buildTextTimeline(
         csvKeys = csvHeaderKeys(cells)
         lastElapsed = taggedTime ?? lastElapsed
         store.append(lastElapsed)
-        continue
+        onLine?.(rawLine, lastElapsed)
+        return
       }
     }
-
     const parsed =
-      options.parser === 'csv'
-        ? csvKeys
-          ? parseCsvRecordWithKeys(cleanedLine, csvKeys)
-          : parseTextRecord(cleanedLine, 'csv')
+      options.parser === 'csv' && csvKeys
+        ? parseCsvRecordWithKeys(cleanedLine, csvKeys)
         : parseTextRecord(cleanedLine, options.parser, options.regexPattern)
-
     let elapsed = taggedTime ?? (store.length === 0 ? 0 : lastElapsed + interval)
     if (parsed.valid && parsed.record) {
       const time = parsed.record.time
@@ -188,13 +200,55 @@ export function buildTextTimeline(
         if (firstTimeSeconds === null) firstTimeSeconds = time
         elapsed = Math.max(lastElapsed, (time - firstTimeSeconds) * 1000)
       }
-      const epochIndex = store.append(elapsed)
-      records.push({ epochIndex, record: parsed.record })
-    } else {
-      store.append(elapsed)
+      if (options.keepRecords !== false)
+        records.push({ epochIndex: store.length, record: parsed.record })
     }
-    lastElapsed = elapsed
+    const epochIndex = store.append(elapsed)
+    lastElapsed = store.getElapsedTime(epochIndex)
+    onLine?.(rawLine, lastElapsed)
   }
 
-  return { store, records }
+  function push(chunk: string) {
+    if (!chunk.length) return
+    let from = 0
+    // A CR at a chunk boundary can be half of CRLF. Wait for the next byte
+    // before looking up the checkpoint at the end of this record.
+    if (pendingCR) {
+      pendingCR = false
+      if (chunk[0] === '\n') from++
+      complete(1 + from)
+    }
+    const newline = /\r\n?|\n/g
+    newline.lastIndex = from
+    for (let match = newline.exec(chunk); match; match = newline.exec(chunk)) {
+      append(chunk.slice(from, match.index))
+      from = newline.lastIndex
+      if (match[0] === '\r' && from === chunk.length) pendingCR = true
+      else complete(match[0].length)
+    }
+    append(chunk.slice(from))
+  }
+
+  function finish(): TextTimelineBuildResult {
+    complete(pendingCR ? 1 : 0)
+    pendingCR = false
+    return { store, records }
+  }
+
+  return {
+    push,
+    finish,
+    get dropped() {
+      return dropped
+    },
+  }
+}
+
+export function buildTextTimeline(
+  content: string,
+  options: TextTimelineBuildOptions,
+): TextTimelineBuildResult {
+  const builder = createTextTimelineBuilder(options)
+  builder.push(content)
+  return builder.finish()
 }

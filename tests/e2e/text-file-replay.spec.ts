@@ -71,3 +71,70 @@ for (const tagged of [false, true]) {
     await expect(messages.last()).toContainText('2.0,30')
   })
 }
+
+test('a second drop stops a pending browser read and only shows the new CSV rows', async ({
+  page,
+}) => {
+  await page.addInitScript((app) => {
+    localStorage.setItem('nav-tools:locale', 'en-US')
+    localStorage.setItem('nav-tools:custom-applications', JSON.stringify([app]))
+    localStorage.setItem('nav-tools:selected-application', app.id)
+  }, TEXT_APP)
+  await page.goto(`/#app/${TEXT_APP.id}`)
+  await expect(page.locator('.layout-component')).toHaveCount(TEXT_APP.windowIds.length)
+  const result = await page.evaluate(async () => {
+    const path = '/src/hooks/useDevice.ts'
+    const flowPath = '/src/composables/flow/useFlow.ts'
+    const managerPath = '/src/composables/useDataSourceManager.ts'
+    const { useDevice } = await import(/* @vite-ignore */ path)
+    const { useFlow } = await import(/* @vite-ignore */ flowPath)
+    const { useDataSourceManager } = await import(/* @vite-ignore */ managerPath)
+    useDataSourceManager().settings.file.format = 'csv'
+    const drop = (name: string, text: string) => {
+      const transfer = new DataTransfer()
+      transfer.items.add(new File([text], name, { type: 'text/csv' }))
+      return useDevice().handleDrop(new DragEvent('drop', { dataTransfer: transfer }))
+    }
+    let resume!: () => void, started!: () => void
+    const pause = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    const waiting = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const original = File.prototype.slice
+    let reads = 0
+    File.prototype.slice = function (start, end, type) {
+      const blob = original.call(this, start, end, type)
+      if (this.name === 'old.csv' && (start ?? 0) > 0) {
+        reads++
+        const get = blob.arrayBuffer.bind(blob)
+        blob.arrayBuffer = async () => {
+          started()
+          await pause
+          return get()
+        }
+      }
+      return blob
+    }
+    try {
+      const old = drop('old.csv', 'time,value\r\n0,1\n' + ' '.repeat(300000) + '\n1,9')
+      await waiting
+      await drop('new.csv', 'time,value\r\n0,20\r\n1,30')
+      resume()
+      await old
+      return {
+        reads,
+        values: [...useFlow().flowData.value.value],
+        path: useDevice().globalDevice.value.path,
+      }
+    } finally {
+      resume()
+      File.prototype.slice = original
+    }
+  })
+  expect(result).toEqual({ reads: 1, values: [20, 30], path: 'new.csv' })
+  const messages = page.locator('.message-content')
+  await expect(messages).toHaveCount(3)
+  await expect(messages.last()).toContainText('1,30')
+})
