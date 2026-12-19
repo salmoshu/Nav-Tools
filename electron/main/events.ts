@@ -279,11 +279,14 @@ const eventsMap = {
   'console-to-node': consoleToNode,
   'search-serial-ports': searchSerialPorts,
   'open-serial-port': openSerialPort,
+  'serial-connect-cancel': (event: IpcMainInvokeEvent, token: string) =>
+    primary.cancel(event.sender, 'serial', token),
   'close-serial-port': closeSerialPort,
   'serial-data-format': changeSerialDataFormat,
   'open-network-connection': openNetworkConnection,
   'close-network-connection': closeNetworkConnection,
-  'network-connect-cancel': cancelNetworkConnect,
+  'network-connect-cancel': (event: IpcMainInvokeEvent, token: string) =>
+    primary.cancel(event.sender, 'network', token),
   'camera-stream-sessions': () => cameraStreamServiceRef?.listActive() ?? [],
   'camera-command-send': sendCameraCommand,
   'camera-calibration-read-params': readCameraParams,
@@ -304,21 +307,32 @@ function searchSerialPorts() {
   return serialService.listPorts()
 }
 
-function openSerialPort(event: IpcMainInvokeEvent, options: SerialPortOptions, format = 'ascii') {
-  return primary.open(event.sender, 'serial', options.path, (session) => {
-    serialService.setDataFormat(format)
-    return serialService.open(options, {
-      onData: (data) => {
-        if (primary.current === session)
-          session.owner.send('serial-data-to-renderer', data, session.connectionId)
-      },
-      onDisconnected: (path) => {
-        if (primary.current !== session) return
-        primary.disconnected(session)
-        session.owner.send('serial-disconnected', { path, connectionId: session.connectionId })
-      },
-    })
-  })
+function openSerialPort(
+  event: IpcMainInvokeEvent,
+  options: SerialPortOptions,
+  format = 'ascii',
+  openToken?: string,
+) {
+  return primary.open(
+    event.sender,
+    'serial',
+    options.path,
+    (session) => {
+      serialService.setDataFormat(format)
+      return serialService.open(options, {
+        onData: (data) => {
+          if (primary.current === session)
+            session.owner.send('serial-data-to-renderer', data, session.connectionId)
+        },
+        onDisconnected: (path) => {
+          if (primary.current !== session) return
+          primary.disconnected(session)
+          session.owner.send('serial-disconnected', { path, connectionId: session.connectionId })
+        },
+      })
+    },
+    openToken,
+  )
 }
 
 async function closeSerialPort(
@@ -376,18 +390,6 @@ function openNetworkConnection(
     },
     openToken,
   )
-}
-
-async function cancelNetworkConnect(event: IpcMainInvokeEvent, openToken: string) {
-  const session = primary.current
-  // The TCP handshake may have completed while its invoke result was still in flight.
-  if (
-    openToken &&
-    session?.transport === 'network' &&
-    session.owner.id === event.sender.id &&
-    session.openToken === openToken
-  )
-    await primary.close(session)
 }
 
 async function closeNetworkConnection(event: IpcMainInvokeEvent, connectionId: number) {

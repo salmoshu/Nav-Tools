@@ -863,6 +863,7 @@ ipcMain.handle('data-injection-clear-target', eventsMap['data-injection-clear-ta
 ipcMain.handle('open-network-connection', eventsMap['open-network-connection'])
 ipcMain.handle('close-network-connection', eventsMap['close-network-connection'])
 ipcMain.handle('network-connect-cancel', eventsMap['network-connect-cancel'])
+ipcMain.handle('serial-connect-cancel', eventsMap['serial-connect-cancel'])
 ipcMain.handle('camera-stream-sessions', eventsMap['camera-stream-sessions'])
 ipcMain.handle('camera-stream-stop-session', (_event, ownerWindowId) => {
   if (!Number.isInteger(ownerWindowId)) return false

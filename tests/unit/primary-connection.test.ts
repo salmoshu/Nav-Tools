@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SerialPortMock } from 'serialport'
 import { eventsMap as ipc, logRecordingService } from '../../electron/main/events'
+import { PrimaryConnection } from '../../electron/main/services/PrimaryConnection'
 import { extractSerialPortPath } from '@/core/serial/SerialService'
 
 const ports = vi.hoisted(() => new Map<string, import('serialport').SerialPortMock>())
@@ -124,6 +125,48 @@ describe('primary connection isolation', () => {
     await expect(send(a, connectionId)).rejects.toThrow()
     await close(b, next.connectionId, 'COM8')
   })
+  it('cancels only the matching serial handshake including an acknowledgement in transit', async () => {
+    const session = await ipc['open-serial-port'](a as never, options('COM3'), 'ascii', 'first')
+    await ipc['serial-connect-cancel'](b as never, 'first')
+    await ipc['serial-connect-cancel'](a as never, 'previous')
+    await ipc['network-connect-cancel'](a as never, 'first')
+    await send(a, session.connectionId)
+    await ipc['serial-connect-cancel'](a as never, 'first')
+    expect(ports.get('COM3')!.isOpen).toBe(false)
+    const late = ipc['open-serial-port'](a as never, options('COM8'), 'ascii', 'second')
+    const rejected = expect(late).rejects.toThrow(/取消/)
+    await ipc['serial-connect-cancel'](a as never, 'second')
+    await rejected
+    await vi.waitFor(() => expect(ports.get('COM8')!.isOpen).toBe(false))
+  })
+
+  it.each(['cancel', 'reload'])(
+    'does not open a queued device after %s while a previous close drains',
+    async (action) => {
+      let finish!: () => void
+      const primary = new PrimaryConnection(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve
+          }),
+        vi.fn(),
+      )
+      const open = vi.fn(async () => {})
+      await primary.open(a.sender as never, 'serial', 'COM3', open, 'one')
+      const closing = primary.close(primary.current!)
+      const queued = primary.open(b.sender as never, 'network', 'tcp', open, 'two')
+      const rejected = expect(queued).rejects.toThrow(/取消/)
+      if (action === 'cancel') await primary.cancel(b.sender as never, 'network', 'two')
+      else b.sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+      await rejected
+      finish()
+      await closing
+      expect(primary.current).toBeUndefined()
+      expect(b.sender.listenerCount('did-start-navigation')).toBe(0)
+      expect(open).toHaveBeenCalledTimes(1)
+    },
+  )
+
   it('cleans up a destroyed owner, including a connection still opening', async () => {
     const opening = open(a, 'COM3')
     a.sender.isDestroyed.mockReturnValue(true)

@@ -36,6 +36,7 @@ export function extractSerialPortPath(label: string): string {
 export class SerialService {
   readonly inbox = new ConnectionInbox()
   private connectionId?: number
+  private opening?: string
   private currentPath?: string
 
   public constructor(private readonly ipc: IpcTransport) {}
@@ -48,24 +49,42 @@ export class SerialService {
   }
 
   public async open(options: SerialPortOptions, format = 'ascii'): Promise<number> {
+    const token = crypto.randomUUID()
+    this.opening = token
     this.inbox.begin()
     try {
       const result = await this.ipc.invoke<{ connectionId: number }>(
         'open-serial-port',
         options,
         format,
+        token,
       )
-      this.connectionId = requireConnectionId(result)
+      const id = requireConnectionId(result)
+      if (this.opening !== token) {
+        await this.ipc.invoke('close-serial-port', options, id)
+        throw new Error('串口连接已取消')
+      }
+      this.connectionId = id
       this.currentPath = options.path
       return this.connectionId
     } catch (error) {
-      this.inbox.reset()
+      if (this.opening === token) this.inbox.reset()
       throw error
+    } finally {
+      if (this.opening === token) this.opening = undefined
     }
   }
 
   public async close(options: SerialPortOptions): Promise<void> {
+    if (this.opening) {
+      const token = this.opening
+      this.opening = undefined
+      this.inbox.reset()
+      await this.ipc.invoke('serial-connect-cancel', token)
+      return
+    }
     const id = this.connectionId
+    if (id === undefined) return
     await this.ipc.invoke<void>('close-serial-port', options, id)
     if (this.connectionId === id) {
       this.connectionId = undefined

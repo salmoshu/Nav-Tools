@@ -34,6 +34,7 @@ export const invokeChannels = [
   'open-serial-port',
   'read-file-utf8',
   'search-serial-ports',
+  'serial-connect-cancel',
   'send-data-chunk',
   'set-component-window-icon',
   'terminal-capabilities',

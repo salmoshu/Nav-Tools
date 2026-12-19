@@ -31,6 +31,37 @@ describe('SerialService', () => {
     expect(ipc.invoke).toHaveBeenCalledWith('search-serial-ports')
   })
 
+  it('targets only the pending serial request and releases its late acknowledgement by id', async () => {
+    const ipc = new MockIpc()
+    const service = new SerialService(ipc)
+    const options = {
+      path: 'COM3',
+      baudRate: 115200,
+      dataBits: 8,
+      stopBits: 1,
+      parity: 'none',
+    } as const
+    let ack!: (result: never) => void
+    ipc.invoke.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          ack = resolve
+        }),
+    )
+    const pending = service.open(options)
+    const token = ipc.invoke.mock.calls[0][3]
+    expect(token).toEqual(expect.any(String))
+    await service.close(options)
+    expect(ipc.invoke).toHaveBeenLastCalledWith('serial-connect-cancel', token)
+    ipc.invoke.mockResolvedValueOnce({ connectionId: 42 } as never)
+    expect(await service.open(options)).toBe(42)
+    ack({ connectionId: 41 } as never)
+    await expect(pending).rejects.toThrow(/取消/)
+    expect(ipc.invoke).toHaveBeenLastCalledWith('close-serial-port', options, 41)
+    await service.close(options)
+    expect(ipc.invoke).toHaveBeenLastCalledWith('close-serial-port', options, 42)
+  })
+
   it('delivers serial data through a removable subscription', () => {
     const ipc = new MockIpc()
     const listener = vi.fn()

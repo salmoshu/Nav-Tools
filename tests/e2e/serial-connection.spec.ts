@@ -8,20 +8,33 @@ for (const pending of [false, true]) {
       const trace: string[] = []
       let serialOpen = false
       let tcpOpen = false
-      let releaseOpen: (() => void) | undefined
+      let request: string | undefined
+      let cancelOpen: ((error: Error) => void) | undefined
       Reflect.set(window, '__sourceTrace', trace)
-      Reflect.set(window, '__releaseSerialOpen', () => releaseOpen?.())
       Reflect.set(window, 'ipcRenderer', {
         on() {},
         off() {},
         send() {},
-        async invoke(channel: string, options: { path?: string }) {
+        async invoke(
+          channel: string,
+          options: { path?: string } | string,
+          _format: string,
+          token: string,
+        ) {
+          if (channel === 'serial-connect-cancel') {
+            if (!request || options !== request) throw new Error('Wrong serial request')
+            trace.push('cancel:COM17')
+            cancelOpen?.(new Error('Cancelled'))
+            return
+          }
+          if (typeof options === 'string') return
           if (channel === 'open-serial-port') {
             trace.push(`open:${options.path}`)
             if (serialOpen || tcpOpen) throw new Error('Port already open')
             if (holdOpen) {
               holdOpen = false
-              await new Promise<void>((resolve) => (releaseOpen = resolve))
+              request = token
+              await new Promise<void>((_resolve, reject) => (cancelOpen = reject))
             }
             serialOpen = true
             return { connectionId: 1 }
@@ -76,12 +89,7 @@ for (const pending of [false, true]) {
       device.networkPort.value = '9001'
       Reflect.set(window, '__switchSource', device.handleInputSubmit())
     })
-    if (pending) {
-      expect(await page.evaluate(() => Reflect.get(window, '__sourceTrace'))).toEqual([
-        'open:COM17',
-      ])
-      await page.evaluate(() => Reflect.get(window, '__releaseSerialOpen')())
-    }
+    // The native open deliberately never succeeds. A source switch has to cancel it.
     await page.evaluate(() => Reflect.get(window, '__switchSource'))
     await expect.poll(state).toMatchObject({ type: 'network', connected: true })
     await page.evaluate(async () => {
@@ -93,7 +101,7 @@ for (const pending of [false, true]) {
     await expect.poll(state).toMatchObject({ type: 'serial', connected: true })
     expect(await page.evaluate(() => Reflect.get(window, '__sourceTrace'))).toEqual([
       'open:COM17',
-      'close:COM17',
+      pending ? 'cancel:COM17' : 'close:COM17',
       'open:TCP',
       'close:TCP',
       'open:COM17',

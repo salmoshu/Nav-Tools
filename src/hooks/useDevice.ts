@@ -304,7 +304,6 @@ const globalDevice = ref<{
 }>({ connected: null })
 const fileInputLoading = ref(false)
 let workspaceDataGeneration = 0
-let pendingSerialOpen: Promise<number> | undefined
 let pendingDeviceClose: Promise<void> | undefined
 let serialOpenAttempt = 0
 
@@ -2250,7 +2249,6 @@ export function useDevice() {
         const attempt = ++serialOpenAttempt
         globalDevice.value.connecting = true
         const opening = serialService.open(options, flowDisplayFormat.value)
-        pendingSerialOpen = opening
         void opening
           .then((connectionId) => {
             if (attempt !== serialOpenAttempt || globalDevice.value !== device) return
@@ -2271,9 +2269,6 @@ export function useDevice() {
               placement: 'bottom-right',
               offset: 50,
             })
-          })
-          .finally(() => {
-            if (pendingSerialOpen === opening) pendingSerialOpen = undefined
           })
       } else if (globalDevice.value.type === 'network') {
         openNetworkDevice()
@@ -2336,11 +2331,8 @@ export function useDevice() {
       const options = currentSerialOptions()
       if (!options) return Promise.resolve()
       ++serialOpenAttempt
-      // The port can still be opening when a switch is requested. A close
-      // issued before that completes may do nothing and leave the handle open.
-      closing = pendingSerialOpen
-        ? pendingSerialOpen.catch(() => undefined).then(() => serialService.close(options))
-        : serialService.close(options)
+      // The owner token is available even when the driver has not returned a handle.
+      closing = serialService.close(options)
     } else if (device.type === 'network') {
       cancelNetworkReconnect()
       networkOpenAttempt++
