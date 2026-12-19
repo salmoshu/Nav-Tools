@@ -1,5 +1,19 @@
 # Nav-Tools 更新日志
 
+## v1.9.9
+
+- 串口和网络连接按窗口及连接编号隔离。旧窗口或重连前的请求无法操作新连接。串口循环发送等待写入完成，失败时停止。
+- 录制保留接收到的原始字节，带时间标签的日志按接收时刻回放。GNSS 支持混合 NMEA 与 RTCM3 的分流、逐帧回放和拆分导出，有可靠日期时可转换 RINEX 观测文件。
+- 统一 GNSS 定位有效性、跨日时间、椭球高与 ENU 计算。固定率和偏差统计使用完整有效历元。改进多条参考轨迹与 Moving Base 双天线对比，失去定位时隐藏地图上的当前位置。
+- 长日志和大型 RTCM3、MCAP 文件分块读取，GNSS 曲线更新只处理受影响的区段。修复 JSON、CSV 分包产生重复曲线点，以及连续 HEX 收流时消息不刷新的问题。
+- 独立面板仅接收所属窗口的数据，退出时等待日志落盘和连接关闭。SSH 凭据按目标绑定，升级后旧版未绑定的密码需要重新输入。
+
+- Serial and network sessions are isolated by window and connection ID. Stale requests cannot operate on a new connection. Serial loop send waits for each write and stops on failure.
+- Recording preserves incoming bytes. Tagged logs replay at their receive times. GNSS can separate, replay frame by frame, and export mixed NMEA and RTCM3, and can convert RINEX observations when the source date is reliable.
+- GNSS uses consistent fix validation, day rollover, ellipsoidal heights, and ENU coordinates. Fix rates and deviation statistics include all valid epochs. Multi-reference tracks and Moving Base comparisons have been refined, and the map hides the current marker when position is lost.
+- Large text, RTCM3, and MCAP files are read in chunks, and GNSS charts update the affected history blocks. Fixed duplicate JSON/CSV samples across chunk boundaries and delayed HEX display under continuous input.
+- Detached panels receive data from their own window. The app waits for recordings and connections to close on exit. SSH credentials are bound to their target, so legacy unbound passwords must be entered again after upgrading.
+
 ## v1.9.8
 
 - 精简重复的消息提醒：组件全屏与纯净模式、串口/网络连接成功、播放与文件加载、参考轨迹加载、图表清空及状态项增删不再弹出成功提示；左下角连接开关和组件内容直接显示状态。错误、异常断线及导出、保存、复制等操作结果提醒保留。
