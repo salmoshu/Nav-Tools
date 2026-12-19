@@ -1,5 +1,7 @@
 # Nav-Tools 用户手册
 
+当前源码的串口独占、原始字节录制、`.tag` 回放、混合 NMEA 与 RTCM3 分流、RINEX 导出以及统计口径，见[采集与回归测试](采集与回归测试.md)。下方旧版手册保留原有操作示例。
+
 适用版本：Nav-Tools 1.8.5（Windows）
 
 安装包：[Nav-Tools-Windows-1.8.5-Setup.exe](../../../04-GNSS/中科院北斗所/2.1-测试软件-基础功能测试程序开发/Nav-Tools-Windows-1.8.5-Setup.exe)

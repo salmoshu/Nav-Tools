@@ -152,11 +152,21 @@ are persisted, so you configure a connection once.
 | **UDP** | Host and port |
 | **Camera RTSP** | RTSP URL, e.g. `rtsp://192.168.3.14:8554/rgbstream` |
 
+Only one workspace window holds the primary serial or network connection at
+a time. Disconnect it in that window before connecting from another. A loop
+sender waits for the preceding write and stops on failure or disconnection.
+
+Start recording after connecting to a live source. The log contains the
+original incoming bytes, including binary messages. ASCII and HEX are display
+choices. Keep the accompanying `.tag` file for receive-time playback. The
+Messages panel provides a separate text export.
+
 **Parsers**
 
 | Parser | Use for |
 |---|---|
 | `Raw` | Undifferentiated byte/text streams |
+| `NMEA + RTCM3` | Verified interleaved NMEA and RTCM3 frames from a live connection or a mixed file |
 | `JSON` | Structured JSON messages |
 | `NMEA` | GNSS NMEA-0183 sentences; when selected, file content is parsed as NMEA regardless of whether the file ends in `.log`, `.txt`, `.pos` or another suffix |
 | `RTKLIB POS` | Open-GNSS/RTKLIB text solutions; reads header-described LLH, ECEF XYZ and ENU layouts, including calendar-time and GPS-week/time-of-week rows |
@@ -221,6 +231,14 @@ ephemeris-update anomaly investigation.
 1. Add the **GNSS-Raw** application (it ships with six panels).
 2. Load data via `Input → File` (select or paste the path) or simply drop the
    file(s) onto the main window:
+   - **NMEA + RTCM3** supports `.nmea&rtcm` captures. Use the mixed-message
+     toolbar button to inspect checksum failures, unknown offsets and message
+     counts. Export either protocol to retain the original bytes of verified
+     frames in arrival order. The original file retains all bytes. For a live
+     source, record first and reopen the file to export it.
+     RINEX observations require suitable RTCM observations and a reliable
+     date from RMC or ZDA. Check the receiver configuration to identify the
+     station before comparing a receiver fix with a computed solution.
    - **RTCM3** — one capture at a time (`.rtcm3/.rtcm/.rtc/.rt3`); files without
      an extension are sniffed for RTCM3 framing, so raw capture dumps work too.
    - **RINEX** — observation and navigation files (`.rnx/.obs/.nav/.glo/...`,
@@ -330,7 +348,11 @@ can keep waiting or retry without it.
 
 - New connections try password authentication first.
 - Enable **securely remember password/passphrase** to store credentials
-  encrypted in the OS secure store.
+  encrypted in the OS secure store. Changing the host, port, username or
+  authentication method requires fresh credentials. Enter the jump host
+  secret separately for each connection. Legacy entries without a verified
+  destination require re-entry. Saving is disabled when the OS cannot
+  protect the secret.
 - The host key fingerprint is confirmed and recorded on first connect; if the
   fingerprint changes later, the connection is blocked.
 - Nav-Tools reads `Host`, `HostName`, `User`, `Port`, `IdentityFile` and
