@@ -16,13 +16,13 @@
     <ToolBar
       v-if="toolbarRendered"
       v-show="!settingsOpen"
-      @positionChange="handleToolbarPositionChange"
+      @position-change="handleToolbarPositionChange"
     />
 
     <StatusBar
       v-if="statusbarRendered"
       v-show="!settingsOpen"
-      @positionChange="handleStatusbarPositionChange"
+      @position-change="handleStatusbarPositionChange"
     />
 
     <div
@@ -48,24 +48,24 @@
         >
           <grid-item
             v-for="item in layoutDraggableList"
+            :key="item.i"
             :drag-allow-from="'.card-header, .pure-content-card'"
             :drag-ignore-from="'.card-content *, .pure-content-actions, .vgl-item__resizer, a, button'"
-            :key="item.i"
             :x="item.x"
             :y="item.y"
             :w="item.w"
             :h="item.h"
             :i="item.i"
-            :minW="item.minW || 4"
-            :minH="item.minH || DEFAULT_PANEL_MIN_HEIGHT_ROWS"
-            :maxW="item.maxW || 12"
-            :maxH="item.maxH || 12"
+            :min-w="item.minW || 4"
+            :min-h="item.minH || DEFAULT_PANEL_MIN_HEIGHT_ROWS"
+            :max-w="item.maxW || 12"
+            :max-h="item.maxH || 12"
             :class="{ 'pure-content-grid-item': pureContentItems.includes(item.i) }"
             @resize="resizeEvent"
             @resized="resizedEvent"
             @moved="movedEvent"
           >
-            <div class="layout-component" :id="`grid-item-${item.i}`">
+            <div :id="`grid-item-${item.i}`" class="layout-component">
               <el-card
                 class="box-card"
                 shadow="never"
@@ -116,19 +116,19 @@
                       />
                       <el-button
                         type="text"
-                        @click="toggleCardFullScreen(item.i)"
                         class="fullscreen-btn"
                         :title="t('app.dashboard.fullscreen')"
                         :aria-label="t('app.dashboard.fullscreen')"
+                        @click="toggleCardFullScreen(item.i)"
                       >
                         <el-icon><FullScreen /></el-icon>
                       </el-button>
                       <el-button
                         type="text"
-                        @click="handleRemoveItem(item)"
                         class="remove-btn"
                         :title="t('app.dashboard.removeCard')"
                         :aria-label="t('app.dashboard.removeCard')"
+                        @click="handleRemoveItem(item)"
                       >
                         <el-icon><Close /></el-icon>
                       </el-button>
@@ -164,7 +164,7 @@
                   <GnssSolverScope v-if="isSolverWorkspace"
                     ><component :is="item.component"
                   /></GnssSolverScope>
-                  <component v-else :is="item.component" />
+                  <component :is="item.component" v-else />
                 </div>
               </el-card>
             </div>

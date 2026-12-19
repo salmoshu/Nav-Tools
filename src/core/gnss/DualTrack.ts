@@ -1,5 +1,5 @@
 import {createLocalFrame} from './LocalFrame'
-import { MS_PER_DAY, NmeaCalendar, ggaFix, nmeaClockMs, nmeaCoordinates, nmeaDateMs, nmeaNumber, rmcModeToQuality, rtkQualityToGnssQuality } from './NmeaFix'
+import { MS_PER_DAY, NmeaCalendar, ggaFix, nmeaClockMs, nmeaCoordinates, nmeaDateMs, zdaDateMs, nmeaNumber, rmcModeToQuality, rtkQualityToGnssQuality } from './NmeaFix'
 import { NmeaStreamParser, validateNmeaChecksum } from '@/core/data/NmeaStreamParser'
 import { detectGnssTextParser, type GnssTextParser } from '@/core/data/GnssTextFormat'
 import { RtkSolutionParser, rtkSolutionUtcTimeMs } from '@/core/gnsslib/RtkSolution'
@@ -139,12 +139,14 @@ function parseNmeaTrack(text: string): TrackEpoch[] {
   let previousGga = false
   let dated = false
   for (const sentence of new NmeaStreamParser().push(text)) {
-    if (!/^\$[A-Z0-9]{2}(GGA|RMC),/.test(sentence) || !validateNmeaChecksum(sentence)) continue
+    if (!/^\$[A-Z0-9]{2}(GGA|RMC|ZDA),/.test(sentence) || !validateNmeaChecksum(sentence)) continue
     const fields = sentence.slice(0,sentence.indexOf('*')).split(',')
     const clock = nmeaClockMs(fields[1])
     if (clock === null) continue
     const isGga = fields[0].endsWith('GGA')
-    const day = isGga ? null : nmeaDateMs(fields[9])
+    const isZda=fields[0].endsWith('ZDA')
+    const day = isGga ? null : isZda?zdaDateMs(fields):nmeaDateMs(fields[9])
+    if(isZda&&day===null)continue
     const { timeMs } = calendar.advance(clock,day)
     if (day !== null && !dated) {
       // An RMC can arrive after one or more GGA packets, including across midnight.
@@ -157,6 +159,7 @@ function parseNmeaTrack(text: string): TrackEpoch[] {
       }
       dated = true
     }
+    if(isZda)continue
     const fix = isGga ? ggaFix(fields) : null
     const coords = isGga ? fix?.coords : nmeaCoordinates(fields,3)
     const quality = fix?.quality ?? rmcModeToQuality(fields[2],fields[12])

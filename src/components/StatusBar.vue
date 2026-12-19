@@ -18,7 +18,7 @@
           </small>
         </span>
       </div>
-      <el-button type="text" @click="showStatusBar = false" class="remove-btn" :title="t('app.statusbar.removeCard')">
+      <el-button type="text" class="remove-btn" :title="t('app.statusbar.removeCard')" @click="showStatusBar = false">
         <el-icon><Close /></el-icon>
       </el-button>
     </div>
@@ -82,9 +82,9 @@
                   <el-button
                     type="text"
                     size="small"
-                    @click="deleteCustomStatus(element[0])"
-                  :title="t('app.statusbar.delete')"
+                    :title="t('app.statusbar.delete')"
                   class="delete-status-btn"
+                  @click="deleteCustomStatus(element[0])"
                   >
                     <el-icon><Delete /></el-icon>
                   </el-button>
@@ -105,13 +105,13 @@
             <strong>Add metric</strong>
             <small>Custom computed value</small>
           </span>
-          <el-button type="primary" size="small" @click="showAddDialog = true" class="add-btn">
+          <el-button type="primary" size="small" class="add-btn" @click="showAddDialog = true">
             <el-icon><Plus /></el-icon>
           </el-button>
         </div>
       </div>
     </div>
-    <div class="statusbar-dock-zones" v-if="isDragging && activeDockZone">
+    <div v-if="isDragging && activeDockZone" class="statusbar-dock-zones">
       <div
         :class="['dock-zone', `dock-zone-${activeDockZone}`]"
         :style="getDockZoneStyle(activeDockZone)"
@@ -128,9 +128,9 @@
     align-center
     :close-on-click-modal="true"
     :close-on-press-escape="true"
+    :title="isEditMode ? t('app.statusbar.editCustom') : t('app.statusbar.addCustom')"
     @opened="createCodeEditor1"
     @close="resetDialog"
-    :title="isEditMode ? t('app.statusbar.editCustom') : t('app.statusbar.addCustom')"
   >
     <template #header>
       <AppDialogTitle

@@ -13,8 +13,8 @@
       <el-button size="small" :disabled="!hasBlocked" @click="jumpBlocked(1)">
         {{ t('lidar.plot.nextBlocked') }}&nbsp;<el-icon><DArrowRight /></el-icon>
       </el-button>
-      <span class="plot-hint" v-if="empty">{{ t('lidar.plot.empty') }}</span>
-      <span class="plot-hint" v-else>{{ t('lidar.plot.clickToSeek') }}</span>
+      <span v-if="empty" class="plot-hint">{{ t('lidar.plot.empty') }}</span>
+      <span v-else class="plot-hint">{{ t('lidar.plot.clickToSeek') }}</span>
     </div>
     <div ref="chartRef" class="plot-chart"></div>
   </div>

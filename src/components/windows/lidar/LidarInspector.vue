@@ -10,15 +10,15 @@
       >
         <el-option v-for="topic in topics" :key="topic" :value="topic" :label="topic" />
       </el-select>
-      <span class="inspector-meta" v-if="currentMessage">
+      <span v-if="currentMessage" class="inspector-meta">
         {{ t('lidar.inspector.at') }} {{ messageTime }}
       </span>
-      <span class="inspector-meta" v-else>{{ t('lidar.inspector.noMessage') }}</span>
+      <span v-else class="inspector-meta">{{ t('lidar.inspector.noMessage') }}</span>
     </div>
-    <div class="inspector-body" v-if="currentMessage">
+    <div v-if="currentMessage" class="inspector-body">
       <JsonTreeNode :value="currentMessage" :depth="0" />
     </div>
-    <div class="inspector-body inspector-empty" v-else>
+    <div v-else class="inspector-body inspector-empty">
       <p>{{ t('lidar.inspector.emptyHint') }}</p>
     </div>
   </div>

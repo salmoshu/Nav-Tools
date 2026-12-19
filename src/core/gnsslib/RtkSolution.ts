@@ -1,5 +1,5 @@
 import { validateNmeaChecksum } from '../data/NmeaStreamParser'
-import { NmeaCalendar, nmeaClockMs, nmeaDateMs, ggaFix, calendarLabel, nmeaQualityToRtkQuality } from '../gnss/NmeaFix'
+import { NmeaCalendar, nmeaClockMs, nmeaDateMs, zdaDateMs, ggaFix, calendarLabel, nmeaQualityToRtkQuality } from '../gnss/NmeaFix'
 import { WGS84_A, WGS84_E2, llhToEcef } from '../gnss/LocalFrame'
 import { gpsTimeToUtc } from '../gnss/GpsTime'
 import { MovingBaseParser, type MovingBaseEpoch } from './MovingBase'
@@ -451,26 +451,36 @@ export function parseRtkSolutionLine(
 
 export class NmeaRtkSolutionParser {
   private readonly calendar = new NmeaCalendar()
+  private awaitingDate?:{sentence:string;clock:number}
 
   public reset(): void {
     this.calendar.reset()
+    this.awaitingDate=undefined
   }
 
   public addLine(
     sentence: string,
   ): { solution: RtkSolution; satelliteCount: number | null } | null {
-    if (!/^\$[A-Z]{2}(RMC|GGA),/.test(sentence) || !validateNmeaChecksum(sentence)) return null
+    if (!/^\$[A-Z0-9]{2}(RMC|GGA|ZDA),/.test(sentence) || !validateNmeaChecksum(sentence)) return null
     const fields = sentence.split('*')[0].split(',')
     const timeOfDay = nmeaClockMs(fields[1])
     if (timeOfDay === null) return null
-    if (fields[0].endsWith('RMC')) {
-      const date = nmeaDateMs(fields[9])
-      if (date !== null) this.calendar.advance(timeOfDay,date)
-      return null
+    if (!fields[0].endsWith('GGA')) {
+      const date=fields[0].endsWith('ZDA')?zdaDateMs(fields):nmeaDateMs(fields[9])
+      if(date===null)return null
+      this.calendar.advance(timeOfDay,date)
+      const pending=this.awaitingDate
+      this.awaitingDate=undefined
+      // GGA often precedes its matching RMC/ZDA. Never guess the day for a different clock.
+      return pending?.clock===timeOfDay?this.addLine(pending.sentence):null
     }
     const {utcTimeMs} = this.calendar.advance(timeOfDay)
     const {coords,height,rawQuality} = ggaFix(fields)
-    if (!coords || height === null || utcTimeMs === null) return null
+    if(utcTimeMs===null){
+      this.awaitingDate=coords&&height!==null?{clock:timeOfDay,sentence}:undefined
+      return null
+    }
+    if (!coords || height === null) return null
     const { latitude, longitude } = coords
     const time = calendarLabel(utcTimeMs,true)
     const satelliteCount = integer(fields[7])

@@ -348,12 +348,15 @@ export function createGnssSolverSession() {
       if (result) {
         const { solution: point, satelliteCount } = result
         appendSolution(point, 'gga', satelliteCount)
-        attitude.observeNmea(line, {
+        // A late RMC/ZDA can complete the preceding GGA.
+        const gga=point.raw
+        if(gga!==line)attitude.observeNmea(line)
+        attitude.observeNmea(gga, {
           time: point.time,
           latitude: point.quality ? point.latitude : null,
           longitude: point.quality ? point.longitude : null,
           altitude: point.height,
-          quality: Number(line.split(',')[6]),
+          quality: Number(gga.split(',')[6]),
           satellites: satelliteCount,
         })
       } else attitude.observeNmea(line)

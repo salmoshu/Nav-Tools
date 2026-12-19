@@ -1,6 +1,6 @@
 <template>
   <div class="card-window component-surface" :class="{ 'has-file-timeline': showFileTimeline }">
-    <component v-if="cardComponent" :is="cardComponent" v-bind="cardProps" />
+    <component :is="cardComponent" v-if="cardComponent" v-bind="cardProps" />
     <div v-else-if="loadError" class="load-error">
       <p class="message">{{ t('app.cardWindow.loadFailed') }}</p>
       <p class="detail">{{ loadError }}</p>

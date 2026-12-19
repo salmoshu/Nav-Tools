@@ -238,7 +238,8 @@
               </div>
               <label v-if="fileIsRtcmSpp" class="input-group compact-input-group">
                 <span class="input-label">{{ t('data.sppCaptureTime') }}</span>
-                <el-input v-model="rtcmSppCaptureTime" type="datetime-local"
+                <el-input
+v-model="rtcmSppCaptureTime" type="datetime-local"
                   :title="t('data.sppCaptureTimeHint')" />
               </label>
               <template v-if="true">

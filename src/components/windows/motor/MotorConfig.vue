@@ -181,10 +181,10 @@
                       <div v-if="element.id === 'header'" class="field-config">
                         <el-input 
                           :model-value="configForm.header"
-                          @input="handleHeaderInput"
                           :placeholder="t('motor.headerPlaceholder')"
                           size="small"
                           style="width: 110px;"
+                          @input="handleHeaderInput"
                         >
                           <template #prefix>
                             <el-icon><Key /></el-icon>
@@ -268,10 +268,10 @@
                         <el-select 
                           :model-value="configForm.dataEndianness"
                           popper-class="app-dialog-select-popper"
-                          @change="handleDataEndiannessChange"
                           :placeholder="t('motor.endianness')"
                           size="small"
                           style="width: 80px; margin-left: 8px;"
+                          @change="handleDataEndiannessChange"
                         >
                           <el-option :label="t('motor.bigEndian')" value="big" />
                           <el-option :label="t('motor.littleEndian')" value="little" />
@@ -293,7 +293,7 @@
                           <el-option :label="t('motor.checksumCrc8')" value="crc8" />
                           <el-option :label="t('motor.checksumCrc16')" value="crc16" />
                         </el-select>
-                        <div class="checksum-params" v-if="configForm.checksum.method === 'crc16'">
+                        <div v-if="configForm.checksum.method === 'crc16'" class="checksum-params">
                           <el-select 
                             v-model="configForm.checksum.endianness" 
                             popper-class="app-dialog-select-popper"
@@ -305,7 +305,7 @@
                             <el-option :label="t('motor.littleEndian')" value="little" />
                           </el-select>
                         </div>
-                        <div class="checksum-params" v-if="configForm.checksum.method && configForm.checksum.method !== 'none'">
+                        <div v-if="configForm.checksum.method && configForm.checksum.method !== 'none'" class="checksum-params">
                           <el-input-number 
                             v-model="configForm.checksum.start_index" 
                             :min="0" 
@@ -337,7 +337,7 @@
             
             <div class="command-header">
               <el-text type="info" size="small">{{ t('motor.readCommandHint') }}</el-text>
-              <el-button type="primary" size="small" @click="addMotorCommand('read')" :icon="Plus" :disabled="activeReadCommands.size > 0">
+              <el-button type="primary" size="small" :icon="Plus" :disabled="activeReadCommands.size > 0" @click="addMotorCommand('read')">
                 {{ t('motor.addReadCommand') }}
               </el-button>
             </div>
@@ -357,9 +357,9 @@
                 <template #default="scope">
                   <el-icon 
                     class="drag-handle" 
-                    @mousedown="(e: MouseEvent) => startDrag(e, 'read', scope.$index)"
                     style="cursor: move; color: #909399;"
                     :title="t('motor.dragSort')"
+                    @mousedown="(e: MouseEvent) => startDrag(e, 'read', scope.$index)"
                   >
                     <Rank />
                   </el-icon>
@@ -370,10 +370,10 @@
                   <el-button
                     type="danger"
                     size="small"
-                    @click="removeCommand('read', scope.$index)"
                     :disabled="activeReadCommands.has(scope.row.name)"
                     :icon="Delete"
                     circle
+                    @click="removeCommand('read', scope.$index)"
                   />
                 </template>
               </el-table-column>
@@ -501,7 +501,7 @@
             
             <div class="command-header">
               <el-text type="info" size="small">{{ t('motor.writeCommandHint') }}</el-text>
-              <el-button type="primary" size="small" @click="addMotorCommand('write')" :icon="Plus">
+              <el-button type="primary" size="small" :icon="Plus" @click="addMotorCommand('write')">
                 {{ t('motor.addWriteCommand') }}
               </el-button>
             </div>
@@ -521,9 +521,9 @@
                 <template #default="scope">
                   <el-icon 
                     class="drag-handle" 
-                    @mousedown="(e: MouseEvent) => startDrag(e, 'write', scope.$index)"
                     style="cursor: move; color: #909399;"
                     :title="t('motor.dragSort')"
+                    @mousedown="(e: MouseEvent) => startDrag(e, 'write', scope.$index)"
                   >
                     <Rank />
                   </el-icon>
@@ -534,9 +534,9 @@
                   <el-button
                     type="danger"
                     size="small"
-                    @click="removeCommand('write', scope.$index)"
                     :icon="Delete"
                     circle
+                    @click="removeCommand('write', scope.$index)"
                   />
                 </template>
               </el-table-column>
@@ -659,8 +659,8 @@
       </div>
       <template #footer>
         <div class="dialog-footer">
-          <el-button @click="cancelConfig" :icon="Close">{{ t('motor.cancel') }}</el-button>
-          <el-button type="primary" @click="saveConfig" :icon="Check" :disabled="!isConfigValid">
+          <el-button :icon="Close" @click="cancelConfig">{{ t('motor.cancel') }}</el-button>
+          <el-button type="primary" :icon="Check" :disabled="!isConfigValid" @click="saveConfig">
             {{ t('motor.confirm') }}
           </el-button>
         </div>

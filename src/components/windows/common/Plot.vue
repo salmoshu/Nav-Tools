@@ -23,7 +23,7 @@
         
         <!-- 右侧按钮 -->
         <div class="right-buttons panel-icon-actions">
-          <el-button type="text" size="small" @click="showMessageFormat" class="message-btn panel-icon-action" :title="t('common.plot.dataFormatTitle')" :aria-label="t('common.plot.dataFormatTitle')">
+          <el-button type="text" size="small" class="message-btn panel-icon-action" :title="t('common.plot.dataFormatTitle')" :aria-label="t('common.plot.dataFormatTitle')" @click="showMessageFormat">
             <el-icon aria-hidden="true"><Message /></el-icon>
           </el-button>
           <el-button type="text" size="small" class="panel-icon-action" :title="t('common.plot.refreshPlot')" :aria-label="t('common.plot.refreshPlot')" @click="refreshPlotData">

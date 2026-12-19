@@ -1,6 +1,6 @@
 import {crc24q} from '../gnssraw/RtcmFileAccess'
 import {validateNmeaChecksum} from './NmeaStreamParser'
-import {MS_PER_DAY,nmeaClockMs,nmeaDateMs,ggaFix} from '../gnss/NmeaFix'
+import {MS_PER_DAY,nmeaClockMs,nmeaDateMs,zdaDateMs,ggaFix} from '../gnss/NmeaFix'
 import {binaryBlocks,type BinarySource} from '../file/BinarySource'
 
 export type MixedProtocol='nmea'|'rtcm3'
@@ -28,12 +28,6 @@ export type MixedSummary=ReturnType<typeof emptySummary>
 
 /** A valid binary frame owns its whole payload, including any '$', CR, LF or D3.
  * Only an incomplete candidate is buffered between reads. All offsets refer to original bytes. */
-function zdaDay(f:string[]){
-  if(!/^\d{4}$/.test(f[4]))return null
-  const value=nmeaDateMs(f[2]+f[3]+f[4].slice(2))
-  return value!==null&&new Date(value).getUTCFullYear()===Number(f[4])?value:null
-}
-
 export class MixedGnssParser{
   readonly summary=emptySummary()
   private tail:Uint8Array=new Uint8Array()
@@ -79,7 +73,7 @@ export class MixedGnssParser{
               const f=decoder.decode(bytes).split('*')[0].split(',')
               // Some receivers report D here. Only use that date with an independent valid GGA at this epoch.
               const trusted=f[2]==='A'||(f[2]==='D'&&this.lastFixClock===clock)
-              const date=type.endsWith('RMC')?(trusted?nmeaDateMs(f[9]):null):zdaDay(f)
+              const date=type.endsWith('RMC')?(trusted?nmeaDateMs(f[9]):null):zdaDateMs(f)
               if(date!==null){
                 const start=date+clock-s.durationMs
                 if(s.captureTimeMs===undefined)s.captureTimeMs=start

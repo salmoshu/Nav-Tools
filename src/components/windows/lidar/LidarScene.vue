@@ -7,16 +7,16 @@
       <el-button type="default" size="small" :disabled="!hasFrame" @click="fitView">
         <el-icon><FullScreen /></el-icon>&nbsp;{{ t('lidar.scene.fitView') }}
       </el-button>
-      <div class="scene-hud" v-if="hasFrame">
+      <div v-if="hasFrame" class="scene-hud">
         <span class="hud-chip" :class="successClass" data-testid="planner-status">{{ hudState }}</span>
         <span class="hud-chip">t = {{ hudTime }}</span>
-        <span class="hud-chip" v-if="hudPlanMs">plan {{ hudPlanMs }} ms</span>
-        <span class="hud-chip hud-cmd" v-if="hudCmd" data-testid="planner-command"
+        <span v-if="hudPlanMs" class="hud-chip">plan {{ hudPlanMs }} ms</span>
+        <span v-if="hudCmd" class="hud-chip hud-cmd" data-testid="planner-command"
           >{{ t('lidar.scene.request') }} v={{ hudCmd.v }} w={{ hudCmd.w }}</span>
-        <span class="hud-chip" v-if="planner" data-testid="planner-source">#{{ planner.frame }} {{ planner.source }}</span>
-        <span class="hud-chip blocked" v-if="planner?.local_map.nav_reason" data-testid="planner-hold-reason">{{ planner.local_map.nav_reason }}</span>
+        <span v-if="planner" class="hud-chip" data-testid="planner-source">#{{ planner.frame }} {{ planner.source }}</span>
+        <span v-if="planner?.local_map.nav_reason" class="hud-chip blocked" data-testid="planner-hold-reason">{{ planner.local_map.nav_reason }}</span>
       </div>
-      <div class="scene-hud" v-else>
+      <div v-else class="scene-hud">
         <span class="hud-hint">{{ t('lidar.scene.noData') }}</span>
       </div>
     </div>
@@ -48,12 +48,12 @@
       <ul v-if="sceneFrame?.warnings.length" class="scene-warnings" data-testid="scene-warnings">
         <li v-for="warning in sceneFrame.warnings" :key="warning">{{ warning }}</li>
       </ul>
-      <div class="scene-empty" v-if="!hasFrame">
+      <div v-if="!hasFrame" class="scene-empty">
         <el-icon :size="42"><DataLine /></el-icon>
         <p>{{ t('lidar.scene.emptyHint') }}</p>
         <p class="empty-sub">{{ t('lidar.scene.emptySub') }}</p>
       </div>
-      <div class="scene-config" v-if="configVisible">
+      <div v-if="configVisible" class="scene-config">
         <div class="config-section">
           <div class="config-title">{{ t('lidar.scene.topics') }}</div>
           <el-checkbox v-model="showRaw" size="small">{{ t('lidar.scene.scanRaw') }}</el-checkbox>
@@ -105,7 +105,7 @@
           }}</el-checkbox>
         </div>
       </div>
-      <div class="scene-legend" v-if="hasFrame">
+      <div v-if="hasFrame" class="scene-legend">
         <span><i class="dot dot-raw"></i>{{ t('lidar.scene.scanRaw') }}</span>
         <span><i class="dot dot-filtered"></i>{{ t('lidar.scene.scanFiltered') }}</span>
         <span><i class="dot dot-obstacle"></i>{{ t('lidar.scene.obstacles') }}</span>

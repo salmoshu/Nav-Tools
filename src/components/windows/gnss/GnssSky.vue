@@ -1,5 +1,5 @@
 <template>
-  <div class="gnss-sky-container" ref="containerRef" :class="{ 'is-narrow': isNarrow }">
+  <div ref="containerRef" class="gnss-sky-container" :class="{ 'is-narrow': isNarrow }">
     <aside
       class="control-panel"
       :class="{ drawer: isNarrow, closed: !panelOpen }"
@@ -10,8 +10,8 @@
         <button
           class="sky-toggle collapse-btn"
           type="button"
-          @click="collapsePanel"
           :title="isNarrow ? t('gnss.sky.closePanel') : t('gnss.sky.collapsePanel')"
+          @click="collapsePanel"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <g class="toggle-panel-glyph">
@@ -31,9 +31,9 @@
           <span class="control-label">{{ t('gnss.sky.viewMode') }}</span>
           <el-select
             v-model="viewMode"
-            @change="applyViewMode"
             size="default"
             class="view-mode-select"
+            @change="applyViewMode"
           >
             <el-option :label="t('gnss.sky.constellationView')" value="constellation" />
             <el-option :label="t('gnss.sky.snrView')" value="snr" />
@@ -45,9 +45,9 @@
           <span class="control-label">{{ t('gnss.sky.constellationFilter') }}</span>
           <el-select
             v-model="constellationFilter"
-            @change="onConstellationFilterChange"
             size="default"
             class="constellation-select"
+            @change="onConstellationFilterChange"
           >
             <el-option :label="t('gnss.sky.allConstellations')" value="all" />
             <el-option label="GPS" value="GPS" />
@@ -64,7 +64,8 @@
         </div>
         <div class="control-group">
           <span class="control-label">{{ t('gnss.signal.satelliteScope') }}</span>
-          <el-select v-model="satelliteScope" :aria-label="t('gnss.signal.satelliteScope')"
+          <el-select
+v-model="satelliteScope" :aria-label="t('gnss.signal.satelliteScope')"
             class="constellation-select">
             <el-option :label="t('gnss.signal.allSatellites')" value="all" />
             <el-option :label="t('gnss.signal.usedSatellites')" value="used" />
@@ -124,8 +125,8 @@
         v-if="!panelOpen"
         class="sky-toggle expand-btn"
         type="button"
-        @click="expandPanel"
         :title="t('gnss.sky.expandPanel')"
+        @click="expandPanel"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <g class="toggle-panel-glyph">
@@ -138,7 +139,7 @@
           </g>
         </svg>
       </button>
-      <div class="sky-chart" ref="chartRef" @mouseleave="hideSkyTooltip"></div>
+      <div ref="chartRef" class="sky-chart" @mouseleave="hideSkyTooltip"></div>
     </div>
   </div>
 </template>

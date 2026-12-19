@@ -1,8 +1,8 @@
 <template>
   <div
+    ref="consoleRoot"
     class="flow-console-virtual"
     :class="{ 'hide-message-dividers': !showMessageDividers, 'solver-console': !!solverSession }"
-    ref="consoleRoot"
     tabindex="0"
   >
     <!-- 头部控制栏 -->
@@ -57,12 +57,12 @@
           <el-button
             v-if="!messageView"
             class="panel-icon-action"
-            @click="handleAutoScroll"
             :type="dataAutoScroll ? 'success' : 'default'"
             size="small"
             :title="dataAutoScroll ? t('common.rawMessages.scrollManual') : t('common.rawMessages.scrollAuto')"
             :aria-label="t('common.rawMessages.scrollToBottom')"
             :aria-pressed="dataAutoScroll"
+            @click="handleAutoScroll"
           >
             <el-icon aria-hidden="true"><Bottom /></el-icon>
           </el-button>
@@ -169,15 +169,15 @@
             <el-icon aria-hidden="true"><ArrowDown /></el-icon>
           </el-button>
         </div>
-        <span class="search-info-text" v-if="searchQuery && !isSearching">
+        <span v-if="searchQuery && !isSearching" class="search-info-text">
           {{ t('common.rawMessages.searchResults', { count: searchResults.length, index: currentResultIndex + 1 }) }}
         </span>
-        <el-button @click="clearSearch" type="text" size="small" style="color: #909399; margin-left: 10px;">{{ t('common.rawMessages.clear') }}</el-button>
+        <el-button type="text" size="small" style="color: #909399; margin-left: 10px;" @click="clearSearch">{{ t('common.rawMessages.clear') }}</el-button>
       </div>
     </div>
 
     <!-- 虚拟滚动消息列表 -->
-    <div class="console-content-virtual" ref="consoleContent" @mousedown="sortMessageRows">
+    <div ref="consoleContent" class="console-content-virtual" @mousedown="sortMessageRows">
       <MessageBrowser
         v-if="messageView"
         :records="filteredMessages"

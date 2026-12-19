@@ -30,7 +30,17 @@ export function nmeaDateMs(value?: string): number | null {
     : null
 }
 
-/** An RMC date anchors the stream. GGA clocks can subsequently cross midnight on their own. */
+/** Validate the four-digit UTC date in ZDA without applying the RMC century pivot. */
+export function zdaDateMs(fields:readonly string[]):number|null{
+  const [, ,day,month,year]=fields
+  if(!/^\d{2}$/.test(day)||!/^\d{2}$/.test(month)||!/^\d{4}$/.test(year)||Number(year)<1970)return null
+  const value=Date.UTC(Number(year),Number(month)-1,Number(day))
+  const d=new Date(value)
+  if(d.getUTCFullYear()!==Number(year)||d.getUTCMonth()+1!==Number(month)||d.getUTCDate()!==Number(day))return null
+  return value
+}
+
+/** An RMC or ZDA date anchors the stream. GGA clocks can subsequently cross midnight on their own. */
 export class NmeaCalendar {
   private previous: number | null = null
   private dated = false

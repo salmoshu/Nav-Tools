@@ -8,9 +8,9 @@
         @click.stop="expanded = !expanded"
       >▶</span>
       <span v-else class="json-caret-placeholder"></span>
-      <span class="json-key" v-if="label !== undefined">{{ label }}<i class="json-colon">:</i></span>
+      <span v-if="label !== undefined" class="json-key">{{ label }}<i class="json-colon">:</i></span>
       <span class="json-value" :class="valueClass">{{ preview }}</span>
-      <span class="json-copy" v-if="isExpandable" @click.stop="copy" :title="t('lidar.inspector.copy')">⧉</span>
+      <span v-if="isExpandable" class="json-copy" :title="t('lidar.inspector.copy')" @click.stop="copy">⧉</span>
     </div>
     <template v-if="isExpandable && expanded">
       <JsonTreeNode
@@ -20,7 +20,7 @@
         :value="child.value"
         :depth="depth + 1"
       />
-      <div class="json-more" :style="{ paddingLeft: (depth + 1) * 14 + 'px' }" v-if="childEntries.length > MAX_CHILDREN">
+      <div v-if="childEntries.length > MAX_CHILDREN" class="json-more" :style="{ paddingLeft: (depth + 1) * 14 + 'px' }">
         … +{{ childEntries.length - MAX_CHILDREN }}
       </div>
     </template>

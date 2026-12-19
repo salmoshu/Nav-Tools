@@ -6,7 +6,7 @@ import type { SppSatellite } from 'open-gnss-wasm'
 import { useGnssStore } from '@/stores/gnss'
 import {FixSummary} from '@/core/gnss/FixSummary'
 import { createLocalFrame } from '@/core/gnss/LocalFrame'
-import { calendarLabel, ggaFix, NmeaCalendar, nmeaClockMs, nmeaCoordinates, nmeaDateMs, nmeaNumber, rmcModeToQuality, rtkQualityToGnssQuality } from '@/core/gnss/NmeaFix'
+import { calendarLabel, ggaFix, NmeaCalendar, nmeaClockMs, nmeaCoordinates, nmeaDateMs, zdaDateMs, nmeaNumber, rmcModeToQuality, rtkQualityToGnssQuality } from '@/core/gnss/NmeaFix'
 import { NmeaStreamParser, validateNmeaChecksum } from '@/core/data/NmeaStreamParser'
 import {
   SatelliteEpochAssembler,
@@ -645,6 +645,7 @@ enum NmeaType {
   THS = 'THS',
   GSA = 'GSA',
   RMC = 'RMC',
+  ZDA = 'ZDA',
   VTG = 'VTG',
   GSV = 'GSV',
   GST = 'GST',
@@ -997,6 +998,18 @@ export function useNmea() {
     receiverStatus().status.satsVisible=frame.satellitesInView
   }
 
+  /** A date following a GGA may revise the tail. Do not emit a second position. */
+  function attachFixDate(clock:string,utcTimeMs:number){
+    const map=mapPositionEpochHistory
+    const last=map.length-1
+    if(last<0||clock!==lastMapTrackEpochTime||map.getValue('UTC_TIME',last)===utcTimeMs)return
+    const longitude=map.getValue('LONGITUDE',last)
+    const latitude=map.getValue('LATITUDE',last)
+    if(longitude===null||latitude===null)return
+    appendMapPositionEpoch(clock,longitude,latitude,map.getValue('QUALITY',last)??0,utcTimeMs,map.getValue('HEIGHT',last))
+    mapTrackPointsDirty=true
+  }
+
   function parseRmc(sentence: string,parts:string[], ms:number): Partial<NmeaData> {
     const gnssStore = receiverStatus()
     
@@ -1026,14 +1039,7 @@ export function useNmea() {
     const rmcQuality = coords ? rmcModeToQuality(data.status,data.mode) : 0
     const hasMatchingGga = lastMapTrackEpochTime === data.time && lastMapTrackSource === 'GGA'
     if (hasMatchingGga) {
-      // RMC often follows the GGA. Attach its date without replacing the fix or height.
-      const last = mapPositionEpochHistory.length - 1
-      if (utcTimeMs !== null && last >= 0) {
-        appendMapPositionEpoch(data.time, mapPositionEpochHistory.getValue('LONGITUDE',last)!,
-          mapPositionEpochHistory.getValue('LATITUDE',last)!, mapPositionEpochHistory.getValue('QUALITY',last)!,
-          utcTimeMs, mapPositionEpochHistory.getValue('HEIGHT',last))
-        mapTrackPointsDirty = true
-      }
+      if(utcTimeMs!==null)attachFixDate(data.time,utcTimeMs)
     } else {
       gnssStore.status.quality = rmcQuality
       if(!importing)gnssStore.status.fixMode = numberToQuality(rmcQuality)
@@ -1171,6 +1177,25 @@ export function useNmea() {
         parseErrors.value.malformed++
         return NmeaType.UNKNOWN
       }
+    }
+    if(type==='ZDA'){
+      const parts=sentence.slice(0,sentence.indexOf('*')).split(',')
+      const day=zdaDateMs(parts)
+      const ms=nmeaClockMs(parts[1])
+      if(day===null||ms===null){parseErrors.value.malformed++;return NmeaType.UNKNOWN}
+      const {timeMs}=calendar.advance(ms,day)
+      const key=calendarLabel(ms,false).replaceAll(':','')
+      attachFixDate(key,timeMs)
+      if(key===pendingGgaEpochTime){
+        const time=calendarLabel(timeMs,true)
+        const {status}=receiverStatus()
+        if(status.utcTime!==time){
+          status.utcTime=time
+          currentData.value={...currentData.value,time}
+          appendStatusEpoch(key)
+        }
+      }
+      return NmeaType.ZDA
     }
     if (type === 'HDT' || type === 'THS') {
       attitude.observeNmea(sentence)

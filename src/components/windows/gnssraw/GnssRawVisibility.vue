@@ -11,7 +11,7 @@
       <div ref="chartRef" class="chart count-chart"></div>
       <div class="section-title">{{ t('gnssRaw.visibility.perSatTimeline') }}</div>
       <div ref="timelineChartRef" class="chart timeline-chart"></div>
-      <div class="sampling" v-if="summary">
+      <div v-if="summary" class="sampling">
         <span>{{ t('gnssRaw.visibility.epochCount') }}: {{ summary.sampling.epochCount }}</span>
         <span>{{ t('gnssRaw.visibility.span') }}: {{ formatDuration(summary.sampling.spanS) }}</span>
         <span>

@@ -5,10 +5,10 @@
         <el-button
           type="default"
           size="small"
-          @click="showViewConfig"
           class="control-btn config-btn panel-icon-action"
           :aria-label="t('flow.config')"
           :title="t('flow.config')"
+          @click="showViewConfig"
         >
           <el-icon aria-hidden="true"><Setting /></el-icon>
         </el-button>
@@ -57,20 +57,20 @@
           <el-button
             type="text"
             size="small"
-            @click="resetZoom"
             class="zoom-btn panel-icon-action"
             :title="t('gnss.deviation.resetLayout')"
             :aria-label="t('gnss.deviation.resetLayout')"
+            @click="resetZoom"
           >
             <el-icon><Refresh /></el-icon>
           </el-button>
           <el-button
             type="text"
             size="small"
-            @click="clearTrack"
             class="clear-btn panel-icon-action"
             :title="t('gnss.deviation.clear')"
             :aria-label="t('gnss.deviation.clear')"
+            @click="clearTrack"
           >
             <el-icon><Delete /></el-icon>
           </el-button>
@@ -78,13 +78,13 @@
       </div>
     </div>
 
-    <div class="chart-container" ref="chartContainerRef">
+    <div ref="chartContainerRef" class="chart-container">
       <canvas ref="canvasRef" class="chart"></canvas>
       <canvas ref="axisCanvasRef" class="axis-layer"></canvas>
-      <div ref="tooltipRef" class="deviation-tooltip" :style="tooltipStyle" v-show="tooltipVisible">
+      <div v-show="tooltipVisible" ref="tooltipRef" class="deviation-tooltip" :style="tooltipStyle">
         {{ tooltipText }}
       </div>
-      <div ref="infoBarRef" class="info-bar" v-show="infoBarVisible">
+      <div v-show="infoBarVisible" ref="infoBarRef" class="info-bar">
         {{ infoBarText }}
       </div>
     </div>

@@ -1,7 +1,9 @@
-import { createApp, h, nextTick, ref } from 'vue'
+import { createApp, h, nextTick, ref, type VNode } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { nearestToolbarEdge, useToolbarDock } from '@/composables/useToolbarDock'
 import { useDataInputFocus } from '@/composables/useDataInputFocus'
+
+function testApp(setup:()=>()=>VNode){return createApp({setup})}
 
 afterEach(() => {
   vi.useRealTimers()
@@ -22,11 +24,9 @@ it('drops once, cancels on blur and removes document-level drag handlers on unmo
   const position = ref<'top' | 'left' | 'bottom' | 'right'>('top')
   const notify = vi.fn()
   const container = document.body.appendChild(document.createElement('div'))
-  const app = createApp({
-    setup() {
+  const app = testApp(()=>{
       const dock = useToolbarDock(position, notify)
       return () => h('div', { onMousedown: dock.startDrag }, h('div', { class: 'toolbar-handle' }))
-    },
   })
   app.mount(container)
   const handle = container.querySelector('.toolbar-handle')!
@@ -56,11 +56,9 @@ it('prepares late fields, respects keyboard navigation and cancels pending focus
   vi.useFakeTimers()
   const visible = ref(false)
   const container = document.body.appendChild(document.createElement('div'))
-  const app = createApp({
-    setup() {
+  const app = testApp(()=>{
       useDataInputFocus(visible)
       return () => h('div', { class: 'data-input-dialog' }, h('input'))
-    },
   })
   app.mount(container)
   visible.value = true

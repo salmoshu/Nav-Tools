@@ -308,8 +308,8 @@
       </div>
 
       <SatelliteCountChart
-        ref="nsatChartRef"
         v-show="currentView === 'nsat'"
+        ref="nsatChartRef"
         :active="currentView === 'nsat'"
         :sliding-window="nsatSlidingWindow"
         :used-only="!scopedDisplay && satelliteScope === 'used'"
