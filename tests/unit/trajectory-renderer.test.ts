@@ -149,6 +149,27 @@ describe('WebGLTrajectoryRenderer', () => {
     expect(gl.drawArrays).toHaveBeenNthCalledWith(2, gl.POINTS, 0, 100_000)
   })
 
+  it('splits lines at missing positions but preserves all points and their pick indices', () => {
+    const gl = createMockWebGLContext()
+    const renderer = new WebGLTrajectoryRenderer()
+    renderer.init(createMockCanvasWebGL(gl))
+    renderer.addPointsBatch([
+      [0, 0, 4],
+      [1, 1, 4],
+      [4, 4, 5],
+      [5, 5, 5],
+    ])
+    renderer.setLineBreaks(new Set([2]))
+    gl.drawArrays.mockClear()
+    renderer.setViewport(0, 10, 0, 10)
+    expect(gl.drawArrays.mock.calls).toEqual([
+      [gl.LINE_STRIP, 0, 2],
+      [gl.LINE_STRIP, 2, 2],
+      [gl.POINTS, 0, 4],
+    ])
+    expect(renderer.pickPoint(150, 75)?.pointIndex).toBe(3)
+  })
+
   it('uses incremental bufferSubData for single-point adds', () => {
     const gl = createMockWebGLContext()
     const canvas = createMockCanvasWebGL(gl)
@@ -273,6 +294,25 @@ describe('CanvasTrajectoryRenderer', () => {
 
   it('init always returns true', () => {
     expect(renderer.init(canvas)).toBe(true)
+  })
+
+  it('does not draw a line through a gap in Canvas fallback mode', () => {
+    renderer.addPointsBatch([
+      [0, 0, 4],
+      [1, 1, 4],
+      [4, 4, 5],
+      [5, 5, 5],
+    ])
+    renderer.setLineBreaks(new Set([2]))
+    renderer.render()
+    expect(ctx.moveTo.mock.calls).toEqual([
+      [0, 0],
+      [4, 4],
+    ])
+    expect(ctx.lineTo.mock.calls).toEqual([
+      [1, 1],
+      [5, 5],
+    ])
   })
 
   it('addPoint appends without clearing the canvas', () => {

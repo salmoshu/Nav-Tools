@@ -7,6 +7,8 @@ export interface TrajectoryRenderer {
   addPoint(x: number, y: number, quality: number): void
   /** 批量追加（初始化或滑窗重置时） */
   addPointsBatch(points: Array<[number, number, number]>): void
+  /** Sorted indices where a new polyline starts after a missing position. */
+  setLineBreaks(indices?: ReadonlySet<number>): void
   /** 设置/平移视口（只改变换矩阵，数据不动） */
   setViewport(xMin: number, xMax: number, yMin: number, yMax: number): void
   /** 重置视口以自适应全部点 */
@@ -344,7 +346,14 @@ export class WebGLTrajectoryRenderer implements TrajectoryRenderer {
     this.draw()
   }
 
+  private lineBreaks?: ReadonlySet<number>
+
+  setLineBreaks(indices?: ReadonlySet<number>): void {
+    this.lineBreaks = indices
+  }
+
   clear(): void {
+    this.lineBreaks = undefined
     this.points = []
     this.pointCount = 0
     this.dataBounds = null
@@ -372,6 +381,7 @@ export class WebGLTrajectoryRenderer implements TrajectoryRenderer {
   }
 
   dispose(): void {
+    this.lineBreaks = undefined
     if (this.gl) {
       if (this.buffer) this.gl.deleteBuffer(this.buffer)
       if (this.program) this.gl.deleteProgram(this.program)
@@ -562,7 +572,15 @@ export class WebGLTrajectoryRenderer implements TrajectoryRenderer {
       if (this.lineModeLoc) gl.uniform1f(this.lineModeLoc, 1)
       if (this.lineColorLoc) gl.uniform4fv(this.lineColorLoc, TRACK_LINE_COLOR)
       gl.lineWidth(TRACK_LINE_WIDTH_PX * this.dpr)
-      gl.drawArrays(gl.LINE_STRIP, 0, this.pointCount)
+      let start = 0
+      if (this.lineBreaks) {
+        for (const next of this.lineBreaks) {
+          if (next >= this.pointCount) break
+          if (next - start > 1) gl.drawArrays(gl.LINE_STRIP, start, next - start)
+          start = next
+        }
+      }
+      if (this.pointCount - start > 1) gl.drawArrays(gl.LINE_STRIP, start, this.pointCount - start)
     }
     if (this.lineModeLoc) gl.uniform1f(this.lineModeLoc, 0)
     gl.drawArrays(gl.POINTS, 0, this.pointCount)

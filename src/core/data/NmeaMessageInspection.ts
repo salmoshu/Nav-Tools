@@ -104,6 +104,7 @@ const columns: Record<string, readonly Column[]> = {
   ],
   TXT: ['Sentences in group', 'Sentence number', 'Message identifier', 'Text'],
   HDT: [['True heading', '°'], 'True heading marker'],
+  THS: [['True heading', '°'], 'Heading status (A valid, V invalid)'],
   HDM: [['Magnetic heading', '°'], 'Magnetic heading marker'],
   HDG: [
     ['Magnetic heading', '°'],
@@ -161,6 +162,7 @@ const names: Record<string, string> = {
   ZDA: 'Time and date',
   TXT: 'Receiver text',
   HDT: 'True heading',
+  THS: 'True heading and status',
   HDM: 'Magnetic heading',
   HDG: 'Heading, deviation and variation',
   'PUBX,00': 'Receiver position',

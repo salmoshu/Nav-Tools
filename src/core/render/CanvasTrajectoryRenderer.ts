@@ -210,7 +210,14 @@ export class CanvasTrajectoryRenderer implements TrajectoryRenderer {
     this.fullRedraw()
   }
 
+  private lineBreaks?: ReadonlySet<number>
+
+  setLineBreaks(indices?: ReadonlySet<number>): void {
+    this.lineBreaks = indices
+  }
+
   clear(): void {
+    this.lineBreaks = undefined
     this.points = []
     this.dataBounds = null
     this.grid.clear()
@@ -238,6 +245,7 @@ export class CanvasTrajectoryRenderer implements TrajectoryRenderer {
   }
 
   dispose(): void {
+    this.lineBreaks = undefined
     this.ctx = null
     this.canvas = null
     this.points = []
@@ -319,7 +327,9 @@ export class CanvasTrajectoryRenderer implements TrajectoryRenderer {
       this.ctx.beginPath()
       this.ctx.moveTo(this.points[0][0], this.points[0][1])
       for (let i = 1; i < this.points.length; i++) {
-        this.ctx.lineTo(this.points[i][0], this.points[i][1])
+        const [x, y] = this.points[i]
+        if (this.lineBreaks?.has(i)) this.ctx.moveTo(x, y)
+        else this.ctx.lineTo(x, y)
       }
       this.ctx.stroke()
     }

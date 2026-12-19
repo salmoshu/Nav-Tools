@@ -281,14 +281,14 @@ describe('RtkPostService', () => {
 
     const [, args, options] = spawnMock.mock.calls[0]
     expect(options.cwd).toBe(profileDir)
-    expect(args.slice(args.indexOf('-o') + 2, -2)).toEqual([
+    expect(args.slice(args.indexOf('-o') + 2)).toEqual([
       '-ts', '2024/07/30', '00:00:01', '-te', '2024/07/30', '00:00:02',
     ])
-    expect(args.slice(-2)).toEqual([rover, nav])
-    const config = parseStarRtkOgConfig(await readFile(args[args.indexOf('-k') + 1], 'utf8'))
+    expect(args[args.indexOf('-k') + 1]).toBe(request.starRtkConfigPath)
+    const config = parseStarRtkOgConfig(await readFile(request.starRtkConfigPath, 'utf8'))
     expect(config).toMatchObject({
       'pos1-posmode': 'single', 'pos3-spp-mode': 'ekf', 'pos1-posopt5': 'on',
-      'file-tracefile': path.join(profileDir, 'solver.trace'),
+      'file-tracefile': 'solver.trace',
     })
     expect(await readFile(request.starRtkConfigPath, 'utf8')).toBe(source)
     expect((await stat(path.dirname(request.outputPath))).isDirectory()).toBe(true)
@@ -296,6 +296,46 @@ describe('RtkPostService', () => {
     child.emit('close', 0)
     expect((await running).ok).toBe(true)
     expect(await readFile(request.outputPath, 'utf8')).toBe(validSolution)
+    expect(await readFile(request.starRtkConfigPath, 'utf8')).toBe(source)
+  })
+
+  it('keeps a future native format, profile-relative files and the unmodified original after edits', async () => {
+    const { request } = await createFixture()
+    const profileDir = path.dirname(request.outputPath)
+    const source = [
+      'spp: { pos3-spp-mode: future-filter, pos3-max-gap: 10 }',
+      'output: { out-solformat: future-codec }',
+      'future: { products: [relative.dat] }',
+      'postprocess: {inputs: {navigation: [one.nav, two.nav]}}',
+    ].join('\n')
+    request.engine = 'starrtk'
+    request.starRtkConfigPath = path.join(profileDir, 'future.yaml')
+    request.starRtkConfigContent = source
+    request.starRtkUseProfileFormat = true
+    request.starRtkParameters = { 'pos3-max-gap': '15' }
+    request.roverObsPath = request.baseObsPath = ''
+    request.navPaths = []
+    await writeFile(request.starRtkConfigPath, source)
+    const child = fakeChild()
+    const launch = vi.fn().mockReturnValue(child)
+    const running = new RtkPostService(launch as unknown as typeof spawn).run(fakeSender(), request)
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+    const [, args] = launch.mock.calls[0]
+    const effective = args[args.indexOf('-k') + 1]
+    expect(effective).not.toBe(request.starRtkConfigPath)
+    expect(path.dirname(effective)).toBe(profileDir)
+    const content = await readFile(effective, 'utf8')
+    expect(content).toContain('future-filter')
+    expect(content).toContain('relative.dat')
+    expect(content).toContain('future-codec')
+    expect(parseStarRtkOgConfig(content)['pos3-max-gap']).toBe('15')
+    const data = Buffer.from([0, 255, 1, 2, 3])
+    await writeFile(args[args.indexOf('-o') + 1], data)
+    child.emit('close', 0)
+    expect(await running).toMatchObject({ ok: true, solution: { format: 'native' } })
+    expect(await readFile(request.outputPath)).toEqual(data)
+    expect(await readFile(request.starRtkConfigPath, 'utf8')).toBe(source)
+    await expect(stat(effective)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('rejects a legacy .conf before starting StarRTK-OG', async () => {

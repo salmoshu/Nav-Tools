@@ -4,6 +4,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { mbExample, mbRow } from '../fixtures/moving-base'
 import {
   AppHandoffSnapshotService,
   isSolutionRecord,
@@ -37,6 +38,28 @@ async function fixture() {
 }
 
 describe('AppHandoffSnapshotService', () => {
+  it.each([
+    ['mb.csv', mbExample, 4],
+    ['mb.pos', '% format : moving-base\n' + mbRow() + '\n', 1],
+    ['csv', mbRow({}, ',', 27) + '\n', 1],
+  ] as const)(
+    'recognizes complete GPS week records in %s snapshots',
+    async (suffix, data, count) => {
+      const { directory, service } = await fixture()
+      const sourcePath = path.join(directory, 'dual.' + suffix)
+      await writeFile(sourcePath, data + '2311,207419.5,1,1,1,1,1,')
+      const result = await service.createSolutionSnapshot({
+        sourcePath,
+        runId: 'mb',
+        kind: 'realtime-snapshot',
+        format: 'rtklib-pos',
+      })
+      expect(result.recordCount).toBe(count)
+      expect(result.artifact.files[0].path.endsWith('.' + suffix)).toBe(true)
+      expect(await readFile(result.artifact.files[0].path, 'utf8')).toBe(data)
+    },
+  )
+
   it('copies complete POS records without changing or following the live source tail', async () => {
     const { sourcePath, service } = await fixture()
     const complete =

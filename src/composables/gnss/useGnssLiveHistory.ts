@@ -50,6 +50,7 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
   }
 
   function discard(): void {
+    data.attitude.setLive(false)
     revision++
     receiving = false
     stopping = undefined
@@ -75,6 +76,7 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
       data.applyTimelineEpoch(data.statusEpochHistory.value.length - 1)
     }
     data.clearBuffer(fresh)
+    data.attitude.setLive(true)
     messages.clearMessages()
   }
 
@@ -105,6 +107,7 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
     const runGeneration = generation
     if (parser === 'rtklib-pos') data.processRtkLibPosData('\n')
     else data.processRawData('\n')
+    data.attitude.setLive(false)
     if (!data.statusEpochHistory.value.length || (captureTextMessages && !length))
       return Promise.resolve(false)
 
@@ -121,7 +124,7 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
       let lastElapsed = 0
       messages.setFileReplayElapsedResolver((line) => {
         const nmea = line.match(/^\s*\$..(?:GGA|RMC|GST|ZDA),(\d{6}(?:\.\d+)?),/)
-        const position = nmea ? null : positionParser.addLine(line)
+        const position = nmea ? null : positionParser.addLine(line) ?? positionParser.lastGap
         const clockText = nmea?.[1]
         const validClock =
           clockText !== undefined &&

@@ -15,6 +15,7 @@ import {
   type ConsoleMessage,
 } from '@/composables/flow/useConsole'
 import { useFileTimeline } from '@/composables/useFileTimeline'
+import { mbRow } from '../fixtures/moving-base'
 
 describe('file replay message projection', () => {
   const consoleState = useConsole(true)
@@ -31,6 +32,32 @@ describe('file replay message projection', () => {
   afterEach(() => {
     consoleState.clearMessages()
     timeline.clearTimeline()
+  })
+
+  it('indexes Moving Base messages by GPS week including a legacy gap and rollover', () => {
+    consoleState.beginFileReplayMessages()
+    consoleState.addFileReplayData(
+      [
+        mbRow({ sow_s: 604799.5 }, ',', 27),
+        '2312,0,1,0,0,0,0' + ','.repeat(20),
+        mbRow({ gps_week: 2312, sow_s: 0.5 }, ',', 27),
+      ].join('\n'),
+    )
+    consoleState.endFileReplayMessages()
+    timeline.indexing.value = false
+    timeline.mode.value = 'replay'
+    timeline.elapsedMilliseconds.value = 500
+    expect(
+      consoleState.filteredMessages.value.map(({ isValid, fileElapsedMilliseconds }) => [
+        isValid,
+        fileElapsedMilliseconds,
+      ]),
+    ).toEqual([
+      [true, 0],
+      [true, 500],
+    ])
+    timeline.elapsedMilliseconds.value = 1000
+    expect(consoleState.filteredMessages.value[2].fileElapsedMilliseconds).toBe(1000)
   })
 
   it('only exposes messages at or before the replay cursor', () => {

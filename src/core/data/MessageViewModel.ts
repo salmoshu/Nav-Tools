@@ -68,7 +68,7 @@ const posQualities: Record<number, string> = {
 
 function inspectPosition(text: string, headers: readonly string[]): MessageInspection | null {
   const input = text.trim()
-  if (/^[%+]/.test(input)) {
+  if (/^[%+]/.test(input) || /^gps_week\b/i.test(input)) {
     const content = input.replace(/^[%+]\s*/, '')
     const colon = content.indexOf(':')
     const fields =
@@ -81,11 +81,33 @@ function inspectPosition(text: string, headers: readonly string[]): MessageInspe
   const parser = new RtkSolutionParser()
   for (const header of headers) parser.addLine(header)
   const result = parser.addLine(input)
+  const gap = parser.lastGap
+  if (gap) {
+    return {
+      code: 'MB',
+      title: 'Moving Base status',
+      summary: gap.time + ' · No coordinates',
+      fields: [
+        field('Epoch', gap.time),
+        field('GPS week', gap.movingBase.week),
+        field('Seconds of week', gap.movingBase.tow, 's'),
+        field('Solved', gap.movingBase.solved),
+        field('Fixed', gap.movingBase.fixed),
+        field('Heading valid', false),
+        field('Pitch valid', false),
+      ],
+    }
+  }
   if (!result) return null
-  const quality = posQualities[result.quality] ?? 'Unknown'
+  const mb = result.movingBase
+  const quality = mb?.legacy
+    ? mb.fixed
+      ? 'Fixed flag'
+      : 'Q unavailable'
+    : (posQualities[result.quality] ?? 'Unknown')
   const fields = [
     field('Epoch', result.time),
-    field('Solution status', `${quality} (${result.quality})`),
+    field('Solution status', mb?.legacy ? quality : `${quality} (${result.quality})`),
     field('Satellites used', result.satellites),
     field('Position format', result.format.toUpperCase()),
     field('Latitude', result.latitude, '°'),
@@ -100,10 +122,33 @@ function inspectPosition(text: string, headers: readonly string[]): MessageInspe
     field('Differential age', result.age, 's'),
     field('Ambiguity ratio', result.ratio),
   ]
+  if (mb) {
+    fields.push(
+      field('GPS week', mb.week),
+      field('Seconds of week', mb.tow, 's'),
+      field('Solved', mb.solved),
+      field('Fixed', mb.fixed),
+      field('Rover ECEF', mb.rover, 'm'),
+      field('Base ECEF', mb.base, 'm'),
+      field('Base → Rover ECEF', mb.delta, 'm'),
+      field('Base → Rover ENU', mb.enu, 'm'),
+      field('Baseline length', mb.length, 'm'),
+      field('Length error', mb.lengthError, 'm'),
+      field('Epoch offset', mb.timeDifference, 's'),
+      field('Peak phase residual', mb.residual, 'm'),
+      field('Heading valid', mb.heading !== null),
+      field('Pitch valid', mb.pitch !== null),
+      field('Raw heading', mb.rawHeading, '°'),
+      field('Raw pitch', mb.rawPitch, '°'),
+      field('Heading σ', mb.headingStd, '°'),
+      field('Pitch σ', mb.pitchStd, '°'),
+      field('Hold active', mb.hold),
+    )
+  }
   return {
-    code: 'POS',
-    title: 'Position solution',
-    summary: `${quality} · ${result.satellites} SV · ${result.time}`,
+    code: mb ? 'MB' : 'POS',
+    title: mb ? 'Moving Base' : 'Position solution',
+    summary: `${quality} · ${result.satellites ?? '—'} SV · ${result.time}`,
     fields,
   }
 }

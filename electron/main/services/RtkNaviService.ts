@@ -9,18 +9,23 @@ import {
   parseRtkNaviSolutionRecord,
   starRtkInputStreams,
   starRtkRealtimeRequiresBase,
+  starRtkRealtimeOutputs,
   type RtkNaviRunState,
   type RtkNaviSolution,
   type RtkNaviStartRequest,
   type RtkNaviStatus,
 } from '../../../src/core/gnsslib/RtkNavi'
-import { rebaseStarRtkOgConfig, type StarRtkSolutionFormat } from '../../../src/core/gnsslib/StarRtkOgConfig'
+import { inspectStarRtkOgConfig, type StarRtkSolutionFormat } from '../../../src/core/gnsslib/StarRtkOgConfig'
+import { RtkSolutionParser } from '../../../src/core/gnsslib/RtkSolution'
+import { parseNmeaHeading } from '../../../src/core/data/NmeaHeading'
 import { gnssSolverTasks } from './GnssSolverTasks'
+import { prepareStarRtkProfile } from './StarRtkProfile'
 
 interface RtkNaviJob {
   runId: string
   child: ChildProcessWithoutNullStreams
   runDirectory: string
+  cleanupProfile?: () => Promise<void>
   outputPath: string
   solutionFormat: StarRtkSolutionFormat
   state: RtkNaviRunState
@@ -75,6 +80,7 @@ export class RtkNaviService {
     }
 
     const request = this.normalizePaths({ ...rawRequest, inputs })
+    let nativeOutput = false
     if (starRtk) {
       if (request.starRtkConfigPath && !/\.ya?ml$/i.test(request.starRtkConfigPath)) {
         throw new Error('StarRTK-OG 需要 .yaml 或 .yml 配置文件')
@@ -83,9 +89,19 @@ export class RtkNaviService {
         request.starRtkConfigContent = await fs.readFile(request.starRtkConfigPath, 'utf8')
       }
       if (!starRtkRealtimeRequiresBase(request)) request.inputs = request.inputs.slice(0, 1)
+      const { runtime, parameters } = inspectStarRtkOgConfig(request.starRtkConfigContent ?? '', 'realtime')
+      // The rtcm CLI appends -o to the YAML streams and rejects duplicate targets.
+      for (const file of starRtkRealtimeOutputs(runtime, request.starRtkConfigPath, { ...parameters, ...request.starRtkParameters })) {
+        const output = path.resolve(file.path)
+        if (request.outputPath && comparablePath(request.outputPath) !== comparablePath(output)) continue
+        request.outputPath = output
+        request.starRtkSolutionFormat = file.format
+        nativeOutput = true
+        break
+      }
     }
     const engineName = starRtk ? 'StarRTK-OG' : 'rtkrcv'
-    const solutionFormat = starRtk && request.starRtkSolutionFormat === 'nmea' ? 'nmea' : 'pos'
+    const solutionFormat = starRtk ? request.starRtkSolutionFormat ?? 'pos' : 'pos'
     const outputPath =
       request.outputPath ||
       path.join(this.workspace, 'results', `${request.runId}.${solutionFormat}`)
@@ -96,7 +112,8 @@ export class RtkNaviService {
     if (cancelled()) return { runId: request.runId, state: 'stopped', outputPath }
     await fs.mkdir(this.workspace, { recursive: true })
     const runDirectory = await fs.mkdtemp(path.join(this.workspace, 'run-'))
-    const configPath = path.join(runDirectory, starRtk ? 'starrtk-og.yaml' : 'rtkrcv.conf')
+    let configPath = path.join(runDirectory, starRtk ? 'starrtk-og.yaml' : 'rtkrcv.conf')
+    let cleanupProfile: (() => Promise<void>) | undefined
 
     try {
       const baseConfig =
@@ -104,26 +121,28 @@ export class RtkNaviService {
           ? await fs.readFile(request.options.baseConfigPath, 'utf8')
           : ''
       const generatedConfig = buildRtkNaviConfig(request, outputPath, baseConfig)
-      const configDirectory = request.starRtkConfigPath ? path.dirname(request.starRtkConfigPath) : process.cwd()
-      await fs.writeFile(
-        configPath,
-        starRtk
-          ? rebaseStarRtkOgConfig(generatedConfig, 'realtime', (value) => path.resolve(configDirectory, value))
-          : `${baseConfig.trimEnd()}${baseConfig ? '\n' : ''}${generatedConfig}`,
-        'utf8',
-      )
+      if (starRtk) {
+        const profile = await prepareStarRtkProfile(
+          request.starRtkConfigPath, generatedConfig, configPath, 'realtime',
+        )
+        configPath = profile.path
+        cleanupProfile = profile.cleanup
+      } else {
+        await fs.writeFile(configPath, `${baseConfig.trimEnd()}${baseConfig ? '\n' : ''}${generatedConfig}`, 'utf8')
+      }
       const previousOutput = await fs.stat(outputPath).catch((error: { code?: string }) => {
         if (error.code !== 'ENOENT') throw error
         return undefined
       })
       if (cancelled()) {
+        await cleanupProfile?.()
         await fs.rm(runDirectory, { recursive: true, force: true })
         return { runId: request.runId, state: 'stopped', outputPath }
       }
       const executable =
         request.executablePath || (process.platform === 'win32' ? 'rtkrcv.exe' : 'rtkrcv')
       const args = starRtk
-        ? buildStarRtkRtcmArgs(request, configPath, outputPath)
+        ? buildStarRtkRtcmArgs(request, configPath, nativeOutput ? '' : outputPath)
         : ['-nc', '-o', configPath]
       const child = this.spawnProcess(executable, args, {
         cwd: starRtk && request.starRtkConfigPath ? path.dirname(request.starRtkConfigPath) : runDirectory,
@@ -134,6 +153,7 @@ export class RtkNaviService {
         runId: request.runId,
         child,
         runDirectory,
+        cleanupProfile,
         outputPath,
         solutionFormat,
         state: 'running',
@@ -189,6 +209,7 @@ export class RtkNaviService {
       return status
     } catch (error) {
       this.jobs.delete(sender.id)
+      await cleanupProfile?.().catch(() => undefined)
       await fs.rm(runDirectory, { recursive: true, force: true }).catch(() => undefined)
       throw error
     }
@@ -296,6 +317,7 @@ async function finish(
   if (job.killTimer) clearTimeout(job.killTimer)
   job.unwatch?.()
   await job.drain?.().catch(() => undefined)
+  await job.cleanupProfile?.().catch(() => undefined)
   removeDestroyedListener()
   onFinished()
   job.release()
@@ -314,6 +336,8 @@ function watchSolution(
   let offset = 0
   let remainder = ''
   let nmeaBlock: string[] = []
+  let acceptHeading = false
+  const coordinates = new RtkSolutionParser()
   let pending = Promise.resolve()
   const readAvailable = async (final = false): Promise<void> => {
     if (job.finished && !final) return
@@ -334,6 +358,8 @@ function watchSolution(
         offset = 0
         remainder = ''
         nmeaBlock = []
+        acceptHeading = false
+        coordinates.reset()
       }
       if (stat.size === offset && !(final && remainder)) return
       const text = stat.size > offset ? await readRange(job.outputPath, offset, stat.size) : ''
@@ -344,37 +370,57 @@ function watchSolution(
         parts.push(remainder)
         remainder = ''
       }
-      let latest: RtkNaviSolution | undefined
+      let latest: RtkNaviSolution | null | undefined
       let records: string[] = []
+      let continuationTime: string | undefined
       const publish = (): void => {
-        if (!records.length || !latest || sender.isDestroyed()) return
+        if (!records.length || latest === undefined || sender.isDestroyed()) return
         sender.send('rtknavi-solution', {
           runId: job.runId,
           epochs: job.epochs,
           qualityCounts: { ...job.qualityCounts },
           solution: latest,
           records,
+          ...(continuationTime ? { continuationTime } : {}),
         })
         records = []
+        continuationTime = undefined
       }
       for (const line of parts) {
         let record = line
         if (job.solutionFormat === 'nmea') {
           if (!line.startsWith('$')) continue
           const sentence = line.slice(3, 6)
-          // StarRTK writes RMC, then the satellite snapshot, then GGA for each epoch.
-          if (sentence === 'RMC') nmeaBlock = [line]
+          // Don't delay a GGA fix while waiting for optional, untimed HDT/THS.
+          // If the fix was already sent, update it without counting it twice.
+          if (acceptHeading && (sentence === 'HDT' || sentence === 'THS')) {
+            if (!parseNmeaHeading(line) || !job.latestSolution) continue
+            latest = job.latestSolution
+            if (records.length) records[records.length - 1] += '\n' + line
+            else {
+              continuationTime = latest.time
+              records.push(line)
+            }
+            continue
+          }
+          if (sentence === 'RMC') {
+            acceptHeading = false
+            nmeaBlock = [line]
+          }
           else if (nmeaBlock.length) nmeaBlock.push(line)
           if (sentence !== 'GGA') continue
+          acceptHeading = false
           record = nmeaBlock.join('\n')
           nmeaBlock = []
         }
-        const solution = parseRtkNaviSolutionRecord(record)
-        if (!solution) continue
+        const solution = parseRtkNaviSolutionRecord(record, coordinates)
+        const quality = solution?.quality ?? coordinates.lastGap?.quality
+        if (quality === undefined) continue
+        acceptHeading = job.solutionFormat === 'nmea'
         latest = solution
-        job.latestSolution = solution
+        job.latestSolution = solution ?? undefined
         job.epochs++
-        job.qualityCounts[solution.quality] = (job.qualityCounts[solution.quality] ?? 0) + 1
+        job.qualityCounts[quality] = (job.qualityCounts[quality] ?? 0) + 1
         records.push(record)
         if (records.length >= 256) publish()
       }

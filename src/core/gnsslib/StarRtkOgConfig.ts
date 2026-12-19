@@ -7,11 +7,43 @@ export interface StarRtkOgConfigFields {
   starRtkConfigPath?: string
 }
 
-export type StarRtkSolutionFormat = 'pos' | 'nmea'
+// rtcm -o selects the writer by extension. In particular .csv is the original
+// 27-field writer, whereas .mb.csv and .mb.pos both use the 36-field layout.
+export const STAR_RTK_FILE_FORMATS = ['pos', 'nmea', 'mb.pos', 'mb.csv', 'csv'] as const
+export type StarRtkSolutionFormat = (typeof STAR_RTK_FILE_FORMATS)[number]
+const profileFormats = ['llh', 'xyz', 'enu', 'nmea', 'moving-base-csv', 'moving-base'] as const
+export type StarRtkProfileFormat = (typeof profileFormats)[number]
+
+export function isStarRtkProfileFormat(value: unknown): value is StarRtkProfileFormat {
+  return profileFormats.some((format) => format === value)
+}
+
+export function starRtkFileFormat(format?: string, separator?: string): StarRtkSolutionFormat {
+  if (format === 'moving-base') return separator === ',' ? 'mb.csv' : 'mb.pos'
+  if (format === 'moving-base-csv') return 'csv'
+  return format === 'nmea' ? 'nmea' : 'pos'
+}
+
+export function validateStarRtkMovingBase(params: RtkLibExParameters, mbOutput: boolean): void {
+  const mode = params['pos1-posmode']
+  if (mode !== 'movingbase' && mode !== '5') {
+    if (mbOutput) throw new Error('Moving Base 输出需要 pos1-posmode = movingbase')
+    return
+  }
+  for (const key of ['pos2-baselen', 'pos2-mb-max-length-error', 'pos2-mb-max-phase-residual', 'pos2-mb-min-horizontal']) {
+    if (Number(params[key]) < 0) throw new Error(`${key} 必须大于或等于 0`)
+  }
+  for (const key of ['pos2-basesig', 'pos2-mb-max-heading-std', 'pos2-mb-max-pitch-std']) {
+    if (Number(params[key]) <= 0) throw new Error(`${key} 必须大于 0`)
+  }
+  const maxTime = Number(params['pos2-mb-max-time'])
+  if (maxTime < 0 || maxTime > 1) throw new Error('pos2-mb-max-time 必须在 0 到 1 秒之间')
+}
 export type StarRtkOgScope = 'postprocess' | 'realtime'
 
-// Shared defaults follow StarRTK-OG's config/og/default.yaml. The workspace
-// defaults to LLH output and does not generate retired or EX-only options.
+// New profiles follow the StarRTK-OG preset with 2.0.10 Moving Base options. The workspace
+// selects the output format separately. Omitted fields in imported YAML use
+// the engine's own defaults, which can differ from this preset.
 const rows: readonly [string, RtkLibExOption['format'], string, string][] = [
   [
     'pos1-posmode',
@@ -19,7 +51,7 @@ const rows: readonly [string, RtkLibExOption['format'], string, string][] = [
     'kinematic',
     '0:single,2:kinematic,3:static,4:static-start,5:movingbase,6:fixed',
   ],
-  ['pos1-frequency', 3, 'l1+l2+l5', '1:l1,2:l1+l2,3:l1+l2+l5,4:l1+l5'],
+  ['pos1-frequency', 3, 'l1+l2+l5', '1:l1,2:l1+l2,3:l1+l5,4:l1+l2+l5'],
   ['pos1-soltype', 3, 'forward', '0:forward,1:backward,2:combined,3:combined-nophasereset'],
   ['pos1-elmask', 1, '25', 'deg'],
   ['pos1-dynamics', 3, 'on', '0:off,1:on'],
@@ -30,9 +62,10 @@ const rows: readonly [string, RtkLibExOption['format'], string, string][] = [
   ['pos1-posopt2', 3, 'off', '0:off,1:on'],
   ['pos1-posopt5', 3, 'off', '0:off,1:on'],
   ['pos1-exclsats', 2, '', 'prn ...'],
-  ['pos1-navsys', 0, '41', '1:gps+2:sbas+4:glo+8:gal+16:qzs+32:bds+64:navic'],
+  ['pos1-navsys', 0, '45', '1:gps+4:glo+8:gal+16:qzs+32:bds+64:navic'],
   ['pos1-tint', 1, '1', 's'],
   ['pos2-armode', 3, 'fix-and-hold', '0:off,1:continuous,2:instantaneous,3:fix-and-hold'],
+  ['pos2-par-rank', 3, 'variance', '0:variance,1:snr,2:variance-snr'],
   ['pos2-gloarmode', 3, 'off', '0:off,1:on,2:autocal,3:fix-and-hold'],
   ['pos2-arthres', 1, '3', ''],
   ['pos2-arthresmin', 1, '1.3', ''],
@@ -63,20 +96,41 @@ const rows: readonly [string, RtkLibExOption['format'], string, string][] = [
   ['pos2-rejcode', 1, '100', 'm'],
   ['pos2-niter', 0, '2', ''],
   ['pos2-baselen', 1, '0', 'm'],
-  ['pos2-basesig', 1, '0', 'm'],
-  ['pos3-spp-mode', 3, 'ekf', '0:wls,1:ekf'],
+  ['pos2-basesig', 1, '0.005', 'm'],
+  ['pos2-mb-max-time', 1, '0.001', 's'],
+  ['pos2-mb-length-constraint', 3, 'on', '0:off,1:on'],
+  ['pos2-mb-max-length-error', 1, '0.03', 'm'],
+  ['pos2-mb-max-phase-residual', 1, '0.05', 'm'],
+  ['pos2-mb-heading-offset', 1, '0', 'deg'],
+  ['pos2-mb-pitch-offset', 1, '0', 'deg'],
+  ['pos2-mb-require-fixed', 3, 'on', '0:off,1:on'],
+  ['pos2-mb-min-horizontal', 1, '0.05', 'm'],
+  ['pos2-mb-max-heading-std', 1, '2', 'deg'],
+  ['pos2-mb-max-pitch-std', 1, '3', 'deg'],
+  ['pos3-spp-mode', 3, 'ekf', '0:wls,1:ekf,2:rwls'],
+  ['pos3-spp-frequency', 3, 'single', 'single,multi'],
   ['pos3-snrmask_r', 3, 'on', '0:off,1:on'],
   ['pos3-snrmask_L1', 2, '15', 'dB-Hz'],
   ['pos3-snrmask_L2', 2, '15', 'dB-Hz'],
   ['pos3-snrmask_L5', 2, '15', 'dB-Hz'],
-  ['pos3-accel-noise', 1, '2.0', 'm/s²'],
-  ['pos3-clock-bias-noise', 1, '5.0', 'm'],
+  ['pos3-accel-noise', 1, '1.0', 'm/s²'],
+  ['pos3-clock-bias-noise', 1, '25.0', 'm'],
   ['pos3-clock-drift-noise', 1, '1.0', 'm/s'],
   ['pos3-min-code-sigma', 1, '1.5', 'm'],
   ['pos3-min-doppler-sigma', 1, '0.2', 'm/s'],
   ['pos3-innovation-sigma', 1, '5.0', 'σ'],
+  ['pos3-code-innovation-sigma', 1, '3.5', 'σ'],
+  ['pos3-doppler-innovation-sigma', 1, '5.0', 'σ'],
+  ['pos3-code-huber-sigma', 1, '1.75', 'σ'],
+  ['pos3-doppler-huber-sigma', 1, '3.0', 'σ'],
+  ['pos3-rwls-code-huber-sigma', 1, '2.0', 'σ'],
+  ['pos3-rwls-doppler-huber-sigma', 1, '5.0', 'σ'],
+  ['pos3-doppler-sign', 3, 'auto', '0:rinex,1:reversed,2:auto,3:off'],
+  ['pos3-doppler-cn0-weighting', 3, 'off', '0:off,1:on'],
+  ['pos3-clock-drift-aids-bias', 3, 'on', '0:off,1:on'],
+  ['pos3-wls-reseed-on-reject', 3, 'on', '0:off,1:on'],
   ['pos3-max-gap', 1, '10.0', 's'],
-  ['out-solformat', 3, 'llh', '0:llh,1:xyz,2:enu,3:nmea'],
+  ['out-solformat', 3, 'nmea', '0:llh,1:xyz,2:enu,3:nmea,4:moving-base-csv,5:moving-base'],
   ['out-outhead', 3, 'on', '0:off,1:on'],
   ['out-outopt', 3, 'on', '0:off,1:on'],
   ['out-outvel', 3, 'off', '0:off,1:on'],
@@ -90,9 +144,12 @@ const rows: readonly [string, RtkLibExOption['format'], string, string][] = [
   ['out-geoid', 3, 'internal', '0:internal,1:egm96,2:egm08_2.5,3:egm08_1,4:gsi2000'],
   ['out-solstatic', 3, 'all', '0:all,1:single'],
   ['out-nmeaintv1', 1, '0', 's'],
+  ['out-nmeahdt', 3, 'on', '0:off,1:on'],
+  ['out-nmeaths', 3, 'off', '0:off,1:on'],
   ['out-nmeagst', 3, 'off', '0:off,1:on'],
   ['out-outstat', 3, 'off', '0:off,1:state,2:residual'],
   ['out-trace', 0, '0', '0–5'],
+  ['out-tdx-diagnostics', 3, 'off', '0:off,1:on'],
   ['stats-eratio1', 1, '300', ''],
   ['stats-eratio2', 1, '300', ''],
   ['stats-eratio5', 1, '300', ''],
@@ -166,6 +223,7 @@ function optionGroup(key: string): string {
   if (
     key.startsWith('pos2-ar') ||
     [
+      'pos2-par-rank',
       'pos2-gloarmode',
       'pos2-varholdamb',
       'pos2-gainholdamb',
@@ -195,7 +253,8 @@ export const STAR_RTK_OG_OPTIONS: readonly RtkLibExOption[] = rows.map(
     choices:
       format === 3
         ? detail.split(',').map((entry) => {
-            const [code, label] = entry.split(':', 2)
+            // Text-only choices such as the SPP frequency have no numeric alias.
+            const [code, label = code] = entry.split(':', 2)
             return { code, label }
           })
         : [],
@@ -248,6 +307,16 @@ const integerRuntimeOptions = new Set([
 ])
 const numericValue = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
 const snrKey = /^pos[23]-snrmask_L[125]$/
+// A zero gate inherits the shared innovation threshold. Zero Huber thresholds
+// disable downweighting. The remaining SPP numeric options must be positive.
+const nonnegativeSppOptions = new Set([
+  'pos3-code-innovation-sigma',
+  'pos3-doppler-innovation-sigma',
+  'pos3-code-huber-sigma',
+  'pos3-doppler-huber-sigma',
+  'pos3-rwls-code-huber-sigma',
+  'pos3-rwls-doppler-huber-sigma',
+])
 const textLimits = new Map([
   ['ant1-anttype', 63],
   ['ant2-anttype', 63],
@@ -280,7 +349,9 @@ function normalizeOption(option: RtkLibExOption, input: string): string {
       option.format === 1 &&
       numericValue.test(value) &&
       Number.isFinite(number) &&
-      (!option.key.startsWith('pos3-') || number > 0)
+      (!option.key.startsWith('pos3-') ||
+        number > 0 ||
+        (number === 0 && nonnegativeSppOptions.has(option.key)))
     )
       return String(number)
     if (
@@ -307,7 +378,7 @@ export function validateStarRtkOgParameters(params: RtkLibExParameters): RtkLibE
 
 interface OptionEntry {
   key: string
-  value: Scalar
+  value?: Scalar
   group?: string
 }
 
@@ -324,44 +395,43 @@ function runtimeGroup(scope: StarRtkOgScope, key: string): string | undefined {
   return undefined
 }
 
-function scalarText(node: unknown, key: string): string {
+function scalarText(node: unknown): string | undefined {
   if (isScalar(node)) {
     if (typeof node.value === 'string' && !node.value.includes('\0')) return node.value
     if (
       typeof node.value === 'boolean' ||
+      typeof node.value === 'bigint' ||
       (typeof node.value === 'number' && Number.isFinite(node.value))
     ) {
       return node.source ?? String(node.value)
     }
   }
-  throw new Error(`StarRTK-OG YAML 参数必须是标量：${key}`)
+  return undefined
 }
 
+// Project only the options understood by this build. Keep the original document
+// (including extensions, aliases and the other CLI's section) as the source of truth.
 function entriesIn(layer: YAMLMap, scope?: StarRtkOgScope): OptionEntry[] {
   const entries: OptionEntry[] = []
   const seen = new Set<string>()
   const modeGroups: readonly string[] = scope ? runtimeGroups[scope] : []
   const append = (nodeKey: unknown, nodeValue: unknown, group?: string) => {
-    const key = scalarText(nodeKey, 'key')
-    if (!/^[A-Za-z][\w-]*$/.test(key)) throw new Error(`无效的 StarRTK-OG YAML 参数名：${key}`)
-    if (seen.has(key)) throw new Error(`重复的 StarRTK-OG YAML 参数：${key}`)
+    const key = scalarText(nodeKey)
+    if (!key) return
     const expectedGroup = optionsByKey.get(key)?.group ?? (scope && runtimeGroup(scope, key))
+    if (expectedGroup && seen.has(key)) throw new Error(`重复的 StarRTK-OG YAML 参数：${key}`)
     if (group && expectedGroup && group !== expectedGroup)
       throw new Error(`StarRTK-OG YAML 参数分组错误：${key}`)
-    if (!isScalar(nodeValue)) throw new Error(`StarRTK-OG YAML 参数必须是标量：${key}`)
-    scalarText(nodeValue, key)
     seen.add(key)
-    entries.push({ key, value: nodeValue, group })
+    entries.push({ key, value: isScalar(nodeValue) ? nodeValue : undefined, group })
   }
 
   for (const { key: nodeKey, value } of layer.items) {
-    const key = scalarText(nodeKey, 'key')
+    const key = scalarText(nodeKey)
+    if (!key) continue
     if (!scope && scopes.some((mode) => mode === key)) continue
-    if (commonGroups.has(key) || modeGroups.includes(key)) {
-      if (!isMap(value)) throw new Error(`StarRTK-OG YAML 分组必须是映射：${key}`)
+    if ((commonGroups.has(key) || modeGroups.includes(key)) && isMap(value)) {
       for (const field of value.items) append(field.key, field.value, key)
-    } else if (isMap(value)) {
-      throw new Error(`未知的 StarRTK-OG YAML 分组：${key}`)
     } else {
       append(nodeKey, value)
     }
@@ -369,50 +439,75 @@ function entriesIn(layer: YAMLMap, scope?: StarRtkOgScope): OptionEntry[] {
   return entries
 }
 
-function readProfile(source: string) {
-  const document: Document = parseDocument(source.replace(/^\uFEFF/, ''))
+function profileDocument(source: string) {
+  const document: Document = parseDocument(source.replace(/^\uFEFF/, ''), { intAsBigInt: true })
   if (document.errors.length)
     throw new Error(`StarRTK-OG YAML 配置无效：${document.errors[0].message}`)
   if (document.contents === null) document.contents = document.createNode({})
   if (!isMap(document.contents)) throw new Error('StarRTK-OG 需要 .yaml 或 .yml 配置映射')
-  const common = entriesIn(document.contents)
-  const scoped = { postprocess: [] as OptionEntry[], realtime: [] as OptionEntry[] }
-  for (const scope of scopes) {
-    const layer = document.get(scope, true)
-    if (layer === undefined) continue
-    if (!isMap(layer)) throw new Error(`StarRTK-OG YAML 分组必须是映射：${scope}`)
-    scoped[scope] = entriesIn(layer, scope)
-  }
+  return document
+}
+
+export function validateStarRtkOgDocument(source: string): void {
+  profileDocument(source)
+}
+
+function readProfile(source: string, scope: StarRtkOgScope) {
+  const document = profileDocument(source)
+  const common = entriesIn(document.contents as YAMLMap)
+  const layer = document.get(scope, true)
+  const scoped = isMap(layer) ? entriesIn(layer, scope) : []
   return { document, common, scoped }
 }
 
-function solverParameters(entries: readonly OptionEntry[]): RtkLibExParameters {
-  const params: RtkLibExParameters = {}
-  for (const entry of entries) {
-    const option = optionsByKey.get(entry.key)
-    if (option) params[option.key] = normalizeOption(option, scalarText(entry.value, entry.key))
+function projectOptions(common: OptionEntry[], scoped: OptionEntry[], scope: StarRtkOgScope) {
+  const parameters: RtkLibExParameters = {}
+  const runtime: RtkLibExParameters = {}
+  const passthrough = new Set<string>()
+  const project = ({ key, value }: OptionEntry, local: boolean) => {
+    const option = optionsByKey.get(key)
+    const text = scalarText(value)
+    if (option) {
+      if (text !== undefined) {
+        try {
+          parameters[option.key] = normalizeOption(option, text)
+          passthrough.delete(option.key)
+          return
+        } catch {
+          // A newer engine may support a value that this form cannot represent.
+        }
+      }
+      // An unrecognized scoped override must also shadow a recognized shared value.
+      delete parameters[option.key]
+      passthrough.add(option.key)
+    } else if (local && runtimeGroup(scope, key) && text !== undefined) {
+      runtime[key] = text
+    } else {
+      passthrough.add(key)
+    }
   }
-  return params
+  for (const entry of common) project(entry, false)
+  for (const entry of scoped) project(entry, true)
+  return { parameters, runtime, passthrough }
+}
+
+export function inspectStarRtkOgConfig(source: string, scope: StarRtkOgScope) {
+  const { common, scoped } = readProfile(source, scope)
+  return projectOptions(common, scoped, scope)
 }
 
 export function parseStarRtkOgConfig(
   source: string,
   scope: StarRtkOgScope = 'postprocess',
 ): RtkLibExParameters {
-  const { common, scoped } = readProfile(source)
-  return solverParameters([...common, ...scoped[scope]])
+  return inspectStarRtkOgConfig(source, scope).parameters
 }
 
 export function readStarRtkOgRuntimeOptions(
   source: string,
   scope: StarRtkOgScope,
 ): RtkLibExParameters {
-  const { scoped } = readProfile(source)
-  return Object.fromEntries(
-    scoped[scope]
-      .filter(({ key }) => runtimeGroup(scope, key))
-      .map(({ key, value }) => [key, scalarText(value, key)]),
-  )
+  return inspectStarRtkOgConfig(source, scope).runtime
 }
 
 export function mergeStarRtkOgRuntimeOptions(
@@ -420,18 +515,24 @@ export function mergeStarRtkOgRuntimeOptions(
   options: RtkLibExParameters,
   scope: StarRtkOgScope,
 ): string {
-  const { document, scoped } = readProfile(source)
+  const { document, scoped } = readProfile(source, scope)
+  let changed = false
   for (const [key, input] of Object.entries(options)) {
     const group = runtimeGroup(scope, key)
     if (!group || typeof input !== 'string' || /[\r\n\0]/.test(input))
       throw new Error(`无效的 StarRTK-OG 参数：${key}`)
-    const existing = scoped[scope].find((entry) => entry.key === key)
+    const existing = scoped.find((entry) => entry.key === key)
+    if (scoped.some((entry) => entry.key === group)) continue
+    if (existing && scalarText(existing.value) === undefined) continue
+    if (existing ? scalarText(existing.value) === input : !input && source.trim()) continue
     const integer = integerRuntimeOptions.has(key)
     let value: string | number = input
     if (integer || numberRuntimeOptions.has(key)) {
       if (!input.trim()) {
-        if (existing)
+        if (existing) {
           document.deleteIn(existing.group ? [scope, existing.group, key] : [scope, key])
+          changed = true
+        }
         continue
       }
       const text = input.trim()
@@ -444,10 +545,11 @@ export function mergeStarRtkOgRuntimeOptions(
         throw new Error(`无效的 StarRTK-OG 参数：${key}`)
       }
     }
-    if (existing) existing.value.value = value
+    if (existing?.value) existing.value.value = value
     else document.setIn([scope, group, key], value)
+    changed = true
   }
-  return document.toString()
+  return changed ? document.toString() : source
 }
 
 export function rebaseStarRtkOgConfig(
@@ -455,14 +557,13 @@ export function rebaseStarRtkOgConfig(
   scope: StarRtkOgScope,
   resolvePath: (value: string) => string,
 ): string {
-  const { document, common, scoped } = readProfile(source)
-  const runtimeValues = new Map(
-    scoped[scope].map(({ key, value }) => [key, scalarText(value, key)]),
-  )
-  for (const entry of [...common, ...scoped[scope]]) {
+  const { document, common, scoped } = readProfile(source, scope)
+  const runtimeValues = new Map(scoped.map(({ key, value }) => [key, scalarText(value)]))
+  let changed = false
+  for (const entry of [...common, ...scoped]) {
     const { key, value } = entry
-    const path = scalarText(value, key)
-    if (!path.trim() || path.includes('://')) continue
+    const path = scalarText(value)
+    if (!value || !path?.trim() || path.includes('://')) continue
     const streamType = key.endsWith('-path')
       ? runtimeValues.get(key.replace(/-path$/, '-type'))
       : undefined
@@ -470,16 +571,19 @@ export function rebaseStarRtkOgConfig(
     const streamFile =
       scope === 'realtime' && group === 'streams' && (streamType === 'file' || streamType === '2')
     if (
-      key.startsWith('file-') ||
+      optionsByKey.get(key)?.group === 'files' ||
       streamFile ||
       (scope === 'postprocess' &&
         group === 'inputs' &&
         ['rover', 'base', 'navigation', 'solution'].includes(key))
     ) {
-      value.value = resolvePath(path)
+      const resolved = resolvePath(path)
+      if (path === resolved) continue
+      value.value = resolved
+      changed = true
     }
   }
-  return document.toString()
+  return changed ? document.toString() : source
 }
 
 export function starRtkIsSinglePoint(parameters?: RtkLibExParameters): boolean {
@@ -490,7 +594,7 @@ export function starRtkIsSinglePoint(parameters?: RtkLibExParameters): boolean {
 export function restoreStarRtkOgConfigContent(value: unknown): string {
   if (typeof value !== 'string') return ''
   try {
-    parseStarRtkOgConfig(value)
+    validateStarRtkOgDocument(value)
     return value
   } catch {
     return ''
@@ -524,27 +628,35 @@ export function mergeStarRtkOgConfig(
   params: RtkLibExParameters,
   scope: StarRtkOgScope = 'postprocess',
 ): string {
-  const { document, common, scoped } = readProfile(source)
+  const { document, common, scoped } = readProfile(source, scope)
   const edits = validateStarRtkOgParameters(params)
-  const inherited = solverParameters([...common, ...scoped[scope]])
-  if (!common.length && !document.has('postprocess') && !document.has('realtime')) {
+  const { parameters: inherited } = projectOptions(common, scoped, scope)
+  let changed = false
+  if (!source.trim()) {
     for (const option of STAR_RTK_OG_OPTIONS) {
+      // Keep ordinary generated profiles readable by pre-2.0.10 engines.
+      if (edits['pos1-posmode'] !== 'movingbase' &&
+          (option.key.startsWith('pos2-mb-') || ['out-nmeahdt', 'out-nmeaths'].includes(option.key))) continue
       const value = option.defaultValue
       if (value) document.setIn([option.group, option.key], yamlValue(option, value))
     }
+    changed = true
   }
   for (const [key, value] of Object.entries(edits)) {
     if (inherited[key] === value) continue
     const option = optionsByKey.get(key)!
     // An older spelling may appear after the canonical key. Edit the effective entry in place.
-    const existing = scoped[scope].findLast((entry) => optionsByKey.get(entry.key)?.key === key)
-    if (existing) {
+    const existing = scoped.findLast((entry) => optionsByKey.get(entry.key)?.key === key)
+    if (existing?.value) {
       existing.value.value = yamlValue(option, value)
+    } else if (existing && !existing.group) {
+      document.setIn([scope, existing.key], yamlValue(option, value))
     } else {
       document.setIn([scope, option.group, key], yamlValue(option, value))
     }
+    changed = true
   }
-  return document.toString()
+  return changed ? document.toString() : source
 }
 
 export function isStarRtkOgExecutable(path: string): boolean {

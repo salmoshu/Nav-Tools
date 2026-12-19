@@ -155,6 +155,19 @@ export async function openSolver(
           saveEngine()
           emit('rtkpost-finished', { runId, result })
         },
+        __solverEmitRecords: (records: string[], continuationTime?: string) => {
+          fullText += records.join('\n') + '\n'
+          liveEpochs += records.length - (continuationTime ? 1 : 0)
+          saveEngine()
+          emit('rtknavi-solution', {
+            runId: liveStatus.runId,
+            records,
+            continuationTime,
+            epochs: liveEpochs,
+            qualityCounts: {},
+            solution: null,
+          })
+        },
         __solverEmitLive: (start: number, count: number, runId?: string) => {
           const records = Array.from({ length: count }, (_, index) =>
             record(start + index, (index % 2) + 1),
@@ -251,11 +264,22 @@ export async function openSolver(
         },
         rtkPostCancelObservationRead: async () => undefined,
         rtkNaviStatus: async () => liveStatus,
-        rtkNaviStart: async (request: { runId: string }) => {
+        rtkNaviStart: async (request: {
+          runId: string
+          starRtkSolutionFormat?: string
+          outputPath?: string
+        }) => {
           Reflect.set(window, '__solverLiveRequest', request)
           liveEpochs = 0
-          fullText = '% GPST latitude(deg) longitude(deg) height(m) Q ns\n'
-          liveStatus = { runId: request.runId, state: 'running', outputPath: '/data/live.pos' }
+          fullText = request.starRtkSolutionFormat
+            ? ''
+            : '% GPST latitude(deg) longitude(deg) height(m) Q ns\n'
+          liveStatus = {
+            runId: request.runId,
+            state: 'running',
+            outputPath: request.outputPath || '/data/live.pos',
+            ...(request.starRtkSolutionFormat && { solutionFormat: request.starRtkSolutionFormat }),
+          }
           saveEngine()
           emit('rtknavi-status', liveStatus)
           return liveStatus

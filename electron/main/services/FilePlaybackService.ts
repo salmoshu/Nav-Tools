@@ -126,7 +126,7 @@ export class FilePlaybackService {
   public async readCheckpoints(value: unknown): Promise<ReplayCheckpoint[] | null> {
     const request = normalizeRequest(value)
     const tagPath = `${request.path}.tag`
-    const tag = await readFile(tagPath).catch((error: NodeJS.ErrnoException) => {
+    const tag = await readFile(tagPath).catch((error: { code?: string }) => {
       if (error.code === 'ENOENT') return null
       throw error
     })

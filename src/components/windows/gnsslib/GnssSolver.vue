@@ -88,6 +88,13 @@
       :title="solver.post.handoffNotice.value"
     />
     <el-alert
+      v-if="solver.mode.value === 'post' && solver.post.result.value?.solution?.format === 'native'"
+      class="solver-alert"
+      type="info"
+      :closable="false"
+      :title="t('gnssLib.starRtk.nativeOutput', { path: solver.post.result.value.outputPath })"
+    />
+    <el-alert
       v-if="solver.post.result.value?.warnings?.length && solver.session.mode.value === 'post'"
       class="solver-alert"
       type="warning"
@@ -239,11 +246,14 @@ async function openInGnss(): Promise<void> {
   const postFormat =
     solver.post.result.value?.solution?.format ??
     (solver.post.activeOptions.value.outputFormat === 'nmea' ? 'nmea' : 'rtklib-pos')
+  const format = mode === 'post' ? postFormat
+    : solver.realtime.status.value.solutionFormat === 'nmea' ? 'nmea' : 'rtklib-pos'
+  if (format === 'native') return
   await handoff.openSolutionInGnss({
     outputPath: solver.outputPath.value,
     runId: solver.session.runId.value,
     kind: mode === 'realtime' ? 'realtime-snapshot' : 'completed-result',
-    format: mode === 'post' ? postFormat : 'rtklib-pos',
+    format,
   })
 }
 

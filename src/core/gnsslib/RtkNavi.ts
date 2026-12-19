@@ -1,4 +1,6 @@
 import type { RtkPostConstellation, RtkPostOptions } from './RtkPost'
+import { fileFromGnssProfile } from './gnssProfilePath'
+import type { RtkLibExParameters } from './RtkLibExConfig'
 import {
   createDefaultRtkNaviAdvancedOptions,
   RTKNAVI_ADVANCED_CONFIG,
@@ -6,11 +8,13 @@ import {
   type RtkNaviAdvancedOptions,
 } from './RtkNaviAdvancedOptions'
 import { serializeRtkPostConfigOption } from './RtkPostConfig'
-import { NmeaRtkSolutionParser, towToCalendarTime } from './RtkSolution'
+import { NmeaRtkSolutionParser, RtkSolutionParser } from './RtkSolution'
 import {
+  inspectStarRtkOgConfig,
   mergeStarRtkOgConfig,
   parseStarRtkOgConfig,
-  readStarRtkOgRuntimeOptions,
+  starRtkFileFormat,
+  validateStarRtkMovingBase,
   starRtkIsSinglePoint,
   starRtkMaxBaseAgeS,
   type StarRtkOgConfigFields,
@@ -90,18 +94,21 @@ export interface RtkNaviSolution {
   longitude: number
   height: number
   quality: number
-  satellites: number
+  satellites: number | null
   age: number | null
   ratio: number | null
 }
 
 export interface RtkNaviSolutionEvent {
-  /** Each record contains one POS row or the NMEA sentences for one epoch. */
+  /** One POS row or the NMEA sentences for one epoch. A split read can start with a continuation. */
   records?: string[]
+  /** UTC epoch of the first record if it only supplies late HDT / THS sentences. */
+  continuationTime?: string
   runId: string
   epochs: number
   qualityCounts: Record<number, number>
-  solution: RtkNaviSolution
+  /** Null when a legacy Moving Base record has status flags but no coordinates. */
+  solution: RtkNaviSolution | null
 }
 
 export interface RtkNaviLogEvent {
@@ -163,6 +170,26 @@ export function starRtkRealtimeRequiresBase(request: StarRtkOgConfigFields): boo
   })
 }
 
+export function starRtkRealtimeOutputs(runtime: RtkLibExParameters, source = '', params: RtkLibExParameters = {}) {
+  return ['outstr1', 'outstr2'].flatMap((key) => {
+    const path = runtime[`${key}-path`]
+    if (!path || !['file', '2'].includes(runtime[`${key}-type`])) return []
+    const name = runtime[`${key}-format`]
+    const format = starRtkFileFormat(
+      name === 'pos' && params['out-solformat'] === 'moving-base' ? 'moving-base' : name,
+      params['out-fieldsep'],
+    )
+    return [{ path: fileFromGnssProfile(source, path), format }]
+  })
+}
+
+export function starRtkStreamType(type?: string): RtkNaviStreamType | undefined {
+  if (type === 'serial' || type === '1') return 'serial'
+  if (type === 'file' || type === '2') return 'file'
+  if (type === 'tcpcli' || type === '4') return 'tcpcli'
+  return undefined
+}
+
 export function buildRtkNaviConfig(
   request: RtkNaviSettings,
   outputPath: string,
@@ -170,10 +197,16 @@ export function buildRtkNaviConfig(
 ): string {
   if (request.engine === 'starrtk') {
     if (!request.executablePath.trim()) throw new Error('请设置 StarRTK-OG 可执行文件路径')
-    const extension = request.starRtkSolutionFormat === 'nmea' ? '.nmea' : '.pos'
-    if (!outputPath.trim().toLowerCase().endsWith(extension)) {
+    const { runtime, parameters } = inspectStarRtkOgConfig(request.starRtkConfigContent ?? '', 'realtime')
+    const params = { ...parameters, ...request.starRtkParameters }
+    const native = starRtkRealtimeOutputs(runtime, request.starRtkConfigPath, params)
+      .find((file) => file.path === outputPath)
+    const format = native?.format ?? request.starRtkSolutionFormat ?? 'pos'
+    const extension = `.${format}`
+    if (!native && outputPath.trim().toLowerCase().match(/\.(?:mb\.)?(?:pos|csv)$|\.nmea$/)?.[0] !== extension) {
       throw new Error(`StarRTK-OG 输出文件扩展名必须为 ${extension}`)
     }
+    validateStarRtkMovingBase(params, format !== 'pos' && format !== 'nmea')
     starRtkLiveInputArgs(request)
     starRtkMaxBaseAgeS(request.starRtkMaxBaseAgeS)
     starRtkReferenceArgs(request.starRtkReference)
@@ -302,9 +335,18 @@ export function buildRtkNaviConfig(
 }
 
 export function buildStarRtkRealtimeConfig(request: RtkNaviSettings): string {
-  return mergeStarRtkOgConfig(request.starRtkConfigContent ?? '', {
+  const source = request.starRtkConfigContent ?? ''
+  // rtcm selects the workspace writer by -o extension, except that .pos
+  // inherits the configured MB layout. Keep any override in the realtime scope.
+  const format = request.starRtkSolutionFormat ?? 'pos'
+  const profileFormat = format.startsWith('mb.') ? 'moving-base'
+    : format === 'csv' ? 'moving-base-csv' : format === 'nmea' ? 'nmea' : 'llh'
+  const overrideMb = request.starRtkSolutionFormat === 'pos' && source.trim() &&
+    parseStarRtkOgConfig(source, 'realtime')['out-solformat'] === 'moving-base'
+  return mergeStarRtkOgConfig(source, {
     ...request.starRtkParameters,
-    'out-solformat': request.starRtkSolutionFormat === 'nmea' ? 'nmea' : 'llh',
+    ...(overrideMb ? { 'out-solformat': 'llh' } : {}),
+    ...(!source.trim() ? { 'out-solformat': profileFormat, ...(format === 'mb.csv' ? { 'out-fieldsep': ',' } : {}) } : {}),
   }, 'realtime')
 }
 
@@ -331,14 +373,24 @@ function starRtkStreamSource(input: RtkNaviInputStream): string {
 
 function starRtkLiveInputArgs(request: RtkNaviSettings): string[] {
   const inputs = starRtkInputStreams(request)
-  const runtime = readStarRtkOgRuntimeOptions(request.starRtkConfigContent ?? '', 'realtime')
-  const flags = starRtkRealtimeRequiresBase(request) ? ['--rover', '--base'] : ['--rover']
+  const { parameters, runtime, passthrough } = inspectStarRtkOgConfig(request.starRtkConfigContent ?? '', 'realtime')
+  const single = starRtkIsSinglePoint({ ...parameters, ...request.starRtkParameters })
+  const flags = single ? ['--rover'] : ['--rover', '--base']
   return flags.flatMap((flag, index) => {
     const input = inputs[index]
-    if (input?.enabled && input.path.trim()) return [flag, starRtkStreamSource(input)]
     const prefix = `inpstr${index + 1}`
     const type = runtime[`${prefix}-type`]
-    if (type && type !== 'off' && type !== '0' && runtime[`${prefix}-path`]?.trim()) return []
+    const path = runtime[`${prefix}-path`]
+    const configured = starRtkStreamType(type)
+    if (input?.enabled && input.path.trim()) {
+      const original = configured === 'file' && path
+        ? fileFromGnssProfile(request.starRtkConfigPath ?? '', path) : path
+      if (input.type === configured && input.path === original && !input.timeTag && input.replaySpeed === 1) return []
+      return [flag, starRtkStreamSource(input)]
+    }
+    if (passthrough.has('streams') || passthrough.has(`${prefix}-path`) ||
+      passthrough.has(`${prefix}-type`) || (index === 1 && passthrough.has('pos1-posmode'))) return []
+    if (type && type !== 'off' && type !== '0' && (path?.trim() || !configured)) return []
     throw new Error(`StarRTK-OG 需要${index === 0 ? '流动站' : '基站'} RTCM3 输入`)
   })
 }
@@ -353,8 +405,7 @@ export function buildStarRtkRtcmArgs(
     ...starRtkLiveInputArgs(request),
     '-k',
     configPath,
-    '-o',
-    outputPath,
+    ...(outputPath ? ['-o', outputPath] : []),
     ...(request.starRtkMaxBaseAgeS === undefined ? [] : [
       '--max-base-age', String(starRtkMaxBaseAgeS(request.starRtkMaxBaseAgeS)),
     ]),
@@ -375,7 +426,7 @@ function starRtkReferenceArgs(reference: RtkNaviSettings['starRtkReference']): s
   return ['--reference', String(week), String(secondsOfWeek)]
 }
 
-export function parseRtkNaviSolutionRecord(record: string): RtkNaviSolution | null {
+export function parseRtkNaviSolutionRecord(record: string, coordinates = new RtkSolutionParser()): RtkNaviSolution | null {
   if (record.startsWith('$')) {
     const parser = new NmeaRtkSolutionParser()
     for (const line of record.split(/\r?\n/)) {
@@ -384,36 +435,10 @@ export function parseRtkNaviSolutionRecord(record: string): RtkNaviSolution | nu
     }
     return null
   }
-  const fields = record.trim().split(/\s+/)
-  if (fields.length < 7) return null
-  const time = /^\d{4}\/\d{2}\/\d{2}$/.test(fields[0])
-    ? `${fields[0]} ${fields[1]}`
-    // StarRTK-OG's realtime POS writer uses GPS week and seconds of week.
-    : /^\d+$/.test(fields[0]) ? towToCalendarTime(Number(fields[0]), Number(fields[1])) : null
-  if (!time) return null
-  const latitude = Number(fields[2])
-  const longitude = Number(fields[3])
-  const height = Number(fields[4])
-  const quality = Number(fields[5])
-  const satellites = Number(fields[6])
-  if (
-    ![latitude, longitude, height, quality, satellites].every(Number.isFinite) ||
-    !Number.isInteger(quality) ||
-    quality < 0 ||
-    quality > 9
-  ) {
-    return null
-  }
-  return {
-    time,
-    latitude,
-    longitude,
-    height,
-    quality,
-    satellites,
-    age: optionalNumber(fields[13]),
-    ratio: optionalNumber(fields[14]),
-  }
+  const point = coordinates.addLine(record)
+  if (!point) return null
+  const { time, latitude, longitude, height, quality, satellites, age, ratio } = point
+  return { time, latitude, longitude, height, quality, satellites, age, ratio }
 }
 
 function createInput(type: RtkNaviStreamType, enabled: boolean): RtkNaviInputStream {
@@ -447,12 +472,6 @@ function positionModeName(mode: number): string {
     'ppp-fixed',
   ]
   return names[mode]
-}
-
-function optionalNumber(value: string | undefined): number | null {
-  if (value === undefined || value.trim() === '') return null
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : null
 }
 
 function safeValue(value: unknown, label: string): string {

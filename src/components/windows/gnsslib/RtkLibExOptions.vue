@@ -103,6 +103,7 @@
                 v-if="field.choices.length"
                 :id="`${viewId}-${field.key}`"
                 :model-value="valueOf(field)"
+                :placeholder="profilePlaceholder(field)"
                 :aria-label="fieldLabel(field)"
                 :disabled="disabled || busy"
                 @update:model-value="(value: string) => change(field, value)"
@@ -118,6 +119,7 @@
                 v-else
                 :id="`${viewId}-${field.key}`"
                 :model-value="draftValues[field.key] ?? valueOf(field)"
+                :placeholder="profilePlaceholder(field)"
                 :aria-label="fieldLabel(field)"
                 :disabled="disabled || busy"
                 :title="fieldTitle(field)"
@@ -155,10 +157,18 @@ const props = withDefaults(
     embedded?: boolean
     searchLabel?: string
     options?: readonly RtkLibExOption[]
+    profileKeys?: ReadonlySet<string>
     labelNamespace?: 'rtklibEx' | 'starRtk'
     validateParameters?: (parameters: RtkLibExParameters) => RtkLibExParameters
   }>(),
-  { embedded: false, options: () => RTKLIB_EX_OPTIONS, labelNamespace: 'rtklibEx' },
+  {
+    embedded: false,
+    searchLabel: undefined,
+    options: () => RTKLIB_EX_OPTIONS,
+    profileKeys: undefined,
+    labelNamespace: 'rtklibEx',
+    validateParameters: undefined,
+  },
 )
 const emit = defineEmits<{
   'update:modelValue': [parameters: RtkLibExParameters]
@@ -230,7 +240,12 @@ function switchCategory(event: KeyboardEvent, index: number): void {
 }
 
 function valueOf(field: RtkLibExOption): string {
-  return props.modelValue[field.key] ?? field.defaultValue
+  return props.modelValue[field.key] ?? (props.profileKeys ? '' : field.defaultValue)
+}
+
+function profilePlaceholder(field: RtkLibExOption): string | undefined {
+  if (!props.profileKeys || field.key in props.modelValue) return undefined
+  return props.profileKeys.has(field.key) ? 'YAML' : t('gnssLib.starRtk.engineDefault')
 }
 
 function change(field: RtkLibExOption, raw: string): void {

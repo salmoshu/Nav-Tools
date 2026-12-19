@@ -308,7 +308,7 @@
               v-model="store.settings.outputPath"
               spellcheck="false"
               :disabled="store.running.value"
-              :placeholder="store.activeOptions.value.outputFormat === 'nmea' ? '.nmea' : '.pos'"
+              :placeholder="'.' + outputExtension"
             />
             <el-button :disabled="store.running.value" @click="chooseOutput"
               ><el-icon><FolderOpened /></el-icon
@@ -341,10 +341,20 @@
             <label :for="`${viewId}-star-output`">{{ t('gnssRaw.rtkpost.outputFormat') }}</label>
             <el-select
               :id="`${viewId}-star-output`"
-              v-model="store.settings.starRtk.outputFormat"
+              v-model="starRtkSelection"
               :disabled="store.running.value"
             >
+              <el-option
+                v-if="store.settings.starRtk.configContent"
+                value="yaml"
+                :label="t('gnssLib.starRtk.profileFormat')"
+              />
               <el-option value="llh" label="POS (LLH / GPST)" />
+              <el-option value="xyz" label="POS (XYZ)" />
+              <el-option value="enu" label="POS (ENU)" />
+              <el-option value="moving-base" label="Moving Base (36 · .mb.pos)" />
+              <el-option value="mb.csv" label="Moving Base (36 · .mb.csv)" />
+              <el-option value="moving-base-csv" label="Moving Base (27 · .csv)" />
               <el-option value="nmea" label="NMEA" />
             </el-select>
           </div>
@@ -478,7 +488,10 @@
           :title="t('gnssRaw.rtkpost.engineWarnings')"
           :description="store.result.value.warnings.join('\n')"
         />
-        <template v-if="solution">
+        <div v-if="solution?.format === 'native'" class="empty-output">
+          {{ t('gnssLib.starRtk.nativeOutput', { path: store.result.value?.outputPath }) }}
+        </div>
+        <template v-else-if="solution">
           <div class="result-path" :title="store.result.value?.outputPath">
             {{ store.result.value?.outputPath }}
           </div>
@@ -524,14 +537,39 @@ import { Download, FolderOpened } from '@element-plus/icons-vue'
 import { t } from '@/i18n'
 import { useRtkPost } from '@/composables/useRtkPost'
 import { formatRtkPostTime, parseCalendarTime } from '@/core/gnsslib/RtkPostProgress'
-import { isStarRtkOgExecutable } from '@/core/gnsslib/StarRtkOgConfig'
+import { isStarRtkOgExecutable, starRtkFileFormat } from '@/core/gnsslib/StarRtkOgConfig'
 import GnssSolverOptions from './GnssSolverOptions.vue'
 import StarRtkOptions from './StarRtkOptions.vue'
 import RtkLibExOptions from './RtkLibExOptions.vue'
-import { RTK_POST_ENGINES, RTK_POST_ENGINE_LABELS } from '@/core/gnsslib/RtkPost'
+import { RTK_POST_ENGINES, RTK_POST_ENGINE_LABELS, type StarRtkOutputFormat } from '@/core/gnsslib/RtkPost'
 import type { SolverOptionKey, SolverOptionValue } from '@/core/gnsslib/GnssSolverOptions'
 
 const store = useRtkPost()
+const outputExtension = computed(() => starRtkFileFormat(
+  store.activeOptions.value.outputFormat,
+  store.settings.starRtk.nativeParameters['out-fieldsep'],
+))
+// Post-processing chooses columns from YAML, independent of the file name.
+const starRtkSelection = computed<StarRtkOutputFormat | 'mb.csv'>({
+  get() {
+    const format = store.settings.starRtk.outputFormat
+    return format === 'moving-base' && outputExtension.value === 'mb.csv' ? 'mb.csv' : format
+  },
+  set(selection) {
+    const profile = store.settings.starRtk
+    const previous = outputExtension.value
+    if (selection === 'mb.csv' || selection === 'moving-base') {
+      profile.nativeParameters['out-fieldsep'] = selection === 'mb.csv' ? ',' : ''
+    }
+    profile.outputFormat = selection === 'mb.csv' ? 'moving-base' : selection
+    if (selection !== 'yaml' && (previous.includes('csv') || previous === 'mb.pos' ||
+      profile.outputFormat.startsWith('moving-base'))) {
+      store.settings.outputPath = store.settings.outputPath.replace(
+        /\.(?:(?:mb\.)?(?:pos|csv)|nmea)$/i, '.' + outputExtension.value,
+      )
+    }
+  },
+})
 const props = defineProps<{ embedded?: boolean; view?: string }>()
 const viewId = `rtkpost-${useId()}`
 const localView = ref('processing')
@@ -635,7 +673,8 @@ const progressStatus = computed(() => {
   return undefined
 })
 
-watch([() => store.settings.engine, () => store.activeOptions.value.outputFormat], () =>
+watch([() => store.settings.engine, () => store.activeOptions.value.outputFormat,
+  () => store.settings.starRtk.nativeParameters['out-fieldsep']], () =>
   store.suggestOutput(),
 )
 

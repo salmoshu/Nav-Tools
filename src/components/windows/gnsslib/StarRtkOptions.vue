@@ -22,16 +22,22 @@
         {{ t('gnssLib.starRtk.saveYaml') }}
       </el-button>
     </div>
+    <details v-if="profile?.passthrough.size" class="star-native-extra" data-testid="starrtk-passthrough">
+      <summary>{{ t('gnssLib.starRtk.passthrough', { count: profile.passthrough.size }) }}</summary>
+      <code>{{ [...profile.passthrough].join(', ') }}</code>
+    </details>
     <RtkLibExOptions
-      v-model="parameters"
+      :model-value="parameters"
       :config-path="configPath"
       :disabled="disabled || busy || !!error"
       :options="editableOptions"
+      :profile-keys="configContent.trim() ? profile?.passthrough : undefined"
       :search-label="t('gnssLib.starRtk.searchYaml')"
       :save-config="saveConfig"
       :validate-parameters="validateStarRtkOgParameters"
       label-namespace="starRtk"
       embedded
+      @update:model-value="updateParameters"
     />
     <details class="star-native-source">
       <summary>StarRTK-OG YAML</summary>
@@ -54,12 +60,14 @@ import { Download, FolderOpened } from '@element-plus/icons-vue'
 import { ElMessage } from '@/components/appMessage'
 import type { RtkLibExParameters } from '@/core/gnsslib/RtkLibExConfig'
 import {
-  parseStarRtkOgConfig,
-  readStarRtkOgRuntimeOptions,
+  inspectStarRtkOgConfig,
+  isStarRtkProfileFormat,
+  mergeStarRtkOgConfig,
   STAR_RTK_OG_OPTIONS,
   type StarRtkOgScope,
   validateStarRtkOgParameters,
 } from '@/core/gnsslib/StarRtkOgConfig'
+import type { StarRtkOutputFormat } from '@/core/gnsslib/RtkPost'
 import { t } from '@/i18n'
 import RtkLibExOptions from './RtkLibExOptions.vue'
 
@@ -69,39 +77,52 @@ const props = defineProps<{
   saveConfig(): Promise<string | null>
 }>()
 const emit = defineEmits<{
-  'output-format': [format: 'llh' | 'nmea']
-  'runtime-options': [options: RtkLibExParameters, sourcePath: string]
+  'output-format': [format: StarRtkOutputFormat]
+  'runtime-options': [options: RtkLibExParameters, sourcePath: string, passthrough: Set<string>]
 }>()
 const parameters = defineModel<RtkLibExParameters>('parameters', { required: true })
 const configPath = defineModel<string>('configPath', { required: true })
 const configContent = defineModel<string>('configContent', { required: true })
 const editableOptions = STAR_RTK_OG_OPTIONS.filter((field) => field.key !== 'out-solformat')
 const busy = ref(false)
-const error = computed(() => {
+const inspection = computed(() => {
   try {
-    parseStarRtkOgConfig(configContent.value, props.scope)
-    return ''
+    return { profile: inspectStarRtkOgConfig(configContent.value, props.scope), error: '' }
   } catch (err) {
-    return err instanceof Error ? err.message : String(err)
+    return { error: err instanceof Error ? err.message : String(err) }
   }
 })
+const error = computed(() => inspection.value.error)
+const profile = computed(() => inspection.value.profile)
 
-function apply(content: string, parsed: RtkLibExParameters, sourcePath = configPath.value): void {
-  const runtime = readStarRtkOgRuntimeOptions(content, props.scope)
-  const { 'out-solformat': outputFormat, ...options } = parsed
+function updateParameters(values: RtkLibExParameters): void {
+  if (configContent.value.trim()) {
+    configContent.value = mergeStarRtkOgConfig(configContent.value, values, props.scope)
+  }
+  parameters.value = values
+}
+
+function apply(content: string, sourcePath = configPath.value): number {
+  const { parameters: parsed, runtime, passthrough } = inspectStarRtkOgConfig(content, props.scope)
+  const { 'out-solformat': format, ...options } = parsed
   configContent.value = content
   parameters.value = options
-  if (outputFormat) emit('output-format', outputFormat === 'nmea' ? 'nmea' : 'llh')
-  emit('runtime-options', runtime, sourcePath)
+  if (isStarRtkProfileFormat(format)) {
+    emit('output-format', format)
+  } else if (props.scope === 'postprocess') {
+    emit('output-format', content.trim() ? 'yaml' : 'llh')
+  }
+  emit('runtime-options', runtime, sourcePath, passthrough)
+  return Object.keys(parsed).length
 }
 
 function edit(event: Event): void {
   const content = (event.target as HTMLTextAreaElement).value
-  configContent.value = content
   try {
-    apply(content, parseStarRtkOgConfig(content, props.scope))
+    apply(content)
   } catch {
     // Keep the invalid draft visible while the user corrects it.
+    configContent.value = content
   }
 }
 
@@ -120,10 +141,9 @@ async function load(): Promise<void> {
     if (!paths?.[0]) return
     if (!/\.ya?ml$/i.test(paths[0])) throw new Error(t('gnssLib.starRtk.yamlRequired'))
     const content = await api.rtkPostReadConfig(paths[0])
-    const parsed = parseStarRtkOgConfig(content, props.scope)
+    const count = apply(content, paths[0])
     configPath.value = paths[0]
-    apply(content, parsed, paths[0])
-    ElMessage.success(t('gnssRaw.rtkpost.configLoaded', { count: Object.keys(parsed).length }))
+    ElMessage.success(t('gnssLib.starRtk.loaded', { count }))
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : String(err))
   } finally {
@@ -144,6 +164,19 @@ async function save(): Promise<void> {
 </script>
 
 <style scoped>
+.star-native-extra {
+  margin-block: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+  overflow-wrap: anywhere;
+}
+
+.star-native-extra summary,
+.star-native-source summary {
+  cursor: pointer;
+}
+
 .star-native-source {
   margin-top: 12px;
 }

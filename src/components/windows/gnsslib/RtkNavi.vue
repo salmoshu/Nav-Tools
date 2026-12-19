@@ -305,6 +305,9 @@
             >
               <el-option value="pos" label="POS (LLH / GPST)" />
               <el-option value="nmea" label="NMEA" />
+              <el-option value="mb.pos" label="Moving Base (36 · .mb.pos)" />
+              <el-option value="mb.csv" label="Moving Base (36 · .mb.csv)" />
+              <el-option value="csv" label="Moving Base (27 · .csv)" />
             </el-select>
           </div>
           <label v-if="store.isStarRtk.value && !store.isStarRtkSingle.value" class="file-row solver-config-output">
@@ -350,7 +353,7 @@
             scope="realtime"
             :disabled="store.running.value"
             :save-config="store.saveStarRtkConfig"
-            @output-format="store.updateStarRtkSolutionFormat($event === 'nmea' ? 'nmea' : 'pos')"
+            @output-format="store.updateStarRtkSolutionFormat(starRtkFileFormat($event, store.settings.starRtk.nativeParameters['out-fieldsep']))"
             @runtime-options="store.applyStarRtkRuntimeOptions"
           />
           <template v-else>
@@ -442,7 +445,7 @@ import { FolderOpened, Refresh } from '@element-plus/icons-vue'
 import { t } from '@/i18n'
 import { useRtkNavi } from '@/composables/useRtkNavi'
 import type { RtkNaviStreamType } from '@/core/gnsslib/RtkNavi'
-import { isStarRtkOgExecutable } from '@/core/gnsslib/StarRtkOgConfig'
+import { isStarRtkOgExecutable, starRtkFileFormat } from '@/core/gnsslib/StarRtkOgConfig'
 import type { SolverOptionKey, SolverOptionValue } from '@/core/gnsslib/GnssSolverOptions'
 import GnssSolverOptions from './GnssSolverOptions.vue'
 import StarRtkOptions from './StarRtkOptions.vue'

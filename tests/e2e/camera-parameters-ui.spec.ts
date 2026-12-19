@@ -220,7 +220,8 @@ test('preserves camera inputs across tabs and displays background task states at
       ).toBeLessThanOrEqual(1)
       if (name === '自动标定') {
         await expect(page.locator('.cal-target-group')).toHaveCount(2)
-        await expect(page.locator('.cal-reason')).toHaveText('测量通道已断开，请重新连接。')
+        await expect(pane.locator('.cal-phase')).toHaveText('标定失败')
+        await expect(page.locator('.cal-progress')).toHaveCount(0)
       }
       await page.screenshot({
         animations: 'disabled',

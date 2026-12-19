@@ -359,7 +359,10 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
   };
 
   const resolveFileElapsedMilliseconds = (line: string): number => {
-    const clock = parseNmeaClock(line);
+    const mb = fileReplayRtkSolutionParser.lastMovingBase;
+    const clock = mb
+      ? mb.week * 604800000 + Math.round(mb.tow * 1000)
+      : parseNmeaClock(line);
     if (clock === null) return fileReplayLastElapsed;
 
     if (
@@ -390,7 +393,8 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
     const lineIndex = fileReplayLineIndex;
     fileReplayLineIndex += 1;
     // 同一个有状态解析器持续接收表头和数据行，支持 LLH/XYZ/ENU 等 POS 布局。
-    const rtkSolution = fileReplayRtkSolutionParser.addLine(line);
+    const rtkSolution =
+      fileReplayRtkSolutionParser.addLine(line) ?? fileReplayRtkSolutionParser.lastGap;
 
     if (dataFormat.value === 'regex') {
       dataType = 'regex';

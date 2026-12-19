@@ -1,4 +1,5 @@
 import { validateNmeaChecksum } from '../data/NmeaStreamParser'
+import { fileFromGnssProfile } from './gnssProfilePath'
 import { RtkSolutionParser, nmeaQualityToRtkQuality } from './RtkSolution'
 import type { RtkPostTimeSpan } from './RtkPostProgress'
 import {
@@ -9,8 +10,12 @@ import {
 import {
   mergeStarRtkOgConfig,
   parseStarRtkOgConfig,
-  readStarRtkOgRuntimeOptions,
+  inspectStarRtkOgConfig,
   starRtkIsSinglePoint,
+  isStarRtkProfileFormat,
+  starRtkFileFormat,
+  validateStarRtkMovingBase,
+  type StarRtkProfileFormat,
   type StarRtkOgConfigFields,
 } from './StarRtkOgConfig'
 
@@ -23,8 +28,8 @@ export const RTK_POST_ENGINE_LABELS: Readonly<Record<RtkPostEngine, string>> = {
   starrtk: 'StarRTK-OG',
   'rtklib-ex': 'RTKLIB-EX',
 }
-export type RtkPostOutputFormat = 'llh' | 'xyz' | 'enu' | 'nmea'
-export type StarRtkOutputFormat = 'llh' | 'nmea'
+export type RtkPostOutputFormat = StarRtkProfileFormat
+export type StarRtkOutputFormat = RtkPostOutputFormat | 'yaml'
 export type RtkPostTimeFormat = 'tow' | 'hms'
 
 export interface RtkPostOptions {
@@ -94,6 +99,7 @@ export interface RtkPostOptions {
 
 export interface RtkPostSettings extends StarRtkOgConfigFields {
   engine?: RtkPostEngine
+  starRtkUseProfileFormat?: boolean
   rtklibExParameters?: RtkLibExParameters
   executablePath: string
   roverObsPath: string
@@ -122,7 +128,7 @@ export interface RtkPostObservationSpans {
 }
 
 export interface RtkPostSolutionSummary {
-  format?: 'rtklib-pos' | 'nmea'
+  format?: 'rtklib-pos' | 'nmea' | 'native'
   epochs: number
   fixed: number
   float: number
@@ -247,6 +253,7 @@ export function defaultRtkPostOutputPath(
   roverObsPath: string,
   outputFormat: RtkPostOutputFormat,
   engine: RtkPostEngine = 'rnx2rtkp',
+  separator?: string,
 ): string {
   const source = roverObsPath.trim().replace(/[?#].*$/, '')
   if (!source) return ''
@@ -254,7 +261,7 @@ export function defaultRtkPostOutputPath(
   const extension = withoutCompression.match(/\.[^./\\]+$/)?.[0] ?? ''
   const base = extension ? withoutCompression.slice(0, -extension.length) : withoutCompression
   const suffix = engine === 'starrtk' ? '.starrtk' : engine === 'rtklib-ex' ? '.rtklib-ex' : ''
-  return `${base}${suffix}.${outputFormat === 'nmea' ? 'nmea' : 'pos'}`
+  return `${base}${suffix}.${starRtkFileFormat(outputFormat, separator)}`
 }
 
 export function rtkPostRequiresBase(
@@ -278,22 +285,39 @@ export function rtkPostRequiresBase(
 }
 
 function starRtkPostPaths(request: RtkPostSettings) {
-  const runtime = readStarRtkOgRuntimeOptions(request.starRtkConfigContent ?? '', 'postprocess')
-  const rover = requiredPath(optionalPath(request.roverObsPath) || runtime.rover, '流动站 RINEX OBS')
-  const base = rtkPostRequiresBase(request)
-    ? requiredPath(optionalPath(request.baseObsPath) || runtime.base, '基站 RINEX OBS')
-    : ''
+  const { runtime, passthrough, parameters } = inspectStarRtkOgConfig(
+    request.starRtkConfigContent ?? '', 'postprocess',
+  )
+  const relative = !starRtkIsSinglePoint({ ...parameters, ...request.starRtkParameters })
+  const rover = optionalPath(request.roverObsPath) || runtime.rover
+  const base = relative ? optionalPath(request.baseObsPath) || runtime.base : ''
   const output = requiredPath(optionalPath(request.outputPath) || runtime.solution, '解决方案输出')
   requiredPath(request.executablePath, 'StarRTK-OG 可执行文件')
   const navigation = Array.isArray(request.navPaths)
     ? request.navPaths.map(optionalPath).filter(Boolean)
     : []
   if (!navigation.length && runtime.navigation) navigation.push(runtime.navigation)
-  if (navigation.length !== 1) throw new Error('StarRTK-OG 需要一个 RINEX NAV 文件')
-  if (request.options?.outputFormat !== 'llh' && request.options?.outputFormat !== 'nmea') {
-    throw new Error('StarRTK-OG 工作区支持 POS (LLH) 或 NMEA 输出')
+  if (!isStarRtkProfileFormat(request.options?.outputFormat)) {
+    throw new Error('StarRTK-OG 输出格式无效')
   }
-  return { rover, base, navigation: navigation[0], output }
+  const format = request.starRtkUseProfileFormat ? parameters['out-solformat'] : request.options.outputFormat
+  validateStarRtkMovingBase({ ...parameters, ...request.starRtkParameters }, !!format?.startsWith('moving-base'))
+  // Any positional argument makes OG ignore *all* profile inputs. Only supply a
+  // complete replacement set when the user selected different input files.
+  const fromProfile = (file: string | undefined, original: string | undefined) =>
+    !file || file === original ||
+    (!!original && file === fileFromGnssProfile(request.starRtkConfigPath ?? '', original))
+  const nativeInputs = navigation.length <= 1 && fromProfile(rover, runtime.rover) &&
+    fromProfile(base, runtime.base) && fromProfile(navigation[0], runtime.navigation)
+  const futureInputs = ['inputs', 'rover', 'navigation', 'base', 'pos1-posmode']
+    .some((key) => passthrough.has(key))
+  if (nativeInputs && (futureInputs || (rover && (!relative || base) && navigation.length))) {
+    return { inputs: [], output }
+  }
+  requiredPath(rover, '流动站 RINEX OBS')
+  if (relative && !base && !passthrough.has('pos1-posmode')) requiredPath(base, '基站 RINEX OBS')
+  if (navigation.length !== 1) throw new Error('StarRTK-OG 需要一个 RINEX NAV 文件')
+  return { inputs: [rover, ...(base ? [base] : []), navigation[0]], output }
 }
 
 export function validateRtkPostSettings(request: RtkPostSettings): void {
@@ -303,10 +327,10 @@ export function validateRtkPostSettings(request: RtkPostSettings): void {
 
 export function buildRtkPostArgs(request: RtkPostRunRequest | RtkPostSettings): string[] {
   if (request.engine === 'starrtk') {
-    const { base, rover, navigation, output } = starRtkPostPaths(request)
+    const { inputs, output } = starRtkPostPaths(request)
     const args = ['post', '-k', requiredPath(request.configPath, 'StarRTK-OG YAML'), '-o', output]
     appendRtkPostTimeArgs(args, request.options)
-    return [...args, rover, ...(base ? [base] : []), navigation]
+    return [...args, ...inputs]
   }
   const rover = requiredPath(request.roverObsPath, '流动站 RINEX OBS')
   const output = requiredPath(request.outputPath, '解决方案输出')
@@ -397,9 +421,12 @@ function appendRtkPostTimeArgs(args: string[], options: RtkPostOptions): void {
 }
 
 export function buildStarRtkPostConfig(request: RtkPostSettings): string {
-  return mergeStarRtkOgConfig(request.starRtkConfigContent ?? '', {
+  const source = request.starRtkConfigContent ?? ''
+  const keepFormat = request.starRtkUseProfileFormat ??
+    inspectStarRtkOgConfig(source, 'postprocess').passthrough.has('out-solformat')
+  return mergeStarRtkOgConfig(source, {
     ...request.starRtkParameters,
-    'out-solformat': request.options.outputFormat === 'nmea' ? 'nmea' : 'llh',
+    ...(keepFormat ? {} : { 'out-solformat': request.options.outputFormat }),
   }, 'postprocess')
 }
 
@@ -467,7 +494,7 @@ export class RtkPostSolutionParser {
       const quality = validQuality(fields[6])
       return quality === null ? null : nmeaQualityToRtkQuality(quality)
     }
-    return this.coordinateParser.addLine(line)?.quality ?? null
+    return this.coordinateParser.addLine(line)?.quality ?? this.coordinateParser.lastGap?.quality ?? null
   }
 }
 

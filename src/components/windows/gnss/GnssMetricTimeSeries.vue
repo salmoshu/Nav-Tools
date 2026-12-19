@@ -114,6 +114,7 @@ import {
   type MetricOverlaySample,
 } from '@/core/gnss/MetricOverlay'
 import { NumericEpochStore } from '@/core/gnss/NumericEpochStore'
+import type { OrientationField } from '@/composables/gnss/useGnssAttitude'
 import { createSatelliteTimeSeriesRenderer } from '@/core/render/createSatelliteTimeSeriesRenderer'
 import type {
   SatelliteRendererKind,
@@ -123,7 +124,7 @@ import type {
 import { FIX_STATUS_QUALITIES, fixStatusColor, normalizeFixStatusQuality } from './fixStatusColors'
 import { drawCurrentTrackMarker } from './drawCurrentTrackMarker'
 
-type MetricField = 'E' | 'N' | 'U' | 'SPEED' | 'SATS_USED' | 'HORIZONTAL_ERROR'
+type MetricField = 'E' | 'N' | 'U' | 'SPEED' | 'SATS_USED' | 'HORIZONTAL_ERROR' | OrientationField
 
 /**
  * x 视口跨图表联动：左键平移与右键 x 伸缩经模块级广播通道（metricViewportSync）
@@ -155,9 +156,11 @@ const props = withDefaults(
     axisDecimals?: number
     /** 同源图表只在最下方显示共享时间滚动条。 */
     xScrollbar?: boolean
+    hideTimeLabels?: boolean
     referencePoints?: readonly MetricOverlaySample[]
     referenceTimeOffset?: number
     sourceOverride?: NumericEpochStore | null
+    sourceRevision?: number
     referenceColor?: string
     referenceColors?: Readonly<Record<number, string>>
     referenceLabel?: string
@@ -211,7 +214,11 @@ const fileTimeline = scopedDisplay?.timeline ?? useFileTimeline()
 const { chartTheme, resolvedTheme } = useTheme()
 
 function getPrimarySourceStore(): NumericEpochStore {
-  if (props.sourceOverride) return props.sourceOverride
+  if (props.sourceOverride) {
+    // A live HDT/THS may update the most recent row without growing the store.
+    void props.sourceRevision
+    return props.sourceOverride
+  }
   if (props.field === 'SATS_USED') return satelliteCountEpochHistory.value
   return props.field === 'SPEED' ? speedEpochHistory.value : positionEpochHistory.value
 }
@@ -462,6 +469,7 @@ function updateLayout(containerHeight: number): void {
   }
   // 为时间刻度和滚动条分别留空间，缩放时不改变绘图区高度。
   if (props.xScrollbar) layout.bottom = Math.max(layout.bottom, 40)
+  else if (props.hideTimeLabels) layout.bottom = 6
 }
 
 function paddedRange(range: { min: number; max: number } | null): {
@@ -678,7 +686,9 @@ function drawAxes(): void {
       normalizeFixStatusQuality(store.getValue('QUALITY', headingIndex)),
     )
 
-    const xTickCount = plotWidth < 320 ? 4 : 6
+    // The two endpoint labels are aligned inward and need an extra half label of room.
+    const labelWidth = context.measureText(store.formatTime(0)).width
+    const xTickCount = Math.max(1, Math.min(6, Math.floor(plotWidth / (1.5 * labelWidth + 8))))
     for (let tick = 0; tick <= xTickCount; tick += 1) {
       const ratio = tick / xTickCount
       const index = Math.max(
@@ -699,7 +709,7 @@ function drawAxes(): void {
       context.fillStyle = colors.textMuted
       context.textAlign = tick === 0 ? 'left' : tick === xTickCount ? 'right' : 'center'
       context.textBaseline = 'top'
-      context.fillText(store.formatTime(index), x, layout.top + plotHeight + 9)
+      if (!props.hideTimeLabels) context.fillText(store.formatTime(index), x, layout.top + plotHeight + 9)
     }
 
     if (selectionTimeMs.value !== null) {
@@ -1146,7 +1156,7 @@ function clearHover(): void {
   emit('cursor-position', null)
 }
 
-watch([sourceStore, sourceLength], ([store], [previousStore]) => {
+watch([sourceStore, sourceLength, () => props.sourceRevision], ([store], [previousStore]) => {
   const nextLength = sourceStore.value.length
   if (store !== previousStore || nextLength < previousLength) fitSatelliteCountOnUpdate = true
   if (props.tracking && nextLength > 0) {

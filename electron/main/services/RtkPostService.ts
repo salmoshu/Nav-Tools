@@ -35,11 +35,13 @@ import {
 } from '../../../src/core/gnsslib/RtkPostProgress'
 import { readRinexObservationSpan } from './RinexObservationSpan'
 import {
-  parseStarRtkOgConfig,
+  inspectStarRtkOgConfig,
+  isStarRtkProfileFormat,
+  starRtkFileFormat,
   readStarRtkOgRuntimeOptions,
-  rebaseStarRtkOgConfig,
 } from '../../../src/core/gnsslib/StarRtkOgConfig'
 
+import { prepareStarRtkProfile } from './StarRtkProfile'
 import { gnssSolverTasks } from './GnssSolverTasks'
 const MAX_LOG_CHARS = 200_000
 
@@ -178,6 +180,7 @@ export class RtkPostService {
       }
       if (request.starRtkConfigContent === undefined && request.starRtkConfigPath) {
         request.starRtkConfigContent = await this.readConfig(request.starRtkConfigPath)
+        request.starRtkUseProfileFormat ??= true
       }
       const runtime = readStarRtkOgRuntimeOptions(request.starRtkConfigContent ?? '', 'postprocess')
       const absolute = (value: string | undefined): string => value ? path.resolve(configDirectory, value) : ''
@@ -202,15 +205,19 @@ export class RtkPostService {
       }
     }
     validateRtkPostSettings(request)
-    const starProfile = starRtk
-      ? rebaseStarRtkOgConfig(buildStarRtkPostConfig(request), 'postprocess', (value) => path.resolve(configDirectory, value))
-      : undefined
+    const starProfile = starRtk ? buildStarRtkPostConfig(request) : undefined
+    let nativeFormat = false
+    let separator: string | undefined
     if (starRtk) {
       await fs.mkdir(path.dirname(request.outputPath), { recursive: true })
-      const params = parseStarRtkOgConfig(starProfile ?? '')
+      const { parameters: params, passthrough } = inspectStarRtkOgConfig(starProfile ?? '', 'postprocess')
+      nativeFormat = passthrough.has('out-solformat')
+      separator = params['out-fieldsep']
       const direction = params['pos1-soltype']
+      const format = params['out-solformat']
       request.options = {
         ...request.options,
+        ...(request.starRtkUseProfileFormat && isStarRtkProfileFormat(format) ? { outputFormat: format } : {}),
         solutionType: direction === 'backward' ? 1 : direction?.startsWith('combined') ? 2 : 0,
       }
     }
@@ -220,18 +227,20 @@ export class RtkPostService {
       let nativeOutputPath = request.outputPath
       if (starProfile !== undefined) {
         const directory = await fs.mkdtemp(path.join(path.dirname(request.outputPath), '.starrtk-'))
-        const configPath = path.join(directory, 'starrtk-og.yaml')
+        let profile: Awaited<ReturnType<typeof prepareStarRtkProfile>> | undefined
         nativeOutputPath = path.join(
           directory,
-          request.options.outputFormat === 'nmea' ? 'solution.nmea' : 'solution.pos',
+          `solution.${starRtkFileFormat(request.options.outputFormat, separator)}`,
         )
         cleanup = async () => {
           await fs.rm(nativeOutputPath, { force: true }).catch(() => undefined)
-          await fs.rm(configPath, { force: true }).catch(() => undefined)
+          await profile?.cleanup().catch(() => undefined)
           await fs.rmdir(directory).catch(() => undefined)
         }
-        await fs.writeFile(configPath, starProfile, 'utf8')
-        request.configPath = configPath
+        profile = await prepareStarRtkProfile(
+          request.starRtkConfigPath, starProfile, path.join(directory, 'starrtk-og.yaml'), 'postprocess',
+        )
+        request.configPath = profile.path
       } else {
         const effectiveConfig = await writeEffectiveRtkPostConfig(request)
         cleanup = effectiveConfig.cleanup
@@ -348,6 +357,7 @@ export class RtkPostService {
                 request,
                 starRtk ? undefined : previousOutput,
                 engineName,
+                nativeFormat,
               )
               if (starRtk && !job.cancelled) {
                 job.publishing = true
@@ -420,7 +430,7 @@ export class RtkPostService {
       request.roverObsPath,
       ...(relative ? [request.baseObsPath] : []),
       ...request.navPaths.filter((item) => item),
-    ]
+    ].filter((input) => !starRtk || input)
     for (const input of inputs) await requireFile(input, '输入文件')
     const configPath = starRtk ? '' : request.configPath
     const protectedConfigPath = starRtk ? request.starRtkConfigPath || '' : configPath
@@ -450,6 +460,7 @@ async function inspectSolution(
   request: RtkPostRunRequest,
   previousOutput: import('node:fs').Stats | undefined,
   engineName: string,
+  nativeFormat: boolean,
 ): Promise<RtkPostSolutionSummary> {
   const stat = await statOrThrow(outputPath, `${engineName} 输出文件`)
   if (!stat.isFile()) throw new Error(`${engineName} 未生成解决方案文件`)
@@ -463,8 +474,13 @@ async function inspectSolution(
     throw new Error('rnx2rtkp 未更新输出文件；现有文件是此前的结果。请检查输入数据与处理选项。')
   }
   const parser = new RtkPostSolutionParser(request.options.outputFormat, request.options.timeFormat)
+  if (nativeFormat && stat.size > 0) {
+    // The engine succeeded with an explicit, newer output codec. It may be binary.
+    return { ...parser.finish(stat.size), format: 'native' }
+  }
   const expectedNmea =
-    request.engine === 'starrtk' ? request.options.outputFormat === 'nmea' : undefined
+    request.engine === 'starrtk' && !request.starRtkUseProfileFormat
+      ? request.options.outputFormat === 'nmea' : undefined
   const input = createReadStream(outputPath, { encoding: 'utf8' })
   const lines = readline.createInterface({ input, crlfDelay: Infinity })
   try {

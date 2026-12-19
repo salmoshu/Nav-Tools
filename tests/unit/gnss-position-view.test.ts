@@ -18,7 +18,8 @@ describe('GNSS deviation position and speed views', () => {
     expect(source).toContain('grid-template-columns: 1fr')
     expect(source).toContain('overflow: hidden')
     for (const field of ['E', 'N', 'U']) {
-      expect(source).toContain(`field="${field}"`)
+      expect(source).toContain(`:field="positionField('${field}')"`)
+      expect(source).toContain(`:key="positionField('${field}')"`)
     }
   })
 

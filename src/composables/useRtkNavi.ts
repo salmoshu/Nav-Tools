@@ -3,6 +3,8 @@ import {
   buildRtkNaviConfig,
   buildStarRtkRealtimeConfig,
   createDefaultRtkNaviSettings,
+  starRtkRealtimeOutputs,
+  starRtkStreamType,
   type RtkNaviEngine,
   type RtkNaviInputStream,
   type RtkNaviLogEvent,
@@ -13,7 +15,10 @@ import {
 } from '@/core/gnsslib/RtkNavi'
 import {
   mergeStarRtkOgRuntimeOptions,
+  parseStarRtkOgConfig,
+  readStarRtkOgRuntimeOptions,
   restoreStarRtkOgConfigContent,
+  STAR_RTK_FILE_FORMATS,
   restoreStarRtkOgParameters,
   starRtkIsSinglePoint,
   starRtkMaxBaseAgeS,
@@ -29,7 +34,7 @@ import {
   type RtkNaviAdvancedKey,
 } from '@/core/gnsslib/RtkNaviAdvancedOptions'
 import type { SolverOptionKey, SolverOptionValue } from '@/core/gnsslib/GnssSolverOptions'
-import { fileFromGnssProfile } from './gnssProfilePath'
+import { fileFromGnssProfile } from '@/core/gnsslib/gnssProfilePath'
 
 interface RtkNaviFormSettings extends RtkNaviSettings {
   engine: RtkNaviEngine
@@ -87,7 +92,9 @@ window.ipcRenderer?.on('rtknavi-status', (_event, payload: RtkNaviStatus) => {
 window.ipcRenderer?.on('rtknavi-solution', (_event, payload: RtkNaviSolutionEvent) => {
   if (payload.runId !== activeRunId) return
   latestSolution.value = payload.solution
-  solutions.value = [...solutions.value.slice(-999), payload.solution]
+  if (payload.solution && payload.epochs !== epochs.value) {
+    solutions.value = [...solutions.value.slice(-999), payload.solution]
+  }
   epochs.value = payload.epochs
   qualityCounts.value = payload.qualityCounts
 })
@@ -99,6 +106,10 @@ window.ipcRenderer?.on('rtknavi-log', (_event, payload: RtkNaviLogEvent) => {
 export function useRtkNavi() {
   function requestSettings(): RtkNaviSettings {
     const files = engineSettings.value
+    const source = isStarRtk.value ? settings.starRtk.configContent : ''
+    const runtime = source.trim() ? readStarRtkOgRuntimeOptions(source, 'realtime') : {}
+    const age = Number(runtime['max-base-age'])
+    const initialAge = age >= 0 && age <= 120 ? age : starRtkMaxBaseAgeS()
     return {
       engine: settings.engine,
       executablePath: files.executablePath,
@@ -109,8 +120,9 @@ export function useRtkNavi() {
       ...(isStarRtk.value
         ? {
             starRtkSolutionFormat: settings.starRtk.solutionFormat,
-            starRtkMaxBaseAgeS: settings.starRtk.maxBaseAgeS,
-            ...(settings.starRtk.inputs.some((input) => input.type === 'file') &&
+            ...(!source.trim() || settings.starRtk.maxBaseAgeS !== initialAge
+              ? { starRtkMaxBaseAgeS: settings.starRtk.maxBaseAgeS } : {}),
+            ...(activeInputs.value.some((input) => input.type === 'file') &&
             (settings.starRtk.referenceWeek !== undefined || settings.starRtk.referenceSeconds !== undefined)
               ? { starRtkReference: {
                   week: settings.starRtk.referenceWeek,
@@ -129,35 +141,42 @@ export function useRtkNavi() {
     if (settings.starRtk.solutionFormat === format) return
     settings.starRtk.solutionFormat = format
     settings.starRtk.outputPath = settings.starRtk.outputPath.replace(
-      /\.(?:pos|nmea)$/i,
+      /\.(?:(?:mb\.)?(?:pos|csv)|nmea)$/i,
       `.${format}`,
     )
   }
 
-  function applyStarRtkRuntimeOptions(options: RtkLibExParameters, sourcePath: string): void {
+  function applyStarRtkRuntimeOptions(
+    options: RtkLibExParameters, sourcePath: string, passthrough = new Set<string>(),
+  ): void {
     const target = settings.starRtk
+    const output = starRtkRealtimeOutputs(options, sourcePath, {
+      ...parseStarRtkOgConfig(target.configContent, 'realtime'), ...target.nativeParameters,
+    })[0]
+    if (output) {
+      target.solutionFormat = output.format
+      target.outputPath = output.path
+    }
     target.inputs.forEach((input, index) => {
       const prefix = `inpstr${index + 1}`
-      const type = options[`${prefix}-type`]
-      if (type === 'serial' || type === '1') input.type = 'serial'
-      else if (type === 'file' || type === '2') input.type = 'file'
-      else if (type === 'tcpcli' || type === '4') input.type = 'tcpcli'
-      else if (type !== undefined) return
+      const type = starRtkStreamType(options[`${prefix}-type`])
+      if (passthrough.has('streams') || passthrough.has(`${prefix}-type`) ||
+        passthrough.has(`${prefix}-path`) || (!type && options[`${prefix}-type`] !== undefined)) {
+        // A future transport must not be replaced by the previous TCP endpoint.
+        input.path = ''
+        return
+      }
+      if (type) input.type = type
       const path = options[`${prefix}-path`]
-      if (path) input.path = input.type === 'file' ? fileFromGnssProfile(sourcePath, path) : path
+      if (path !== undefined) input.path = input.type === 'file' ? fileFromGnssProfile(sourcePath, path) : path
     })
-    if (options['max-base-age'] !== undefined) {
-      const age = Number(options['max-base-age'])
-      if (age >= 0 && age <= 120) target.maxBaseAgeS = age
-    }
-    if (options['reference-week'] !== undefined) {
-      const week = Number(options['reference-week'])
-      target.referenceWeek = Number.isInteger(week) && week >= 0 && week <= 10000 ? week : undefined
-    }
-    if (options['reference-sow'] !== undefined) {
-      const sow = Number(options['reference-sow'])
-      target.referenceSeconds = sow >= 0 && sow < 604800 ? sow : undefined
-    }
+    const age = Number(options['max-base-age'])
+    target.maxBaseAgeS = age >= 0 && age <= 120 ? age : starRtkMaxBaseAgeS()
+    const week = Number(options['reference-week'])
+    const sow = Number(options['reference-sow'])
+    const valid = Number.isInteger(week) && week >= 0 && week <= 10000 && sow >= 0 && sow < 604800
+    target.referenceWeek = valid ? week : undefined
+    target.referenceSeconds = valid ? sow : undefined
   }
 
   async function saveStarRtkConfig(): Promise<string | null> {
@@ -166,25 +185,35 @@ export function useRtkNavi() {
     const request = requestSettings()
     const inputPaths = request.inputs.filter((stream) => stream.type === 'file').map((stream) => stream.path)
     const replay = request.starRtkReference
+    const source = request.starRtkConfigContent ?? ''
+    const existing = readStarRtkOgRuntimeOptions(source, 'realtime')
     const runtime: RtkLibExParameters = {
-      'max-base-age': String(settings.starRtk.maxBaseAgeS),
-      'reference-week': replay?.week === undefined ? '' : String(replay.week),
-      'reference-sow': replay?.secondsOfWeek === undefined ? '' : String(replay.secondsOfWeek),
+      ...(request.starRtkMaxBaseAgeS !== undefined ? { 'max-base-age': String(request.starRtkMaxBaseAgeS) } : {}),
+      ...(replay ? {
+        'reference-week': replay.week === undefined ? '' : String(replay.week),
+        'reference-sow': replay.secondsOfWeek === undefined ? '' : String(replay.secondsOfWeek),
+      } : {}),
     }
     for (let index = 0; index < 2; index++) {
       const stream = request.inputs[index]
       const prefix = `inpstr${index + 1}`
+      if (source.trim() && !stream?.path) continue
       runtime[`${prefix}-type`] = stream?.type ?? 'off'
       runtime[`${prefix}-path`] = stream?.path ?? ''
-      runtime[`${prefix}-format`] = 'rtcm3'
+      if (!existing[`${prefix}-format`]) runtime[`${prefix}-format`] = 'rtcm3'
     }
+    const content = mergeStarRtkOgRuntimeOptions(buildStarRtkRealtimeConfig(request), runtime, 'realtime')
     const savedPath = await save({
       defaultPath: settings.starRtk.nativeConfigPath || 'starrtk-og.yaml',
       format: 'yaml',
-      content: mergeStarRtkOgRuntimeOptions(buildStarRtkRealtimeConfig(request), runtime, 'realtime'),
+      content,
       protectedPaths: [request.executablePath, request.outputPath, ...inputPaths].filter((item) => item.trim()),
     })
-    if (savedPath) settings.starRtk.nativeConfigPath = savedPath
+    if (savedPath) {
+      settings.starRtk.nativeConfigPath = savedPath
+      settings.starRtk.configContent = content
+      settings.starRtk.nativeParameters = restoreStarRtkOgParameters(parseStarRtkOgConfig(content, 'realtime'))
+    }
     return savedPath
   }
 
@@ -420,7 +449,7 @@ function loadSettings(): RtkNaviFormSettings {
           format: 'rtcm3',
         }
       }),
-      solutionFormat: starRtk?.solutionFormat === 'nmea' ? 'nmea' : 'pos',
+      solutionFormat: STAR_RTK_FILE_FORMATS.find((format) => format === starRtk?.solutionFormat) ?? 'pos',
       maxBaseAgeS,
       referenceWeek: typeof starRtk?.referenceWeek === 'number' ? starRtk.referenceWeek : undefined,
       referenceSeconds: typeof starRtk?.referenceSeconds === 'number' ? starRtk.referenceSeconds : undefined,

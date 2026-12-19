@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
 import {
+  inspectStarRtkOgConfig,
   isStarRtkOgExecutable,
   mergeStarRtkOgConfig,
   mergeStarRtkOgRuntimeOptions,
@@ -8,15 +10,100 @@ import {
   rebaseStarRtkOgConfig,
   restoreStarRtkOgConfigContent,
   starRtkIsSinglePoint,
+  starRtkFileFormat,
+  validateStarRtkMovingBase,
+  validateStarRtkOgParameters,
 } from '@/core/gnsslib/StarRtkOgConfig'
 import {
   buildRtkPostArgs,
+  buildStarRtkPostConfig,
   createDefaultRtkPostSettings,
+  defaultRtkPostOutputPath,
   rtkPostRequiresBase,
 } from '@/core/gnsslib/RtkPost'
-import { buildStarRtkRtcmArgs, createDefaultRtkNaviSettings } from '@/core/gnsslib/RtkNavi'
+import {
+  buildStarRtkRealtimeConfig,
+  buildStarRtkRtcmArgs,
+  buildRtkNaviConfig,
+  starRtkRealtimeOutputs,
+  createDefaultRtkNaviSettings,
+} from '@/core/gnsslib/RtkNavi'
 
 describe('StarRTK-OG YAML configuration', () => {
+  it('distinguishes profile aliases, the 36-column separator and 27-column CSV', () => {
+    const formats = validateStarRtkOgParameters({ 'out-solformat': '4', 'pos1-posmode': '5' })
+    expect(formats).toEqual({ 'out-solformat': 'moving-base-csv', 'pos1-posmode': 'movingbase' })
+    expect(validateStarRtkOgParameters({ 'out-solformat': '5' })['out-solformat']).toBe(
+      'moving-base',
+    )
+    expect(starRtkFileFormat('moving-base', ',')).toBe('mb.csv')
+    expect(starRtkFileFormat('moving-base-csv')).toBe('csv')
+    expect(defaultRtkPostOutputPath('run.obs', 'moving-base', 'starrtk')).toBe('run.starrtk.mb.pos')
+    expect(defaultRtkPostOutputPath('run.obs', 'moving-base', 'starrtk', ',')).toBe(
+      'run.starrtk.mb.csv',
+    )
+    expect(defaultRtkPostOutputPath('run.obs', 'moving-base-csv', 'starrtk')).toBe(
+      'run.starrtk.csv',
+    )
+    const profile = parseStarRtkOgConfig(mergeStarRtkOgConfig('', formats))
+    expect(profile).toMatchObject({
+      'pos2-basesig': '0.005',
+      'pos2-mb-max-time': '0.001',
+      'pos2-mb-max-heading-std': '2',
+      'pos2-mb-max-pitch-std': '3',
+      'out-nmeahdt': 'on',
+      'out-nmeaths': 'off',
+    })
+    expect(Object.keys(profile).filter((key) => key.startsWith('pos2-mb-'))).toHaveLength(10)
+    expect(mergeStarRtkOgConfig('', {})).not.toContain('pos2-mb-')
+  })
+
+  it('checks consistency between mode, profile, stream format and RTCM extension', () => {
+    const params = {
+      'pos1-posmode': 'movingbase',
+      'out-solformat': 'moving-base',
+      'out-fieldsep': ',',
+    }
+    expect(
+      starRtkRealtimeOutputs(
+        { 'outstr1-path': 'pair.csv', 'outstr1-type': 'file', 'outstr1-format': 'pos' },
+        '',
+        params,
+      )[0].format,
+    ).toBe('mb.csv')
+    const request = {
+      ...createDefaultRtkNaviSettings(),
+      engine: 'starrtk' as const,
+      executablePath: 'og',
+      starRtkConfigContent:
+        'positioning: {pos1-posmode: movingbase}\noutput: {out-solformat: moving-base}\n',
+      inputs: ['a', 'b'].map((path) => ({
+        enabled: true,
+        type: 'file' as const,
+        format: 'rtcm3' as const,
+        path,
+        timeTag: false,
+        replaySpeed: 1,
+      })),
+    }
+    const llh = buildRtkNaviConfig({ ...request, starRtkSolutionFormat: 'pos' }, 'test.pos')
+    expect(parseStarRtkOgConfig(llh, 'realtime')['out-solformat']).toBe('llh')
+    expect(parseStarRtkOgConfig(llh, 'postprocess')['out-solformat']).toBe('moving-base')
+    expect(() =>
+      buildRtkNaviConfig({ ...request, starRtkSolutionFormat: 'csv' }, 'test.mb.csv'),
+    ).toThrow('扩展名')
+    expect(() => validateStarRtkMovingBase({ 'pos1-posmode': 'kinematic' }, true)).toThrow(
+      'movingbase',
+    )
+    for (const [key, value] of [
+      ['pos2-mb-max-time', '1.02'],
+      ['pos2-mb-max-length-error', '-1'],
+      ['pos2-basesig', '0'],
+    ]) {
+      expect(() => validateStarRtkMovingBase({ ...params, [key]: value }, true)).toThrow(key)
+    }
+  })
+
   it('preserves comments and inactive scopes when editing grouped settings', () => {
     const source = `# shared profile
 positioning:
@@ -73,7 +160,7 @@ postprocess:
     })
   })
 
-  it('rejects invalid files, duplicate options, mismatched groups and unsupported SPP values', () => {
+  it('rejects invalid files, duplicate options, mismatched groups and invalid form edits', () => {
     expect(() => parseStarRtkOgConfig('pos1-posmode=kinematic\n')).toThrow('.yaml')
     expect(() => parseStarRtkOgConfig('pos1-posmode: kinematic\npos1-posmode: static\n')).toThrow(
       'YAML',
@@ -82,10 +169,10 @@ postprocess:
       parseStarRtkOgConfig('pos1-posmode: kinematic\npositioning: { pos1-posmode: static }'),
     ).toThrow('重复')
     expect(() => parseStarRtkOgConfig('observations: { pos1-posmode: static }')).toThrow('分组')
-    expect(() => parseStarRtkOgConfig('spp: { pos3-snrmask_L1: "14,15" }')).toThrow(
+    expect(() => validateStarRtkOgParameters({ 'pos3-snrmask_L1': '14,15' })).toThrow(
       'pos3-snrmask_L1',
     )
-    expect(() => parseStarRtkOgConfig('spp: { pos3-clock-bias-noise: 0 }')).toThrow(
+    expect(() => validateStarRtkOgParameters({ 'pos3-clock-bias-noise': '0' })).toThrow(
       'pos3-clock-bias-noise',
     )
     expect(parseStarRtkOgConfig('rtk: { pos2-snrmask_L1: "35,35,35,35,35,35,35,35,35" }')).toEqual({
@@ -176,13 +263,67 @@ realtime:
     expect(() => buildRtkPostArgs({ ...request, baseObsPath: '' })).toThrow('基站 RINEX OBS')
   })
 
-  it('drops obsolete configurations and recognizes OG executable names', () => {
-    expect(() => parseStarRtkOgConfig('processing: { positioning_mode: rtk }')).toThrow('YAML')
-    expect(restoreStarRtkOgConfigContent('processing: {}')).toBe('')
+  it('leaves entirely unknown profiles untouched and still recognizes OG executable names', () => {
+    const source = 'processing: { positioning_mode: rtk }'
+    expect(parseStarRtkOgConfig(source)).toEqual({})
+    expect(restoreStarRtkOgConfigContent(source)).toBe(source)
+    expect(mergeStarRtkOgConfig(source, {})).toBe(source)
     expect(restoreStarRtkOgConfigContent('pos1-posopt5=on\n')).toBe('')
     expect(restoreStarRtkOgConfigContent('pos1-posopt5: on\n')).toBe('pos1-posopt5: on\n')
     expect(isStarRtkOgExecutable('C:/bin/StarRTK-OG.exe')).toBe(true)
     expect(isStarRtkOgExecutable('C:/bin/StarRTK.exe')).toBe(false)
+  })
+
+  it('preserves future groups, structured values and unknown overrides during edits and reloads', () => {
+    const source = [
+      '# future profile',
+      'spp: {pos3-spp-mode: ekf, pos3-snrmask_L1: 15}',
+      'extension.v3: &extra { id: 12345678901234567890, files: [one, two] }',
+      'postprocess:',
+      '  spp:',
+      '    pos3-spp-mode: new-estimator # keep this override',
+      '    pos3-snrmask_L1: [15, 16]',
+      '    pos3-weights: *extra',
+      '    pos3-max-gap: 30',
+      '  inputs: { rover: rover.obs, data: {file: custom.dat} }',
+      'realtime: { streams: [future], spp: {pos3-spp-mode: rwls} }',
+      '',
+    ].join('\r\n')
+    const { parameters, passthrough, runtime } = inspectStarRtkOgConfig(source, 'postprocess')
+    expect(parameters).toEqual({ 'pos3-max-gap': '30' })
+    expect(runtime).toEqual({ rover: 'rover.obs' })
+    expect(passthrough).toEqual(new Set([
+      'extension.v3', 'pos3-spp-mode', 'pos3-snrmask_L1', 'pos3-weights', 'data',
+    ]))
+    expect(mergeStarRtkOgConfig(source, parameters)).toBe(source)
+    expect(mergeStarRtkOgRuntimeOptions(source, runtime, 'postprocess')).toBe(source)
+    expect(restoreStarRtkOgConfigContent(source)).toBe(source)
+    const updated = mergeStarRtkOgConfig(source, { 'pos3-max-gap': '20' })
+    expect(updated).toContain('12345678901234567890')
+    expect(updated).toContain('# keep this override')
+    expect(parse(updated).postprocess.spp).toEqual({
+      ...parse(source).postprocess.spp, 'pos3-max-gap': 20,
+    })
+    expect(parseStarRtkOgConfig(updated, 'realtime')['pos3-spp-mode']).toBe('rwls')
+    expect(parse(updated).realtime).toEqual(parse(source).realtime)
+  })
+
+  it('passes a newer codec and native transports through without injecting workspace defaults', () => {
+    const source = [
+      'output: { out-solformat: v3-binary }',
+      'realtime:',
+      '  positioning: { pos1-posmode: single }',
+      '  streams: { inpstr1-type: future, inpstr1-path: { source: new } }',
+      '',
+    ].join('\n')
+    expect(buildStarRtkPostConfig({
+      ...createDefaultRtkPostSettings(), starRtkConfigContent: source,
+    })).toBe(source)
+    const live = { ...createDefaultRtkNaviSettings(), inputs: [], starRtkConfigContent: source }
+    expect(buildStarRtkRealtimeConfig(live)).toBe(source)
+    expect(buildStarRtkRtcmArgs(live, 'future.yaml', 'preview.pos')).toEqual([
+      'rtcm', '-k', 'future.yaml', '-o', 'preview.pos',
+    ])
   })
 
   it('builds OG realtime arguments and rejects legacy replay modifiers explicitly', () => {

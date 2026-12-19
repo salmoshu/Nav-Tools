@@ -10,6 +10,7 @@ export interface GnssDisplayContext {
     | 'mapPositionEpochHistory'
     | 'currentData'
     | 'positionEpochHistory'
+    | 'attitude'
     | 'speedEpochHistory'
     | 'clearData'
   > &

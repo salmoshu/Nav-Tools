@@ -5,7 +5,7 @@ import type {
   RtkPostRunRequest,
   RtkPostSaveConfigRequest,
 } from '../../src/core/gnsslib/RtkPost'
-import { parseStarRtkOgConfig } from '../../src/core/gnsslib/StarRtkOgConfig'
+import { validateStarRtkOgDocument } from '../../src/core/gnsslib/StarRtkOgConfig'
 import { showScopedSaveDialog } from './dialogs'
 import { RtkPostService } from './services/RtkPostService'
 import { gnssSolverTasks } from './services/GnssSolverTasks'
@@ -67,10 +67,7 @@ export function registerRtkPostIpc(service = new RtkPostService()): void {
       throw new Error('配置文件保存请求无效')
     }
     const yaml = request.format === 'yaml'
-    if (yaml) {
-      parseStarRtkOgConfig(request.content, 'postprocess')
-      parseStarRtkOgConfig(request.content, 'realtime')
-    }
+    if (yaml) validateStarRtkOgDocument(request.content)
     const target = BrowserWindow.fromWebContents(event.sender)
     const result = await showScopedSaveDialog(
       target,
@@ -125,6 +122,10 @@ export function registerRtkPostIpc(service = new RtkPostService()): void {
         filters: [
           nmea
             ? { name: 'NMEA 解决方案', extensions: ['nmea'] }
+            : request?.outputFormat === 'moving-base-csv'
+              ? { name: 'Moving Base (27)', extensions: ['csv'] }
+              : request?.outputFormat === 'moving-base'
+                ? { name: 'Moving Base (36)', extensions: ['pos', 'csv'] }
             : { name: 'RTKLIB 解决方案', extensions: ['pos'] },
           { name: '所有文件', extensions: ['*'] },
         ],

@@ -128,37 +128,6 @@
             </div>
 
             <div class="calibration-body">
-              <div
-                v-if="calState && (calState.observing || calState.reason)"
-                class="cal-progress"
-                :class="`cal-progress--${phaseTone}`"
-              >
-                <div class="cal-progress-row">
-                  <span>{{
-                    t('common.camera.calibration.currentOffset', {
-                      offset: formatOffset(calState.offset),
-                    })
-                  }}</span>
-                  <span>{{
-                    t('common.camera.calibration.writeCount', { n: calState.writeCount })
-                  }}</span>
-                  <span>{{
-                    t('common.camera.calibration.sampleCountText', { n: calState.sampleCount })
-                  }}</span>
-                </div>
-                <div v-if="calState.distances" class="cal-progress-row">
-                  <span v-for="(distance, index) in calState.distances" :key="index">
-                    {{
-                      t('common.camera.calibration.targetMedian', {
-                        n: index + 1,
-                        value: distance.toFixed(3),
-                        spread: calState.spreads ? calState.spreads[index].toFixed(3) : '—',
-                      })
-                    }}
-                  </span>
-                </div>
-                <div class="cal-reason" role="status">{{ calState.reason }}</div>
-              </div>
               <div class="workflow-section">
                 <div class="workflow-heading">
                   <span class="step-number">1</span>
@@ -194,29 +163,6 @@
                 <p v-if="!observing" class="cal-hint">
                   {{ t('common.camera.calibration.observeIdleHint') }}
                 </p>
-                <details
-                  v-if="activeTab === 'calibration' && calState?.observing && calState.rawLines.length"
-                  class="cal-diagnostics"
-                  :open="showRawFrames"
-                  @toggle="showRawFrames = ($event.target as HTMLDetailsElement).open"
-                >
-                  <summary>{{ t('common.camera.calibration.rawData') }}</summary>
-                  <pre v-if="showRawFrames" class="cal-raw">{{ calState.rawLines.join('\n') }}</pre>
-                </details>
-              </div>
-
-              <div v-if="recoveryItems.length" class="cal-recovery">
-                <div class="cal-recovery-title">
-                  {{ t('common.camera.calibration.recoveryTitle') }}
-                </div>
-                <div v-for="item in recoveryItems" :key="item.label" class="cal-recovery-item">
-                  <span v-if="item.pending" class="cal-remark-verify">…</span>
-                  <span v-else :class="item.ok ? 'cal-ok' : 'cal-bad'">{{
-                    item.ok ? '✓' : '✗'
-                  }}</span>
-                  <span>{{ item.label }}</span>
-                  <span v-if="item.detail" class="cal-recovery-detail">{{ item.detail }}</span>
-                </div>
               </div>
 
               <div class="workflow-section">
@@ -925,7 +871,6 @@ async function sendCommand() {
 
 // ---------- 自动标定 ----------
 const calState = shallowRef<CameraCalibrationSnapshot | null>(null)
-const showRawFrames = ref(false)
 const calForm = reactive({
   ...DEFAULT_CALIBRATION_CONFIG,
   targets: savedSettings.calibrationTargets.targets,
@@ -989,13 +934,13 @@ const canRestoreParams = computed(
   () => observing.value && !calRunning.value && Boolean(calState.value?.originalParams),
 )
 
-// 标定运行与结束时保持标定页视图置底跟随(用户手动上滚即停止跟随)
+// 标定运行与历史更新时保持标定页视图置底跟随(用户手动上滚即停止跟随)
 const calScrollContainer = ref<HTMLElement | null>(null)
 const calHistoryTable = ref<{ $el: HTMLElement } | null>(null)
 const calScrollFollow = ref(false)
 
 watch(
-  [() => calState.value?.history.length, calRunning, () => calState.value?.recovery?.detail],
+  [() => calState.value?.history.length, calRunning],
   async ([length, running], [previousLength, wasRunning]) => {
     if (running && !wasRunning) calScrollFollow.value = true
     await nextTick()
@@ -1019,47 +964,6 @@ const sshStateText = computed(() => {
   const ssh = calState.value?.ssh
   if (!ssh) return null
   return `${ssh.host}:${ssh.port} · ${t(`common.camera.calibration.sshState.${ssh.state}`)}`
-})
-
-const recoveryItems = computed(() => {
-  const recovery = calState.value?.recovery
-  if (!recovery) return []
-  const stracePending = recovery.pendingChecks
-  return [
-    {
-      ok: recovery.straceCleared,
-      pending: stracePending,
-      label: t('common.camera.calibration.recoveryStrace'),
-      detail: stracePending ? t('common.camera.calibration.checkPending') : '',
-    },
-    {
-      ok: recovery.tracerPidZero,
-      pending: stracePending,
-      label: t('common.camera.calibration.recoveryTracer'),
-      detail: stracePending ? t('common.camera.calibration.checkPending') : '',
-    },
-    {
-      ok: recovery.paramsVerified,
-      pending: false,
-      label: recovery.restored
-        ? t('common.camera.calibration.recoveryRestored')
-        : t('common.camera.calibration.recoveryKept'),
-      detail: recovery.detail,
-    },
-    // 标定开关项仅在本次标定开启过开关时出现
-    ...(recovery.calibSwitchRestored === undefined
-      ? []
-      : [
-          {
-            ok: recovery.calibSwitchRestored,
-            pending: false,
-            label: t('common.camera.calibration.recoveryCalibSwitch'),
-            detail: recovery.calibSwitchRestored
-              ? ''
-              : t('common.camera.calibration.calibSwitchRebootHint'),
-          },
-        ]),
-  ]
 })
 
 // 数据接入连上的瞬间自动 read_params 一次，把设备最新值填入表单（FOV 由弧度换算回角度）；
@@ -1163,7 +1067,7 @@ async function startCalibration() {
       return
     }
     calState.value = result
-    // 标定信息(进度/历史)在卡片底部:启动即进入置底跟随, 结束/恢复清单出现后仍稳定在底部
+    // 标定历史在卡片底部:启动即进入置底跟随, 新记录出现后仍稳定在底部
     calScrollFollow.value = true
     await nextTick()
     scrollCalView()
@@ -1258,10 +1162,6 @@ async function restoreParams() {
   } catch (error) {
     reportCalibrationError(error)
   }
-}
-
-function formatOffset(offset: number | null): string {
-  return offset === null ? '—' : offset.toFixed(2)
 }
 
 function formatErrorM(valueCm?: number): string {
@@ -1870,32 +1770,6 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.65;
 }
-.cal-diagnostics {
-  min-width: 0;
-  color: var(--app-text-secondary);
-  font-size: 12px;
-}
-.cal-diagnostics summary {
-  width: fit-content;
-  cursor: pointer;
-}
-.cal-raw {
-  box-sizing: border-box;
-  max-height: 110px;
-  margin: 8px 0 0;
-  overflow: auto;
-  padding: 10px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  border: 1px solid var(--app-border);
-  border-radius: 6px;
-  background: var(--app-surface-muted);
-  font:
-    11px/1.6 Consolas,
-    monospace;
-  user-select: text;
-}
-
 .cal-config {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1985,33 +1859,6 @@ onUnmounted(() => {
     monospace;
   overflow-wrap: anywhere;
 }
-.cal-progress,
-.cal-recovery {
-  display: grid;
-  gap: var(--ui-space-md);
-  padding: 12px;
-  border: 1px solid var(--app-border);
-  border-radius: 8px;
-  background: var(--app-surface-muted);
-}
-.cal-progress--bad {
-  border-color: var(--el-color-danger-light-5);
-}
-.cal-progress--ok {
-  border-color: var(--el-color-success-light-5);
-}
-.cal-progress-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ui-space-sm) var(--ui-space-xl);
-  font-size: 12px;
-}
-.cal-reason {
-  color: var(--app-text-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
 .cal-history {
   --el-table-row-hover-bg-color: var(--app-surface-muted);
   width: 100%;
@@ -2033,25 +1880,6 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.cal-recovery-title {
-  font-size: 12px;
-  font-weight: 600;
-}
-.cal-recovery-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--ui-space-xs) var(--ui-space-md);
-  color: var(--app-text-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.cal-recovery-detail {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--app-text-muted);
-  font-size: 11px;
 }
 .cal-ok {
   color: var(--el-color-success);

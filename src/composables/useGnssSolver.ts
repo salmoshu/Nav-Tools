@@ -9,8 +9,9 @@ import { t } from '@/i18n'
 import type { RtkPostRunResult } from '@/core/gnsslib/RtkPost'
 import { parseRtkNaviSolutionRecord, type RtkNaviStatus } from '@/core/gnsslib/RtkNavi'
 import { rtkLibExOutputTimeSystem } from '@/core/gnsslib/RtkLibExConfig'
-import type { RtkSolutionParserOptions } from '@/core/gnsslib/RtkSolution'
+import { RtkSolutionParser, type RtkSolutionParserOptions } from '@/core/gnsslib/RtkSolution'
 import type { StarRtkSolutionFormat } from '@/core/gnsslib/StarRtkOgConfig'
+import { SolutionFileOrder } from '@/core/gnsslib/SolutionFileOrder'
 
 function createSolver() {
   const post = useRtkPost()
@@ -32,7 +33,7 @@ function createSolver() {
   let clock: ReturnType<typeof setInterval> | undefined
   let restoredPostRunId = ''
   let recentPostCompletion: { runId: string; result: RtkPostRunResult } | undefined
-  let liveBacklog: string[] | undefined
+  let liveBacklog: { record: string; continuationTime?: string }[] | undefined
   watch(
     busy,
     (active) => {
@@ -73,10 +74,12 @@ function createSolver() {
   }
   window.ipcRenderer?.on(
     'rtknavi-solution',
-    (_event, payload: { runId: string; records?: string[] }) => {
+    (_event, payload: { runId: string; records?: string[]; continuationTime?: string }) => {
       if (payload?.runId !== session.runId.value || session.mode.value !== 'realtime') return
       if (liveBacklog) {
-        if (Array.isArray(payload.records)) liveBacklog.push(...payload.records)
+        payload.records?.forEach((record, index) => liveBacklog?.push({
+          record, continuationTime: index === 0 ? payload.continuationTime : undefined,
+        }))
         return
       }
       if (state.value !== 'running' && state.value !== 'stopping') return
@@ -109,14 +112,15 @@ function createSolver() {
     liveFormat?: StarRtkSolutionFormat,
   ): Promise<void> {
     const reader = new TextFileStreamService(createBrowserIpcTransport())
+    const order = new SolutionFileOrder((text) => session.append(text, id))
     let tail = ''
     await reader.read(path, {
       onChunk: (text) => {
-        if (!liveFormat) return session.append(text, id)
+        if (!liveFormat) return order.push(text)
         const buffered = tail + text
         let end = 0
         if (liveFormat === 'nmea') {
-          for (const match of buffered.matchAll(/^\$[A-Z]{2}GGA,[^\r\n]*(?:\r\n|\n|\r)/gm)) {
+          for (const match of buffered.matchAll(/^\$[A-Z0-9]{2}(?:GGA|HDT|THS),[^\r\n]*(?:\r\n|\n|\r)/gm)) {
             end = match.index + match[0].length
           }
         } else {
@@ -130,7 +134,10 @@ function createSolver() {
       },
     })
     // Live events supply any epoch that was incomplete when the file was read.
-    if (!liveFormat) session.append('\n', id)
+    if (!liveFormat) {
+      order.finish()
+      session.append('\n', id)
+    }
   }
 
   async function completePost(result: RtkPostRunResult | null, id: string): Promise<void> {
@@ -143,6 +150,12 @@ function createSolver() {
       return
     }
     outputPath.value = result.outputPath
+    if (result.solution?.format === 'native') {
+      session.appendLog(t('gnssLib.starRtk.nativeOutput', { path: result.outputPath }) + '\n', id)
+      session.channel.value = 'log'
+      state.value = 'success'
+      return
+    }
     state.value = 'loading'
     loadingProgress.value = 0
     await readOutput(result.outputPath, id)
@@ -186,12 +199,25 @@ function createSolver() {
       // The engine may still be preparing its first output file.
       session.appendLog(`${error instanceof Error ? error.message : String(error)}\n`, status.runId)
     } finally {
-      const lastTime = session.latest.value?.time ?? ''
+      const lastTime = session.lastEpochTime
+      const coordinates = new RtkSolutionParser()
       const records = liveBacklog ?? []
       liveBacklog = undefined
-      for (const record of records) {
-        const point = parseRtkNaviSolutionRecord(record)
-        if (point && point.time > lastTime) session.append(`${record}\n`, status.runId)
+      for (const { record, continuationTime } of records) {
+        if (continuationTime) {
+          if (continuationTime === session.lastEpochTime)
+            session.append(`${record}\n`, status.runId)
+          continue
+        }
+        const point = parseRtkNaviSolutionRecord(record, coordinates)
+        const time = point?.time ?? coordinates.lastGap?.time
+        if (time && time > lastTime) session.append(`${record}\n`, status.runId)
+        else if (point?.time === lastTime && status.solutionFormat === 'nmea') {
+          // The snapshot may have ended precisely after the GGA of this epoch.
+          for (const line of record.split('\n')) {
+            if (/^\$..(?:HDT|THS),/.test(line)) session.append(line + '\n', status.runId)
+          }
+        }
       }
       const current = realtime.status.value
       state.value =

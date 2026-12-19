@@ -92,14 +92,13 @@ test('deviation keeps only the current Float status in small windows and restore
   const rms = card.locator('.status-card-metric-rms')
   await expect(rms.locator('span').last()).toHaveText(/^2D /)
   expect(
-    await rms.evaluate(
-      (row) => {
-        const label = row.firstElementChild!.getBoundingClientRect()
-        const last = row.lastElementChild!.getBoundingClientRect()
-        return Math.abs(last.top - label.top) < 2 &&
-          last.right <= row.getBoundingClientRect().right + 1
-      },
-    ),
+    await rms.evaluate((row) => {
+      const label = row.firstElementChild!.getBoundingClientRect()
+      const last = row.lastElementChild!.getBoundingClientRect()
+      return (
+        Math.abs(last.top - label.top) < 2 && last.right <= row.getBoundingClientRect().right + 1
+      )
+    }),
   ).toBe(true)
   await expect(card.locator('.status-card-metric').nth(0)).toContainText('U')
   await expect(card.locator('[data-quality]')).toHaveCount(0)
@@ -158,6 +157,79 @@ test('deviation keeps only the current Float status in small windows and restore
   await expect(card).toHaveCount(0)
   await page.getByRole('button', { name: 'Show or hide position status' }).click()
   await expect(card.locator('.status-card-summary')).toHaveText('Float')
+})
+
+test('deviation collapses point size into a popover and narrows the Ref select in small windows', async ({
+  page,
+}) => {
+  const payload = encodeURIComponent(
+    JSON.stringify({
+      componentName: 'GnssDeviation',
+      windowId: 'gnss-deviation',
+      title: 'Deviation',
+    }),
+  )
+  await page.setViewportSize({ width: 1000, height: 720 })
+  await page.goto(`/#card/${payload}`)
+  await expect(page.getByTestId('point-size-inline')).toBeVisible()
+  await expect(page.getByTestId('point-size-popover-trigger')).toBeHidden()
+
+  await page.evaluate(async () => {
+    const { useNmea } = await import('/src/composables/gnss/useNmea.ts')
+    const rows = Array.from(
+      { length: 3 },
+      (_, index) =>
+        `2024/04/26 03:00:0${index}.000 ${(39.98 + index * 0.000005).toFixed(9)} ${(116.47 + index * 0.00001).toFixed(9)} 60.000 4 18`,
+    )
+    useNmea().processRtkLibPosData(`${rows.join('\n')}\n`)
+  })
+  const reference = (offset: number) => ({
+    name: `reference-${offset}.pos`,
+    mimeType: 'text/plain',
+    buffer: Buffer.from(
+      `${Array.from(
+        { length: 3 },
+        (_, index) =>
+          `2024/04/26 03:00:0${index}.000 ${(39.980001 + index * 0.000005).toFixed(9)} ${(116.470001 + index * 0.00001 + offset * 0.000001).toFixed(9)} 60.000 4 18`,
+      ).join('\n')}\n`,
+    ),
+  })
+  await page.getByTestId('reference-track-input').setInputFiles([reference(1), reference(2)])
+  const referenceSelect = page.getByTestId('difference-reference-select')
+  await expect(referenceSelect).toBeVisible()
+  await expect(referenceSelect).toHaveCSS('width', '54px')
+
+  await page.setViewportSize({ width: 500, height: 420 })
+  await expect(page.getByTestId('point-size-inline')).toBeHidden()
+  const trigger = page.getByTestId('point-size-popover-trigger')
+  await expect(trigger).toBeVisible()
+  await trigger.click()
+  const slider = page.getByTestId('point-size-popover-slider').getByRole('slider')
+  await expect(slider).toBeVisible()
+  await expect(slider).toHaveAttribute('aria-valuenow', '10')
+  await slider.focus()
+  await slider.press('End')
+  await expect(slider).toHaveAttribute('aria-valuenow', '20')
+  await page.screenshot({ path: 'tmp/gnss-deviation-compact/point-size-popover.png' })
+  await page.keyboard.press('Escape')
+  await expect(slider).toBeHidden()
+
+  const rows = await page
+    .locator('.controls')
+    .evaluate((controls) =>
+      Array.from(
+        controls.querySelectorAll('.view-controls, .comparison-options, .right-buttons'),
+      ).map((element) => Math.round(element.getBoundingClientRect().top)),
+    )
+  expect(Math.max(...rows) - Math.min(...rows)).toBeLessThanOrEqual(2)
+
+  await page.setViewportSize({ width: 1000, height: 720 })
+  await expect(trigger).toBeHidden()
+  await expect(page.getByTestId('point-size-inline')).toBeVisible()
+  await expect(page.getByTestId('point-size-inline').getByRole('slider')).toHaveAttribute(
+    'aria-valuenow',
+    '20',
+  )
 })
 
 test('deviation refits a loaded trajectory when the canvas grows and shrinks', async ({ page }) => {

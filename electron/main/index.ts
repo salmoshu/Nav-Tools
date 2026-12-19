@@ -12,6 +12,7 @@ import {
   safeStorage,
   screen,
   type Rectangle,
+  type WebContents,
 } from 'electron'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -33,6 +34,8 @@ import { registerGnssRawIpc } from './gnssRawIpc'
 import { registerRtkPostIpc } from './rtkPostIpc'
 import { registerRtkNaviIpc } from './rtkNaviIpc'
 import { registerAppHandoffIpc } from './appHandoffIpc'
+import { parseGnssLaunch } from './gnssLaunch'
+import type { GnssLaunch } from '../../src/core/handoff/AppHandoff'
 import { CameraMeasurementAccessStore } from './services/CameraMeasurementAccessStore'
 import { CameraScriptInjector } from './services/CameraScriptInjector'
 import { CameraStreamService } from './services/CameraStreamService'
@@ -400,7 +403,29 @@ function createDefaultLogName(): string {
   )}${digits(now.getMinutes())}${digits(now.getSeconds())}.log`
 }
 
-async function createWindow(options?: { hidden?: boolean }) {
+// Only the target renderer can take its files, once. Paths never enter the URL.
+const gnssLaunches = new WeakMap<WebContents, GnssLaunch>()
+ipcMain.handle('take-gnss-launch', (event) => {
+  if (event.senderFrame !== event.sender.mainFrame) return
+  const launch = gnssLaunches.get(event.sender)
+  gnssLaunches.delete(event.sender)
+  return launch
+})
+
+function loadApplication(window: BrowserWindow, id?: string, launch?: GnssLaunch) {
+  if (launch) gnssLaunches.set(window.webContents, launch)
+  const hash = id ? `app/${id}` : ''
+  if (VITE_DEV_SERVER_URL) {
+    return window.loadURL(hash ? `${VITE_DEV_SERVER_URL}#${hash}` : VITE_DEV_SERVER_URL)
+  }
+  return window.loadFile(indexHtml, hash ? { hash } : undefined)
+}
+
+function showLaunchError(error: unknown) {
+  dialog.showErrorBox('Nav-Tools · GNSS', error instanceof Error ? error.message : String(error))
+}
+
+async function createWindow(options?: { hidden?: boolean; launch?: GnssLaunch }) {
   win = new BrowserWindow({
     width: 1200,
     height: 800,
@@ -427,14 +452,7 @@ async function createWindow(options?: { hidden?: boolean }) {
   // 更新状态推送到主窗口
   updateService.attach(win.webContents)
 
-  if (VITE_DEV_SERVER_URL) {
-    // #298
-    win.loadURL(VITE_DEV_SERVER_URL)
-    // Open devTool if the app is not packaged
-    // win.webContents.openDevTools()
-  } else {
-    win.loadFile(indexHtml)
-  }
+  void loadApplication(win, options?.launch ? 'gnss' : undefined, options?.launch)
 
   // Test actively push message to the Electron-Renderer
   win.webContents.on('did-finish-load', () => {
@@ -477,9 +495,17 @@ app.whenReady().then(() => {
 
   // 桌面快捷方式冷启动:主窗口隐藏创建(数据路由等渲染侧职责照常),
   // 桌面上只出现快捷方式指向的组件独立窗口
-  const startupComponent = parseOpenComponentArg(process.argv)
+  let launch: GnssLaunch | undefined
+  try {
+    launch = parseGnssLaunch(process.argv)
+  } catch (error) {
+    showLaunchError(error)
+    app.quit()
+    return
+  }
+  const startupComponent = launch ? undefined : parseOpenComponentArg(process.argv)
   mainWindowHiddenForShortcut = Boolean(startupComponent)
-  createWindow(startupComponent ? { hidden: true } : undefined)
+  createWindow({ hidden: mainWindowHiddenForShortcut, launch })
   Menu.setApplicationMenu(null)
 
   if (startupComponent) openComponentStandalone(startupComponent)
@@ -502,8 +528,18 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', (_event, argv) => {
+    try {
+      const launch = parseGnssLaunch(argv)
+      if (launch) {
+        void openApplicationWindow({ id: 'gnss', name: 'GNSS' }, launch).catch(showLaunchError)
+        return
+      }
+    } catch (error) {
+      showLaunchError(error)
+      return
+    }
     const requested = parseOpenComponentArg(argv)
-    if (win) {
+    if (win && !win.isDestroyed()) {
       // 组件快捷方式只开组件窗口,不把主界面顶到前台;
       // 用户打开应用本体(无组件参数)时才唤出主界面(可能正被快捷方式冷启动隐藏着)
       if (!requested) {
@@ -752,7 +788,9 @@ ipcMain.on(
 )
 
 // Open a renderer window for a user-defined application stored in renderer localStorage.
-ipcMain.handle('open-application-window', async (_, request) => {
+ipcMain.handle('open-application-window', (_, request) => openApplicationWindow(request))
+
+async function openApplicationWindow(request: { id: string; name: string }, launch?: GnssLaunch) {
   if (!request || typeof request.id !== 'string' || typeof request.name !== 'string') return null
   if (!/^[a-zA-Z0-9-]{1,80}$/.test(request.id) || request.name.length > 80) {
     console.error('Invalid application window request')
@@ -782,15 +820,11 @@ ipcMain.handle('open-application-window', async (_, request) => {
     return { action: 'deny' }
   })
 
-  const hash = `app/${request.id}`
-  if (VITE_DEV_SERVER_URL) {
-    await appWindow.loadURL(`${VITE_DEV_SERVER_URL}#${hash}`)
-  } else {
-    await appWindow.loadFile(indexHtml, { hash })
-  }
+  appWindow.once('closed', quitIfShortcutOrphaned)
+  await loadApplication(appWindow, request.id, launch)
 
   return appWindow.id
-})
+}
 
 ipcMain.on('console-to-node', eventsMap['console-to-node'])
 ipcMain.handle('open-file-dialog', eventsMap['open-file-dialog'])

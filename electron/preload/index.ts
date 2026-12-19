@@ -90,8 +90,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('rtknavi-start', request),
   rtkNaviStop: (runId: string) => ipcRenderer.invoke('rtknavi-stop', runId),
   rtkNaviStatus: () => ipcRenderer.invoke('rtknavi-status'),
-  rtkNaviChooseOutput: (defaultPath?: string, format?: 'pos' | 'nmea') =>
+  rtkNaviChooseOutput: (defaultPath?: string, format?: import('../../src/core/gnsslib/StarRtkOgConfig').StarRtkSolutionFormat) =>
     ipcRenderer.invoke('rtknavi-choose-output', defaultPath, format),
+  takeGnssLaunch: () => ipcRenderer.invoke('take-gnss-launch'),
   appHandoffCreateSolutionSnapshot: (
     request: import('../../src/core/handoff/AppHandoff').AppHandoffSnapshotRequest,
   ) =>

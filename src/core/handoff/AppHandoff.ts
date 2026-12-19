@@ -35,6 +35,16 @@ export interface AppHandoffFile {
   regexPattern?: string
 }
 
+export const MAX_GNSS_REFERENCE_TRACKS = 4
+
+/** Local files assigned to a single GNSS application window at launch. */
+export interface GnssLaunch {
+  track: AppHandoffFile
+  /** Only the first requested reference may start visible. */
+  references: string[]
+  hideReferences: boolean
+}
+
 export interface AppHandoffArtifact {
   artifactId: string
   producerAppId: string

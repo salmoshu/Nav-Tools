@@ -43,7 +43,7 @@ describe('GNSS map track rendering', () => {
 
   it('queues every precise GGA point and drains the queue across animation frames', () => {
     expect(source).toContain(
-      'const { mapTrackPoints, mapPositionEpochHistory } = scopedDisplay?.data ?? useNmea()',
+      'const { mapTrackPoints, mapPositionEpochHistory, attitude } = scopedDisplay?.data ?? useNmea()',
     )
     expect(source).toContain('pendingTrackPoints.push(source[index])')
     expect(source).toContain('requestAnimationFrame(renderPendingTrack)')

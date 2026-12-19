@@ -16,6 +16,7 @@ import {
 } from '../../src/core/gnsslib/RtkNavi'
 import { parseRtkPostConfig } from '../../src/core/gnsslib/RtkPostConfig'
 import { calculateNmeaChecksum } from '../../src/core/data/NmeaStreamParser'
+import { nmeaFix, sentence } from '../fixtures/nmea-heading'
 import { parseStarRtkOgConfig } from '../../src/core/gnsslib/StarRtkOgConfig'
 
 const directories: string[] = []
@@ -36,13 +37,66 @@ afterEach(async () => {
 })
 
 describe('RtkNaviService', () => {
+  it('continues an already-published GGA and keeps the final HDT/THS without extra epochs', async () => {
+    const { workspace, request } = await createFixture()
+    request.engine = 'starrtk'
+    request.starRtkSolutionFormat = 'nmea'
+    request.outputPath = ''
+    request.inputs = [8881, 8882].map((port) => ({
+      enabled: true,
+      type: 'tcpcli',
+      format: 'rtcm3',
+      path: '127.0.0.1:' + port,
+      timeTag: false,
+      replaySpeed: 1,
+    }))
+    const sender = fakeSender()
+    const service = new RtkNaviService(
+      workspace,
+      vi.fn().mockReturnValue(fakeChild()) as unknown as typeof spawn,
+    )
+    const batches = () =>
+      vi
+        .mocked(sender.send)
+        .mock.calls.filter(([channel]) => channel === 'rtknavi-solution')
+        .map(([, value]) => value)
+    const heading = sentence('GNHDT,21.1,T')
+    const status = sentence('GNTHS,21.2,A')
+    const last = nmeaFix('120001.00') + sentence('GNTHS,,V')
+    try {
+      const { outputPath } = await service.start(sender, request)
+      await writeFile(outputPath, nmeaFix('120000.00') + heading.slice(0, 6))
+      await vi.waitFor(() => expect(batches()).toHaveLength(1), { timeout: 3000 })
+      await appendFile(outputPath, heading.slice(6) + status)
+      await vi.waitFor(() => expect(batches()).toHaveLength(2), { timeout: 3000 })
+      expect(batches()[1]).toMatchObject({
+        continuationTime: '2024/04/23 12:00:00.000',
+        epochs: 1,
+        qualityCounts: { 1: 1 },
+        records: [heading.trim() + '\n' + status.trim()],
+      })
+      await appendFile(outputPath, last.trimEnd())
+      await service.stop(sender.id)
+      expect(batches().at(-1)).toMatchObject({
+        epochs: 2,
+        qualityCounts: { 1: 2 },
+        records: [last.trim().replaceAll('\r\n', '\n')],
+      })
+    } finally {
+      await service.stop(sender.id)
+    }
+  })
+
   it('passes scoped OG parameters to YAML for the rtcm command', async () => {
     const { workspace, request } = await createFixture()
     const base = path.join(workspace, 'base.rtcm3')
     await writeFile(base, 'fixture')
     request.engine = 'starrtk'
     request.starRtkConfigContent = 'postprocess:\n  positioning: { pos1-posmode: static }\n'
-    request.starRtkParameters = parseStarRtkOgConfig('pos1-posopt5: "on"\npos2-gloarmode: "off"\n', 'realtime')
+    request.starRtkParameters = parseStarRtkOgConfig(
+      'pos1-posopt5: "on"\npos2-gloarmode: "off"\n',
+      'realtime',
+    )
     request.starRtkMaxBaseAgeS = 0.75
     request.inputs = [request.inputs[0].path, base].map((streamPath) => ({
       enabled: true,
@@ -60,20 +114,32 @@ describe('RtkNaviService', () => {
       await service.start(sender, request)
       const [, args] = spawnMock.mock.calls[0]
       expect(args).toEqual([
-        'rtcm', '--rover', request.inputs[0].path, '--base', base,
-        '-k', args[6], '-o', request.outputPath, '--max-base-age', '0.75',
+        'rtcm',
+        '--rover',
+        request.inputs[0].path,
+        '--base',
+        base,
+        '-k',
+        args[6],
+        '-o',
+        request.outputPath,
+        '--max-base-age',
+        '0.75',
       ])
       const config = await readFile(args[6], 'utf8')
       expect(path.extname(args[6])).toBe('.yaml')
       expect(parseStarRtkOgConfig(config, 'realtime')).toMatchObject({
-        'pos2-gloarmode': 'off', 'pos1-posopt5': 'on',
+        'pos2-gloarmode': 'off',
+        'pos1-posopt5': 'on',
       })
       expect(parseStarRtkOgConfig(config, 'postprocess')['pos1-posmode']).toBe('static')
       await writeFile(request.outputPath, '2023/05/15 09:16:19.000 31.0 121.0 10.0 1 12\n')
-      await vi.waitFor(() => expect(sender.send).toHaveBeenCalledWith(
-        'rtknavi-solution',
-        expect.objectContaining({ epochs: 1 }),
-      ))
+      await vi.waitFor(() =>
+        expect(sender.send).toHaveBeenCalledWith(
+          'rtknavi-solution',
+          expect.objectContaining({ epochs: 1 }),
+        ),
+      )
     } finally {
       await service.stop(sender.id)
     }
@@ -111,7 +177,10 @@ describe('RtkNaviService', () => {
       expect(status.outputPath).toBe(path.join(workspace, 'results', 'run-1.nmea'))
       const [, args] = spawnMock.mock.calls[0]
       expect(args[args.indexOf('-o') + 1]).toBe(status.outputPath)
-      const config = parseStarRtkOgConfig(await readFile(args[args.indexOf('-k') + 1], 'utf8'), 'realtime')
+      const config = parseStarRtkOgConfig(
+        await readFile(args[args.indexOf('-k') + 1], 'utf8'),
+        'realtime',
+      )
       expect(config['out-solformat']).toBe('nmea')
 
       const sentence = (body: string) => `${body}*${calculateNmeaChecksum(body)}`

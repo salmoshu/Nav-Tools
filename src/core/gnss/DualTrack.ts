@@ -384,8 +384,9 @@ export function compareTracks(
   inputA: readonly TrackEpoch[],
   inputB: readonly TrackEpoch[],
   toleranceMs = TRACK_TIME_TOLERANCE_MS,
+  originOverride?: TrackEpoch,
 ): TrackComparison | null {
-  const origin = inputA[0] ?? inputB[0]
+  const origin = originOverride ?? inputA[0] ?? inputB[0]
   if (!origin) return null
   const firstA = inputA[0]
   const firstB = inputB[0]

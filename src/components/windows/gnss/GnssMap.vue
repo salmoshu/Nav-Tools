@@ -53,7 +53,13 @@
         </el-button>
         <el-popover placement="bottom-start" :width="420" trigger="click">
           <template #reference>
-            <el-button size="small" circle class="info-btn panel-icon-action" :title="t('gnss.map.offlineTitle')" :aria-label="t('gnss.map.offlineTitle')">
+            <el-button
+              size="small"
+              circle
+              class="info-btn panel-icon-action"
+              :title="t('gnss.map.offlineTitle')"
+              :aria-label="t('gnss.map.offlineTitle')"
+            >
               <el-icon aria-hidden="true"><InfoFilled /></el-icon>
             </el-button>
           </template>
@@ -103,11 +109,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref, toRef, watch } from 'vue'
 import { gnssDisplayContext } from '@/composables/gnss/GnssDisplayContext'
 import { Aim, InfoFilled, RefreshLeft, Delete } from '@element-plus/icons-vue'
 import { CircleDot } from '@lucide/vue'
 import L from 'leaflet'
+import type { AntennaRole } from '@/composables/gnss/useGnssAttitude'
+import {
+  ANTENNA_BLUE,
+  baseToRoverArrow,
+  useAntennaTrack,
+  type OverlayTrackChunk,
+} from './movingBaseTrack'
 import 'leaflet/dist/leaflet.css'
 import { useGnssStore } from '@/stores/gnss'
 import { numberToQuality, useNmea } from '@/composables/gnss/useNmea'
@@ -146,8 +159,17 @@ const props = withDefaults(
     pointSize?: number
     viewSync?: GnssMapViewSync | null
     cacheVisibleTiles?: boolean
+    overlayTrack?: OverlayTrackChunk[]
+    antenna?: AntennaRole
   }>(),
-  { showToolbar: true, active: true, pointSize: undefined, viewSync: undefined },
+  {
+    showToolbar: true,
+    active: true,
+    pointSize: undefined,
+    viewSync: undefined,
+    overlayTrack: () => [],
+    antenna: 'rover',
+  },
 )
 const emit = defineEmits<{
   'update:tracking': [value: boolean]
@@ -157,8 +179,18 @@ const emit = defineEmits<{
 
 const scopedDisplay = inject(gnssDisplayContext, null)
 const gnssStore = scopedDisplay?.mapState ?? useGnssStore()
-const { mapTrackPoints, mapPositionEpochHistory } = scopedDisplay?.data ?? useNmea()
+const { mapTrackPoints, mapPositionEpochHistory, attitude } = scopedDisplay?.data ?? useNmea()
 const fileTimeline = scopedDisplay?.timeline ?? useFileTimeline()
+const orientation = attitude.current(fileTimeline)
+const trackAntenna = toRef(props, 'antenna')
+const alternateTrack = useAntennaTrack(attitude, trackAntenna, 'map')
+function displayedPoints() {
+  return alternateTrack.value?.points ?? mapTrackPoints.value
+}
+const segmentStarts = computed(() => {
+  const track = alternateTrack.value
+  return track && new Set(Array.from(track.breaks, (index) => track.points[index]))
+})
 
 // 轨迹渲染：逻辑轨迹完整保留在数据源里，渲染层做像素密度抽稀——与上一
 // 渲染点屏幕距离不足 MIN_TRACK_PIXELS 的采样点跳过，渲染点数受屏幕密度
@@ -207,6 +239,84 @@ interface TrackSegment {
 let map: L.Map | null = null
 let trackRenderer: L.Canvas | null = null
 let positionMarker: L.CircleMarker | null = null
+const overlayPaths = new Map<OverlayTrackChunk, L.Polyline>()
+let antennaOverlay: L.LayerGroup | null = null
+
+function syncOverlayTrack() {
+  if (!map) return
+  const desired = new Set(props.overlayTrack)
+  for (const [chunk, path] of overlayPaths) {
+    if (!desired.has(chunk)) {
+      path.remove()
+      overlayPaths.delete(chunk)
+    }
+  }
+  for (const chunk of desired) {
+    if (overlayPaths.has(chunk) || !chunk.lines.length) continue
+    const path = L.polyline(chunk.lines, {
+      className: `mb-${chunk.role}-track`,
+      color: ANTENNA_BLUE,
+      weight: 2,
+      dashArray: '5 4',
+      interactive: false,
+    }).addTo(map)
+    overlayPaths.set(chunk, path)
+  }
+}
+
+function syncAntenna() {
+  antennaOverlay?.clearLayers()
+  const current = orientation.value
+  if (!map || !current?.rover) return
+  antennaOverlay ??= L.layerGroup().addTo(map)
+  const { base, rover, heading } = current
+  if (current.mb) {
+    if (!base) return
+    const baseLatLng: TrackLatLng = [base.latitude, base.longitude]
+    const roverLatLng: TrackLatLng = [rover.latitude, rover.longitude]
+    const radius = markerRadiusForSize(mapPointSize.value)
+    L.polyline([baseLatLng, roverLatLng], {
+      className: 'mb-antenna-link',
+      color: ANTENNA_BLUE,
+      weight: 2,
+      interactive: false,
+    }).addTo(antennaOverlay)
+    L.circleMarker(trackAntenna.value === 'rover' ? baseLatLng : roverLatLng, {
+      className: 'mb-other-point',
+      radius: radius * 0.75,
+      color: '#fff',
+      weight: 1.5,
+      fillColor: ANTENNA_BLUE,
+      fillOpacity: 1,
+      interactive: false,
+    }).addTo(antennaOverlay)
+    // Use unrounded Mercator deltas so a short baseline keeps its direction at low zoom.
+    const b = map.latLngToContainerPoint(baseLatLng)
+    const r = b.add(map.project(roverLatLng).subtract(map.project(baseLatLng)))
+    const link = baseToRoverArrow(b, r, radius, map.getSize())
+    if (!link) return
+    const arrow = document.createElement('div')
+    arrow.className = 'mb-link-arrow'
+    arrow.style.transform = `rotate(${link.angle}deg)`
+    L.marker(map.containerPointToLatLng([link.x, link.y]), {
+      interactive: false,
+      keyboard: false,
+      zIndexOffset: 10,
+      icon: L.divIcon({ className: 'mb-map-icon', html: arrow, iconSize: [16, 16] }),
+    }).addTo(antennaOverlay)
+    return
+  }
+  if (heading === null) return
+  const arrow = document.createElement('div')
+  arrow.className = 'mb-map-heading'
+  arrow.style.transform = `rotate(${heading}deg)`
+  L.marker([rover.latitude, rover.longitude], {
+    interactive: false,
+    keyboard: false,
+    zIndexOffset: 10,
+    icon: L.divIcon({ className: 'mb-map-icon', html: arrow, iconSize: [52, 52] }),
+  }).addTo(antennaOverlay)
+}
 const renderedPoints: RenderedPoint[] = []
 const trackSegments: TrackSegment[] = []
 const historyPointMarkers: L.CircleMarker[] = []
@@ -330,7 +440,10 @@ function syncViewFromDeviation(): void {
       const panSteps = Math.max(
         1,
         Math.ceil(
-          Math.max(Math.abs(centerOffset.x) / (size.x / 2), Math.abs(centerOffset.y) / (size.y / 2)),
+          Math.max(
+            Math.abs(centerOffset.x) / (size.x / 2),
+            Math.abs(centerOffset.y) / (size.y / 2),
+          ),
         ),
       )
       for (let step = 0; step < panSteps; step++) {
@@ -353,6 +466,7 @@ function refreshMapSize(): void {
     viewSyncing = false
   }
   syncViewFromDeviation()
+  syncAntenna()
   emitViewChangeWithState(Boolean(props.viewSync))
 }
 
@@ -383,6 +497,7 @@ function initMap() {
   // 缩放级别变化后按新精度重建轨迹：放大补回此前被抽稀的细节，缩 小收紧密度
   map.on('zoomend', handleZoomEnd)
   map.on('moveend', emitViewChange)
+  map.on('moveend', syncAntenna)
   map.on('zoomstart', () => {
     if (!viewSyncing) mapZooming = true
   })
@@ -475,10 +590,11 @@ function addHistoryPoint(point: RenderedPoint): void {
   marker.on('dblclick', (event: L.LeafletMouseEvent) => {
     if (!fileTimeline.active.value || fileTimeline.indexing.value) return
     L.DomEvent.stop(event.originalEvent)
-    const history = mapPositionEpochHistory
+    const track = alternateTrack.value
+    const history = track?.history ?? mapPositionEpochHistory
     const index = findPositionEpoch(
       history,
-      ['LONGITUDE', 'LATITUDE'],
+      track?.fields ?? ['LONGITUDE', 'LATITUDE'],
       point.latlng[1],
       point.latlng[0],
       fileTimeline.elapsedFor(history),
@@ -527,6 +643,7 @@ function appendRenderedPoint(
 
   const lastSegment = trackSegments[trackSegments.length - 1]
   if (
+    previousPoint &&
     lastSegment &&
     lastSegment.quality === point.quality &&
     lastSegment.latlngs.length < TRACK_SEGMENT_POINTS
@@ -539,9 +656,12 @@ function appendRenderedPoint(
   return createTrackSegment(point, previousPoint)
 }
 
-function appendTrackPosition(longitude: number, latitude: number, quality: number): void {
+function appendTrackPosition(sourcePoint: SourceTrackPoint): void {
+  const [longitude, latitude, quality] = sourcePoint
   if (!map || !simplifier || !isValidPosition(longitude, latitude)) return
 
+  const newSegment = segmentStarts.value?.has(sourcePoint)
+  if (newSegment) simplifier.reset()
   // 像素密度抽稀：屏幕上与上一渲染点无区分度的采样点跳过（源数据仍完整保留）
   if (!simplifier.test(Number(latitude), Number(longitude))) return
 
@@ -549,7 +669,7 @@ function appendTrackPosition(longitude: number, latitude: number, quality: numbe
     latlng: [Number(latitude), Number(longitude)],
     quality,
   }
-  const previousPoint = renderedPoints[renderedPoints.length - 1]
+  const previousPoint = newSegment ? undefined : renderedPoints[renderedPoints.length - 1]
   renderedPoints.push(point)
   addHistoryPoint(point)
   appendRenderedPoint(point, previousPoint)
@@ -610,18 +730,21 @@ function appendTrackRange(start: number, end: number): void {
   for (let index = start; index < end; index += 1) {
     const sourcePoint = pendingTrackPoints[index]
     if (!simplifier || !isValidPosition(sourcePoint[0], sourcePoint[1])) continue
+    const newSegment = segmentStarts.value?.has(sourcePoint)
+    if (newSegment) simplifier.reset()
     if (!simplifier.test(sourcePoint[1], sourcePoint[0])) continue
 
     const point: RenderedPoint = {
       latlng: [sourcePoint[1], sourcePoint[0]],
       quality: sourcePoint[2],
     }
-    const previousPoint = renderedPoints[renderedPoints.length - 1]
+    const previousPoint = newSegment ? undefined : renderedPoints[renderedPoints.length - 1]
     renderedPoints.push(point)
     addHistoryPoint(point)
 
     const lastSegment = trackSegments[trackSegments.length - 1]
     if (
+      previousPoint &&
       lastSegment &&
       lastSegment.quality === point.quality &&
       lastSegment.latlngs.length < TRACK_SEGMENT_POINTS
@@ -641,7 +764,18 @@ function appendTrackRange(start: number, end: number): void {
 function updateCurrentPosition(forceFollow = false): void {
   // Only the current fix owns this marker. Historical rendering may lag behind
   // incoming data or cover epochs after the playback cursor.
-  const { longitude, latitude, quality } = gnssStore.status
+  let { longitude, latitude, quality } = gnssStore.status
+  if (attitude.source.value === 'mb') {
+    const current = orientation.value
+    const selected = current?.[trackAntenna.value]
+    if (!current || !selected) {
+      positionMarker?.remove()
+      return
+    }
+    longitude = selected.longitude
+    latitude = selected.latitude
+    quality = attitude.history.value.getValue('QUALITY', current.index) ?? 0
+  }
   if (!map || !positionMarker || !isValidPosition(longitude, latitude)) return
 
   const latlng: L.LatLngExpression = [Number(latitude), Number(longitude)]
@@ -670,9 +804,10 @@ function resetLayout(): void {
 }
 
 function fitCompleteTrack(): void {
-  if (!map || renderedPoints.length === 0) return
+  if (!map || (!renderedPoints.length && !overlayPaths.size)) return
   const bounds = L.latLngBounds([])
   for (const point of renderedPoints) bounds.extend(point.latlng)
+  for (const path of overlayPaths.values()) bounds.extend(path.getBounds())
   if (!bounds.isValid()) return
   map.fitBounds(bounds, {
     animate: false,
@@ -710,7 +845,7 @@ function renderPendingTrack() {
   } else {
     while (pendingTrackHead < pendingTrackPoints.length && processedCount < targetCount) {
       const point = pendingTrackPoints[pendingTrackHead++]
-      appendTrackPosition(point[0], point[1], point[2])
+      appendTrackPosition(point)
       processedCount += 1
       if (processedCount >= 2 && performance.now() - startedAt >= TRACK_RENDER_BUDGET_MS) break
     }
@@ -761,9 +896,10 @@ function clearRenderedTrack() {
 
 function clearTrack() {
   cancelTrackRender()
-  observedSourceCount = mapTrackPoints.value.length
-  firstObservedSourcePoint = mapTrackPoints.value[0]
-  lastObservedSourcePoint = mapTrackPoints.value.at(-1)
+  const source = displayedPoints()
+  observedSourceCount = source.length
+  firstObservedSourcePoint = source[0]
+  lastObservedSourcePoint = source.at(-1)
   clearRenderedTrack()
   sendMapTileTrack([], true)
 }
@@ -788,7 +924,7 @@ function resetTrackHistory() {
 }
 
 function syncTrackSource() {
-  const source = mapTrackPoints.value
+  const source = displayedPoints()
   const sourceReset =
     source.length < observedSourceCount ||
     (source.length > 0 && observedSourceCount > 0 && source[0] !== firstObservedSourcePoint)
@@ -840,7 +976,9 @@ function copyTilesDir() {
   if (offlineTilesDir.value) void navigator.clipboard?.writeText(offlineTilesDir.value)
 }
 
-watch(mapTrackPoints, syncTrackSource)
+watch([mapTrackPoints, alternateTrack], syncTrackSource)
+watch(() => props.overlayTrack, syncOverlayTrack)
+watch([orientation, trackAntenna, mapPointSize], syncAntenna)
 
 watch(() => props.active, refreshMapSize, { flush: 'post' })
 watch(() => props.viewSync, syncViewFromDeviation, { flush: 'post' })
@@ -873,7 +1011,14 @@ watch(mapPointSize, () => {
 })
 
 watch(
-  () => [gnssStore.status.longitude, gnssStore.status.latitude, gnssStore.status.quality] as const,
+  () =>
+    [
+      gnssStore.status.longitude,
+      gnssStore.status.latitude,
+      gnssStore.status.quality,
+      orientation.value,
+      trackAntenna.value,
+    ] as const,
   () => updateCurrentPosition(),
   { flush: 'post' },
 )
@@ -888,6 +1033,8 @@ defineExpose({ resetLayout })
 
 onMounted(() => {
   initMap()
+  syncOverlayTrack()
+  syncAntenna()
   syncTrackSource()
   if (isElectron) {
     window.electronAPI
@@ -913,6 +1060,8 @@ onUnmounted(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
   map?.remove()
+  overlayPaths.clear()
+  antennaOverlay = null
   map = null
   trackRenderer = null
   positionMarker = null
@@ -922,6 +1071,31 @@ onUnmounted(() => {
   simplifier = null
 })
 </script>
+
+<style scoped>
+:deep(.mb-map-icon) {
+  pointer-events: none;
+  filter: drop-shadow(0 0 1px white);
+}
+:deep(.mb-link-arrow) {
+  width: 16px;
+  height: 16px;
+}
+:deep(.mb-map-heading) {
+  width: 52px;
+  height: 52px;
+}
+:deep(.mb-link-arrow)::after,
+:deep(.mb-map-heading)::after {
+  display: block;
+  content: '';
+  margin: auto;
+  width: 14px;
+  height: 16px;
+  background: #1677ed;
+  clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%);
+}
+</style>
 
 <style scoped>
 .gnss-map-container {

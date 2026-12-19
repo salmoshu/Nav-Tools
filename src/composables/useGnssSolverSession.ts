@@ -14,6 +14,7 @@ import { NmeaStreamParser } from '@/core/data/NmeaStreamParser'
 import { createFileTimeline } from './useFileTimeline'
 import { useConsole, type ConsoleState } from './flow/useConsole'
 import type { GnssDisplayContext } from './gnss/GnssDisplayContext'
+import { createGnssAttitude, readMovingBase } from './gnss/useGnssAttitude'
 import { registerStatusSource } from '@/core/status/registry'
 import { createStatusSource } from '@/core/status/createStatusSource'
 import { t } from '@/i18n'
@@ -52,11 +53,18 @@ export function createGnssSolverSession() {
   const epochs = ref(0)
   const qualityCounts = ref<Record<number, number>>({})
   const latest = shallowRef<RtkSolution | null>(null)
+  // A status-only legacy row advances the file even though it has no position.
+  let lastEpochTime = ''
   const currentSolution = shallowRef<RtkSolution | null>(null)
   const playbackSpeed = ref(1)
   const deviationPoints = shallowRef<Array<[number, number, number]>>([])
   const mapTrackPoints = shallowRef<Array<[number, number, number]>>([])
   const positionEpochHistory = shallowRef(createPositionHistory())
+  const attitude = createGnssAttitude(() => ({
+    counts: satelliteCountEpochHistory.value,
+    positions: positionEpochHistory.value,
+    heightField: 'HEIGHT',
+  }))
   const mapPositionEpochHistory = new NumericEpochStore(
     ['LONGITUDE', 'LATITUDE', 'QUALITY', 'UTC_TIME'],
     { valuePrecision: 'float64' },
@@ -120,10 +128,12 @@ export function createGnssSolverSession() {
 
   function clearData(): void {
     timeline.clearTimeline()
+    attitude.clear()
     origin = undefined
     epochs.value = 0
     qualityCounts.value = {}
     latest.value = null
+    lastEpochTime = ''
     currentSolution.value = null
     deviationPoints.value = []
     mapTrackPoints.value = []
@@ -150,6 +160,7 @@ export function createGnssSolverSession() {
     channel.value = 'solution'
     timeline.clearTimeline()
     clearData()
+    attitude.setLive(nextMode === 'realtime')
     solutionConsole.clearMessages()
     logConsole.clearMessages()
     parser = new RtkSolutionParser(options)
@@ -160,8 +171,9 @@ export function createGnssSolverSession() {
     solutionConsole.setFileReplayElapsedResolver((line) => {
       if (line.trimStart().startsWith('$')) return null
       const point = messageParser.addLine(line)
-      if (point) {
-        const index = messageClock.append(point.time, { ROW: 0 }, { replaceLast: true })
+      const time = point?.time ?? messageParser.lastGap?.time
+      if (time) {
+        const index = messageClock.append(time, { ROW: 0 }, { replaceLast: true })
         messageElapsed = messageClock.getElapsedTime(index)
       }
       return messageElapsed
@@ -186,6 +198,7 @@ export function createGnssSolverSession() {
     epochs.value++
     qualityCounts.value[solution.quality] = (qualityCounts.value[solution.quality] ?? 0) + 1
     latest.value = solution
+    lastEpochTime = solution.time
     currentSolution.value = solution
     const quality =
       ({ 1: 4, 2: 5, 3: 2, 4: 2, 5: 1, 6: 1, 7: 6 } as Record<number, number>)[solution.quality] ??
@@ -198,12 +211,15 @@ export function createGnssSolverSession() {
     )
     if (solution.quality === 0) return
     origin ??= [solution.latitude, solution.longitude, solution.height]
-    const east = (solution.longitude - origin[1]) * 111320 * Math.cos((origin[0] * Math.PI) / 180)
-    const north = (solution.latitude - origin[0]) * 110574
+    const local = attitude.appendSolution(solution, quality)
+    const east =
+      local?.[0] ??
+      (solution.longitude - origin[1]) * 111320 * Math.cos((origin[0] * Math.PI) / 180)
+    const north = local?.[1] ?? (solution.latitude - origin[0]) * 110574
     positionEpochHistory.value.append(solution.time, {
       E: east,
       N: north,
-      U: solution.height - origin[2],
+      U: local?.[2] ?? solution.height - origin[2],
       QUALITY: quality,
       DATE:
         Date.UTC(
@@ -256,29 +272,49 @@ export function createGnssSolverSession() {
     mapState.status = { latitude: solution.latitude, longitude: solution.longitude, quality }
   }
 
+  function clearCurrentFix(): void {
+    currentSolution.value = null
+    currentData.value = emptyPosition()
+    mapState.status = { latitude: '', longitude: '', quality: 0 }
+  }
+
   function applyTimelineEpoch(index: number): void {
     const history = positionEpochHistory.value
     if (!latest.value || index < 0 || index >= history.length) return
+    if (history.getValue('LATITUDE', index) === null) return clearCurrentFix()
     const date = new Date((history.getValue('DATE', index) ?? 0) * 86_400_000)
       .toISOString()
       .slice(0, 10)
       .replaceAll('-', '/')
+    const orientation = attitude.history.value
+    const mbIndex =
+      orientation.length && attitude.source.value === 'mb'
+        ? orientation.findNearestElapsedTime(
+            history.getTimestamp(index) - orientation.getTimestamp(0),
+          )
+        : -1
+    const movingBase =
+      mbIndex >= 0 && orientation.getTimestamp(mbIndex) === history.getTimestamp(index)
+        ? readMovingBase(orientation, mbIndex)
+        : undefined
+    const [sde, sdn, sdu, sdne, sdun, sdeu] = movingBase?.uncertainty ?? []
     const point: RtkSolution = {
       ...latest.value,
+      movingBase,
       time: `${date} ${history.formatTime(index)}`,
       latitude: history.getValue('LATITUDE', index)!,
       longitude: history.getValue('LONGITUDE', index)!,
       height: history.getValue('HEIGHT', index)!,
       quality: history.getValue('RTK_QUALITY', index)!,
-      satellites: history.getValue('SATELLITES', index)!,
+      satellites: history.getValue('SATELLITES', index),
       age: history.getValue('AGE', index),
       ratio: history.getValue('RATIO', index),
-      sdn: null,
-      sde: null,
-      sdu: null,
-      sdne: null,
-      sdeu: null,
-      sdun: null,
+      sdn: sdn ?? null,
+      sde: sde ?? null,
+      sdu: sdu ?? null,
+      sdne: sdne ?? null,
+      sdeu: sdeu ?? null,
+      sdun: sdun ?? null,
       raw: '',
     }
     updateCurrentPosition(
@@ -290,6 +326,7 @@ export function createGnssSolverSession() {
   }
 
   function attachTimeline(): boolean {
+    attitude.setLive(false)
     solutionConsole.endFileReplayMessages()
     return timeline.attachTimeline(positionEpochHistory.value, {
       mode: 'loaded',
@@ -310,14 +347,44 @@ export function createGnssSolverSession() {
     // Inspect the actual stream: a config file can override the requested output format.
     for (const line of nmeaParser.push(text)) {
       const result = nmeaPositions.addLine(line)
-      if (result) appendSolution(result.solution, 'gga', result.satelliteCount)
+      if (result) {
+        const { solution: point, satelliteCount } = result
+        appendSolution(point, 'gga', satelliteCount)
+        attitude.observeNmea(line, {
+          time: point.time,
+          latitude: point.quality ? point.latitude : null,
+          longitude: point.quality ? point.longitude : null,
+          altitude: point.height,
+          quality: Number(line.split(',')[6]),
+          satellites: satelliteCount,
+        })
+      } else attitude.observeNmea(line)
     }
     const lines = (buffer + text).split(/\r\n|[\r\n]/)
     buffer = lines.pop() ?? ''
     for (const line of lines) {
       const solution = parser.addLine(line)
-      if (solution) appendSolution(solution, 'rtklib-pos')
+      if (solution) {
+        appendSolution(solution, 'rtklib-pos')
+        continue
+      }
+      const gap = parser.lastGap
+      if (!gap) continue
+      const { time, movingBase, quality } = gap
+      lastEpochTime = time
+      attitude.appendGap(time, movingBase)
+      epochs.value++
+      qualityCounts.value[quality] = (qualityCounts.value[quality] ?? 0) + 1
+      satelliteCountSource.value = 'rtklib-pos'
+      satelliteCountEpochHistory.value.append(time, {
+        SATS_USED: movingBase.satellites,
+        QUALITY: 0,
+      })
+      positionEpochHistory.value.append(time, { QUALITY: 0, RTK_QUALITY: quality })
+      mapPositionEpochHistory.append(time, { QUALITY: 0 })
+      clearCurrentFix()
     }
+    attitude.publish()
     triggerRef(positionEpochHistory)
     triggerRef(deviationPoints)
     triggerRef(mapTrackPoints)
@@ -357,6 +424,7 @@ export function createGnssSolverSession() {
       mapPositionEpochHistory,
       currentData,
       positionEpochHistory,
+      attitude,
       speedEpochHistory,
       clearData,
     },
@@ -380,6 +448,9 @@ export function createGnssSolverSession() {
     epochs,
     qualityCounts,
     latest,
+    get lastEpochTime() {
+      return lastEpochTime
+    },
     currentSolution,
     playbackSpeed,
     display,

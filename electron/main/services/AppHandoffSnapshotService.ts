@@ -18,6 +18,7 @@ import {
   isGnssSolutionHandoffFormat,
 } from '../../../src/core/handoff/AppHandoff'
 import { classifyRinexFile } from '../../../src/core/gnssraw/RinexFileAccess'
+import { RtkSolutionParser } from '../../../src/core/gnsslib/RtkSolution'
 
 const ARTIFACT_KINDS = new Set<AppHandoffArtifactKind>([
   'completed-result',
@@ -46,7 +47,8 @@ export class AppHandoffSnapshotService {
     if (!source?.isFile()) throw new TypeError('INVALID_HANDOFF_SOURCE')
     await mkdir(this.handoffDirectory, { recursive: true })
     const artifactId = randomUUID()
-    const extension = request.format === 'nmea' ? 'nmea' : 'pos'
+    const extension = request.format === 'nmea' ? 'nmea'
+      : request.sourcePath.match(/\.(mb\.(?:pos|csv)|csv)$/i)?.[1] ?? 'pos'
     const stem = sanitizeFileStem(request.runId) || 'solution'
     const destination = path.join(
       this.handoffDirectory,
@@ -191,6 +193,7 @@ export async function copyCompleteSolutionRecords(
   const output = await open(destinationPath, 'wx')
   let tail = Buffer.alloc(0)
   let recordCount = 0
+  const coordinates = new RtkSolutionParser()
   let sizeBytes = 0
 
   const writeComplete = async (complete: Buffer): Promise<void> => {
@@ -198,7 +201,7 @@ export async function copyCompleteSolutionRecords(
     await output.writeFile(complete)
     sizeBytes += complete.length
     for (const line of complete.toString('utf8').split(/\r\n|\n|\r/)) {
-      if (isSolutionRecord(line, format)) recordCount++
+      if (isSolutionRecord(line, format, coordinates)) recordCount++
     }
   }
 
@@ -223,9 +226,10 @@ export async function copyCompleteSolutionRecords(
 }
 
 /** Exported for focused format tests; POS headers and NMEA non-position records are not epochs. */
-export function isSolutionRecord(line: string, format: GnssSolutionHandoffFormat): boolean {
+export function isSolutionRecord(line: string, format: GnssSolutionHandoffFormat, coordinates = new RtkSolutionParser()): boolean {
   const text = line.trim()
   if (format === 'nmea') return /^\$[A-Z0-9]{2}GGA,/.test(text)
+  if (!text.includes('/')) return coordinates.addLine(text) !== null || coordinates.lastGap !== null
   return /^\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\s+\S+/.test(text)
 }
 

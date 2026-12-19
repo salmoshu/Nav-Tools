@@ -5,6 +5,7 @@ import { useGnssStore } from '@/stores/gnss'
 import { useConsole } from '@/composables/flow/useConsole'
 import { createFileTimeline } from '@/composables/useFileTimeline'
 import { createGnssLiveHistory } from '@/composables/gnss/useGnssLiveHistory'
+import { mbRow } from '../fixtures/moving-base'
 
 function sentence(body: string): string {
   const checksum = [...body].reduce((value, char) => value ^ char.charCodeAt(0), 0)
@@ -142,6 +143,24 @@ describe('stopped GNSS live history', () => {
     expect(timeline.totalEpochs.value).toBe(2)
     expect(messages.totalCount.value).toBe(5)
     expect(messages.filteredMessages.value[4].fileElapsedMilliseconds).toBe(1000)
+  })
+
+  it('preserves the times of legacy status-only rows when a live MB stream stops', async () => {
+    history.start('network:mb', 'rtklib-pos')
+    const text = [
+      mbRow({ sow_s: 5 }, ',', 27),
+      '2311,6,1,0,0,0,0' + ','.repeat(20),
+      mbRow({ sow_s: 7 }, ',', 27),
+    ].join('\n')
+    history.append(text)
+    data.processRtkLibPosData(text)
+    expect(await history.stop()).toBe(true)
+    expect(timeline.totalEpochs.value).toBe(3)
+    expect(messages.filteredMessages.value.map((m) => m.fileElapsedMilliseconds)).toEqual([
+      0, 1000, 2000,
+    ])
+    timeline.seekElapsedTime(1000)
+    expect(data.attitude.current(timeline).value).toMatchObject({ heading: null, rover: null })
   })
 
   it('keeps POS headers across reconnects and accepts a final epoch without a newline', async () => {

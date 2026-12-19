@@ -212,7 +212,21 @@ export class NumericEpochStore {
     values: NumericEpochValues,
     options: NumericEpochAppendOptions = {},
   ): number {
-    const parsed = parseTime(time)
+    return this.appendParsed(parseTime(time), values, options)
+  }
+
+  /** Copy the recording clock and display time without re-parsing a local date or midnight. */
+  public appendAt(source: NumericEpochStore, index: number, values: NumericEpochValues): number {
+    const time = source.getTimestamp(index)
+    const wallTime = source.chunkAt(index).wallTimes[source.localAt(index)]
+    return this.appendParsed({ time, wallTime, absolute: true }, values, {})
+  }
+
+  private appendParsed(
+    parsed: ParsedTime,
+    values: NumericEpochValues,
+    options: NumericEpochAppendOptions,
+  ): number {
     let continuousTime = parsed.time
     let gapBefore = false
 
@@ -317,7 +331,7 @@ export class NumericEpochStore {
     return Number.isFinite(value) ? value : null
   }
 
-  private isGap(index: number): boolean {
+  public isGap(index: number): boolean {
     return this.chunkAt(index).gapBefore[this.localAt(index)] === 1
   }
 

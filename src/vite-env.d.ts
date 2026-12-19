@@ -124,7 +124,8 @@ interface Window {
     ) => Promise<import('./core/gnsslib/RtkNavi').RtkNaviStatus>
     rtkNaviStop: (runId: string) => Promise<import('./core/gnsslib/RtkNavi').RtkNaviStatus>
     rtkNaviStatus: () => Promise<import('./core/gnsslib/RtkNavi').RtkNaviStatus>
-    rtkNaviChooseOutput: (defaultPath?: string, format?: 'pos' | 'nmea') => Promise<string | null>
+    rtkNaviChooseOutput: (defaultPath?: string, format?: import('./core/gnsslib/StarRtkOgConfig').StarRtkSolutionFormat) => Promise<string | null>
+    takeGnssLaunch?: () => Promise<import('./core/handoff/AppHandoff').GnssLaunch | undefined>
     appHandoffCreateSolutionSnapshot?: (
       request: import('./core/handoff/AppHandoff').AppHandoffSnapshotRequest,
     ) => Promise<import('./core/handoff/AppHandoff').AppHandoffSnapshotResult>

@@ -31,6 +31,14 @@ function posTrack(year = 2024): string {
   ).join('\n')
 }
 
+function referencePosTrack(slot: number): string {
+  return Array.from(
+    { length: 3 },
+    (_, index) =>
+      `2024/04/26 03:00:0${index}.000 ${(39.98 + index * 0.00001 + slot * 0.000001).toFixed(9)} ${(116.47 + index * 0.00001 + slot * 0.000002).toFixed(9)} ${(61 + slot).toFixed(3)} 1 18 0.01 0.01 0.02 0 0 0 0 0`,
+  ).join('\n')
+}
+
 function mainTrack(): string {
   return Array.from(
     { length: 4 },
@@ -144,29 +152,26 @@ async function openDeviation(page: Page, mainTrackSource: boolean | string = tru
   )
   await page.goto(`/#card/${payload}`)
   await expect(page.locator('.deviation-container')).toBeVisible()
-  await page.evaluate(
-    async (source) => {
-      const { useNmea } = await import('/src/composables/gnss/useNmea.ts')
-      const store = useNmea()
-      if (typeof source === 'string') {
-        store.processRawData(`${source}\n`)
-      } else if (source) {
-        const rows = Array.from(
-          { length: 4 },
-          (_, index) =>
-            `2024/04/26 03:00:0${index}.000 ${(39.98 + index * 0.00001).toFixed(9)} ${(116.47 + index * 0.00001).toFixed(9)} 60.000 1 18`,
-        )
-        store.processRtkLibPosData(`${rows.join('\n')}\n`)
-      }
-      Reflect.set(window, '__globalTrackBeforeComparison', {
-        deviation: store.deviationPoints.value.map((point) => [...point]),
-        map: store.mapTrackPoints.value.map((point) => [...point]),
-        latitude: store.currentData.value.latitude,
-        longitude: store.currentData.value.longitude,
-      })
-    },
-    mainTrackSource,
-  )
+  await page.evaluate(async (source) => {
+    const { useNmea } = await import('/src/composables/gnss/useNmea.ts')
+    const store = useNmea()
+    if (typeof source === 'string') {
+      store.processRawData(`${source}\n`)
+    } else if (source) {
+      const rows = Array.from(
+        { length: 4 },
+        (_, index) =>
+          `2024/04/26 03:00:0${index}.000 ${(39.98 + index * 0.00001).toFixed(9)} ${(116.47 + index * 0.00001).toFixed(9)} 60.000 1 18`,
+      )
+      store.processRtkLibPosData(`${rows.join('\n')}\n`)
+    }
+    Reflect.set(window, '__globalTrackBeforeComparison', {
+      deviation: store.deviationPoints.value.map((point) => [...point]),
+      map: store.mapTrackPoints.value.map((point) => [...point]),
+      latitude: store.currentData.value.latitude,
+      longitude: store.currentData.value.longitude,
+    })
+  }, mainTrackSource)
   await expect(page.locator('.comparison-panel')).toHaveCount(0)
   await expect(page.getByTestId('deviation-track-controls')).toHaveCount(0)
 }
@@ -221,17 +226,21 @@ test('opens reference tracks in a dedicated desktop dialog and keeps the track o
   const opener = page.getByTestId('load-reference-track')
   const calls = () => page.evaluate(() => Reflect.get(window, '__referenceDialogCalls'))
   await opener.click()
+  const manager = page.getByTestId('reference-track-manager')
+  await expect(manager).toBeVisible()
+  await page.getByTestId('add-reference-track').click()
   await expect(opener).toHaveAttribute('title', 'reference.pos · RTKLIB POS · 3')
   await expect(page.getByTestId('show-track-difference')).toBeEnabled()
 
-  await opener.click()
+  await page.getByTestId('add-reference-track').click()
   await expect.poll(async () => (await calls()).requests.length).toBe(2)
   await expect(opener).toBeEnabled()
   await expect(opener).toHaveAttribute('title', 'reference.pos · RTKLIB POS · 3')
   const dialogRequest = {
     scope: 'gnss-deviation-reference',
+    multi: true,
     filters: [
-      { name: 'GNSS track files', extensions: ['nmea', 'pos', 'txt', 'log'] },
+      { name: 'GNSS track files', extensions: ['nmea', 'pos', 'csv', 'txt', 'log'] },
       { name: 'All files', extensions: ['*'] },
     ],
   }
@@ -242,24 +251,316 @@ test('opens reference tracks in a dedicated desktop dialog and keeps the track o
   await expectGlobalTrackUnchanged(page)
 })
 
+test('loads up to four references across selections and switches the active difference', async ({
+  page,
+}) => {
+  await openDeviation(page)
+  const input = page.getByTestId('reference-track-input')
+  const opener = page.getByTestId('load-reference-track')
+  const files = (slots: number[]) =>
+    slots.map((slot) => ({
+      name: `reference-${slot}.pos`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from(referencePosTrack(slot)),
+    }))
+
+  await input.setInputFiles(files([1, 2]))
+  await expect(page.getByTestId('show-track-reference')).toBeVisible()
+  await expect(page.getByTestId('show-track-reference2')).toBeVisible()
+  await expect(page.getByTestId('show-track-reference3')).toHaveCount(0)
+  await expect(opener).toBeEnabled()
+
+  await input.setInputFiles(files([3, 4, 5]))
+  await expect(page.getByTestId('show-track-reference3')).toBeVisible()
+  await expect(page.getByTestId('show-track-reference4')).toBeVisible()
+  await expect(page.getByTestId('show-track-reference5')).toHaveCount(0)
+  await expect(page.locator('.el-message--warning')).toContainText(
+    'Up to 4 reference tracks are supported',
+  )
+  await expect(opener).toBeEnabled()
+
+  const reference2 = page.getByTestId('show-track-reference2')
+  await reference2.click()
+  await expect(reference2).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByTestId('show-track-reference')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('show-track-reference3')).toHaveAttribute('aria-pressed', 'true')
+  await reference2.click()
+  await expect(reference2).toHaveAttribute('aria-pressed', 'true')
+
+  await page.getByRole('button', { name: 'Show or hide position status' }).click()
+  const stats = page.getByTestId('comparison-stats-select')
+  await expect(stats).toContainText('Main − Ref3')
+  await stats.click()
+  for (const label of ['Main', 'Ref', 'Ref2', 'Ref3', 'Ref4', 'Main − Ref3']) {
+    await expect(page.getByRole('option', { name: label, exact: true })).toBeVisible()
+  }
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Close position status information' }).click()
+
+  await page.getByTestId('difference-reference-select').click()
+  await page.getByRole('option', { name: 'Ref2', exact: true }).click()
+  const difference = page.getByTestId('show-track-difference')
+  await expect(difference).toHaveText('Main − Ref2')
+  await difference.click()
+  await expect(difference).toHaveAttribute('aria-pressed', 'true')
+
+  await page.locator('.view-switch').click()
+  await page.getByRole('option', { name: 'Position', exact: true }).click()
+  await page.getByTestId('show-horizontal-error').click()
+  await expect(page.locator('.position-chart-grid .metric-chart:visible')).toHaveCount(1)
+  await expect(page.locator('.position-chart-grid .metric-heading:visible')).toContainText(
+    '2D horizontal error',
+  )
+
+  await page.getByRole('button', { name: 'Clear reference track', exact: true }).click()
+  await expect(page.getByTestId('deviation-track-controls')).toHaveCount(0)
+  await expect(page.getByTestId('difference-reference-select')).toHaveCount(0)
+  await expect(opener).toBeEnabled()
+  await expectGlobalTrackUnchanged(page)
+})
+
+test('manages references in a non-modal popover without renumbering the remaining slots', async ({
+  page,
+}) => {
+  await openDeviation(page)
+  const input = page.getByTestId('reference-track-input')
+  const file = (slot: number) => ({
+    name: `reference-${slot}.pos`,
+    mimeType: 'text/plain',
+    buffer: Buffer.from(referencePosTrack(slot)),
+  })
+  await input.setInputFiles([1, 2, 3, 4].map(file))
+
+  await page.getByTestId('load-reference-track').click()
+  const manager = page.getByTestId('reference-track-manager')
+  await expect(manager).toBeVisible()
+  await expect(manager.locator('.reference-manager-row')).toHaveCount(4)
+  await expect(page.locator('.el-overlay:visible')).toHaveCount(0)
+  await expect(page.getByTestId('add-reference-track')).toBeDisabled()
+  await expect(page.getByTestId('add-reference-track')).toHaveText('Add')
+  await expect(page.getByTestId('clear-all-references')).toHaveText('Clear all')
+  const titleBox = await manager.locator('.reference-manager-title').boundingBox()
+  const countBox = await manager.locator('.reference-manager-count').boundingBox()
+  expect(
+    Math.abs(titleBox!.y + titleBox!.height / 2 - (countBox!.y + countBox!.height / 2)),
+  ).toBeLessThanOrEqual(1)
+  for (const testId of ['add-reference-track', 'clear-all-references']) {
+    const iconGap = await page.getByTestId(testId).evaluate((button) => {
+      const icon = button.querySelector('.el-icon')
+      const label = button.querySelector(':scope > span')
+      if (!icon || !label) return null
+      return label.getBoundingClientRect().left - icon.getBoundingClientRect().right
+    })
+    expect(iconGap).not.toBeNull()
+    expect(iconGap!).toBeGreaterThanOrEqual(4)
+  }
+  const switchBox = await page.getByTestId('reference-visibility-reference').boundingBox()
+  const fileNameBox = await page
+    .locator('[data-testid="reference-manager-row-reference"] .reference-manager-file')
+    .boundingBox()
+  expect(fileNameBox!.x - (switchBox!.x + switchBox!.width)).toBeGreaterThanOrEqual(4)
+
+  const visibility2 = page.getByTestId('reference-visibility-reference2')
+  await visibility2.click()
+  await expect(visibility2.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+  await expect(page.getByTestId('show-track-reference2')).toHaveAttribute('aria-pressed', 'false')
+
+  await page.getByTestId('select-reference-reference4').click()
+  await expect(page.getByTestId('show-track-difference')).toHaveText('Main − Ref4')
+  await page.getByTestId('remove-reference-reference2').click()
+  await expect(manager.locator('.reference-manager-row')).toHaveCount(3)
+  await expect(page.getByTestId('reference-manager-row-reference2')).toHaveCount(0)
+  await expect(page.getByTestId('reference-manager-row-reference3')).toContainText(
+    'reference-3.pos',
+  )
+  await expect(page.getByTestId('reference-manager-row-reference4')).toContainText(
+    'reference-4.pos',
+  )
+  await expect(page.getByTestId('add-reference-track')).toBeEnabled()
+
+  await input.setInputFiles([file(5)])
+  await expect(page.getByTestId('reference-manager-row-reference2')).toContainText(
+    'reference-5.pos',
+  )
+  await expect(page.getByTestId('show-track-difference')).toHaveText('Main − Ref2')
+  await expect(manager.locator('.reference-manager-row')).toHaveCount(4)
+
+  await page.getByTestId('select-reference-reference3').click()
+  const visibility3 = page.getByTestId('reference-visibility-reference3')
+  await visibility3.click()
+  await expect(visibility3.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+  const [picker] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByTestId('replace-reference-reference3').click(),
+  ])
+  await picker.setFiles(file(6))
+  await expect(page.getByTestId('reference-manager-row-reference3')).toContainText(
+    'reference-6.pos',
+  )
+  await expect(visibility3.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+  await expect(page.getByTestId('select-reference-reference3')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(page.getByTestId('show-track-difference')).toHaveText('Main − Ref3')
+
+  await page.getByTestId('remove-reference-reference3').click()
+  await expect(manager.locator('.reference-manager-row')).toHaveCount(3)
+  await expect(page.getByTestId('select-reference-reference')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(page.getByTestId('show-track-difference')).toHaveText('Main − Ref')
+
+  if (!(await manager.isVisible())) await page.getByTestId('load-reference-track').click()
+  await page.setViewportSize({ width: 360, height: 700 })
+  await expect(manager).toBeVisible()
+  const managerBounds = (await manager.boundingBox())!
+  expect(managerBounds.x).toBeGreaterThanOrEqual(0)
+  expect(managerBounds.x + managerBounds.width).toBeLessThanOrEqual(360)
+  const narrowSwitchBox = await page.getByTestId('reference-visibility-reference').boundingBox()
+  const narrowFileNameBox = await page
+    .locator('[data-testid="reference-manager-row-reference"] .reference-manager-file')
+    .boundingBox()
+  expect(
+    narrowFileNameBox!.x - (narrowSwitchBox!.x + narrowSwitchBox!.width),
+  ).toBeGreaterThanOrEqual(2)
+
+  if (!(await page.getByTestId('clear-all-references').isVisible())) {
+    await page.getByTestId('load-reference-track').click()
+  }
+  await page.getByTestId('clear-all-references').click()
+  await expect(page.getByTestId('deviation-track-controls')).toHaveCount(0)
+  await expect(page.getByTestId('load-reference-track')).toBeEnabled()
+  await expectGlobalTrackUnchanged(page)
+})
+
+test('renames reference tracks across the manager and comparison controls', async ({ page }) => {
+  await openDeviation(page)
+  const input = page.getByTestId('reference-track-input')
+  const file = (slot: number) => ({
+    name: `reference-${slot}.pos`,
+    mimeType: 'text/plain',
+    buffer: Buffer.from(referencePosTrack(slot)),
+  })
+  await input.setInputFiles([1, 2].map(file))
+
+  await page.getByTestId('load-reference-track').click()
+  const manager = page.getByTestId('reference-track-manager')
+  await expect(manager).toBeVisible()
+
+  await page.getByTestId('rename-reference-reference2').click()
+  const editor = page.getByTestId('rename-reference-input-reference2')
+  await expect(editor).toHaveValue('Ref2')
+  await expect(editor).toBeFocused()
+  await editor.fill('Base Station')
+  await page.getByTestId('save-reference-name-reference2').click()
+  await expect(page.getByTestId('rename-reference-reference2')).toContainText('Base Station')
+  await expect(page.getByTestId('rename-reference-reference2')).toHaveAttribute(
+    'aria-label',
+    'Rename Base Station',
+  )
+
+  await page.getByTestId('select-reference-reference2').click()
+  await expect(page.getByTestId('show-track-reference2')).toHaveText('Base Station')
+  await expect(page.getByTestId('show-track-difference')).toHaveText('Main − Base Station')
+  await expect(page.getByTestId('difference-reference-select')).toContainText('Base Station')
+
+  await page.getByTestId('rename-reference-reference').click()
+  const cancelEditor = page.getByTestId('rename-reference-input-reference')
+  await expect(cancelEditor).toHaveValue('Ref')
+  await cancelEditor.fill('Temporary')
+  await cancelEditor.press('Escape')
+  await expect(page.getByTestId('rename-reference-reference')).not.toContainText('Temporary')
+
+  await page.getByTestId('rename-reference-reference2').click()
+  const clearEditor = page.getByTestId('rename-reference-input-reference2')
+  await clearEditor.fill('   ')
+  await clearEditor.press('Enter')
+  await expect(page.getByTestId('rename-reference-reference2')).toContainText('Ref2')
+  await expect(page.getByTestId('show-track-reference2')).toHaveText('Ref2')
+  await expect(page.getByTestId('show-track-difference')).toHaveText('Main − Ref2')
+
+  await page.mouse.click(10, 400)
+  await expect(manager).toBeHidden()
+  await expectGlobalTrackUnchanged(page)
+})
+
+test('keeps the reference ENU origin after removing the first reference without a main track', async ({
+  page,
+}) => {
+  await openDeviation(page, false)
+  const input = page.getByTestId('reference-track-input')
+  await input.setInputFiles(
+    [1, 2].map((slot) => ({
+      name: `reference-${slot}.pos`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from(referencePosTrack(slot)),
+    })),
+  )
+  await expect(page.getByTestId('show-track-difference')).toHaveCount(0)
+  await expect(page.getByTestId('difference-reference-select')).toHaveCount(0)
+  await expect(page.locator('.comparison-match-info')).toHaveCount(0)
+
+  await page.getByTestId('load-reference-track').click()
+  await expect(
+    page.getByTestId('reference-track-manager').locator('.reference-manager-row'),
+  ).toHaveCount(2)
+  await page.getByTestId('select-reference-reference2').click()
+  await page.getByTestId('load-reference-track').click()
+  await page.locator('.view-switch').click()
+  await page.getByRole('option', { name: 'Position', exact: true }).click()
+  const chart = page.locator('.position-chart-grid .metric-chart').first()
+  const readReferenceTrack = async () =>
+    chart.evaluate((element) => {
+      const component = Reflect.get(element, '__vueParentComponent')
+      const props = Reflect.get(Reflect.get(component, 'vnode'), 'props')
+      const setup = Reflect.get(component, 'setupState')
+      const points = Reflect.get(setup, 'orderedReferencePoints') as Array<{
+        value: number | null
+      }>
+      return {
+        label: Reflect.get(props, 'referenceLabel') as string,
+        values: points.map((point) => point.value),
+      }
+    })
+  const before = await readReferenceTrack()
+  expect(before.label).toBe('Reference track 2')
+  expect(before.values).toHaveLength(3)
+
+  await page.getByTestId('load-reference-track').click()
+  await page.getByTestId('remove-reference-reference').click()
+  await expect(
+    page.getByTestId('reference-track-manager').locator('.reference-manager-row'),
+  ).toHaveCount(1)
+  await page.getByTestId('load-reference-track').click()
+  const after = await readReferenceTrack()
+  expect(after.label).toBe('Reference track 2')
+  expect(after.values).toEqual(before.values)
+})
+
 test('keeps the current track as main and loads only a reference for Main minus Reference', async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await openDeviation(page)
+  const opener = page.getByTestId('load-reference-track')
+  const manager = page.getByTestId('reference-track-manager')
+  await opener.click()
+  await expect(manager).toBeVisible()
   const [picker] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByTestId('load-reference-track').click(),
+    page.getByTestId('add-reference-track').click(),
   ])
   await picker.setFiles({
     name: 'track-reference.nmea',
     mimeType: 'text/plain',
     buffer: Buffer.from(nmeaTrack()),
   })
-  await expect(page.getByTestId('load-reference-track')).toHaveAttribute(
-    'title',
-    'track-reference.nmea · NMEA · 3',
-  )
+  await expect(opener).toHaveAttribute('title', 'track-reference.nmea · NMEA · 3')
+  await expect(opener).toBeEnabled()
+  await page.mouse.click(10, 400)
+  await expect(manager).toBeHidden()
   await expect(page.getByTestId('comparison-track-a-input')).toHaveCount(0)
   await expect(page.getByTestId('comparison-canvas')).toBeVisible()
   await expect(page.locator('.comparison-panel')).toHaveCount(0)
@@ -360,10 +661,17 @@ test('keeps the current track as main and loads only a reference for Main minus 
   const qualitySelect = page.getByTestId('quality-track-select')
   await expect(qualitySelect).toBeVisible()
   await qualitySelect.click()
-  await page.getByRole('option', { name: 'Ref', exact: true }).click()
+  const qualityMenu = await qualitySelect.getByRole('combobox').getAttribute('aria-controls')
+  await page
+    .locator(`[id="${qualityMenu}"]`)
+    .getByRole('option', { name: 'Ref', exact: true })
+    .click()
   await expect(page.getByTestId('deviation-bottom-status')).toContainText('N = 3')
   await qualitySelect.click()
-  await page.getByRole('option', { name: 'Main', exact: true }).click()
+  await page
+    .locator(`[id="${qualityMenu}"]`)
+    .getByRole('option', { name: 'Main', exact: true })
+    .click()
   await expect(page.getByTestId('deviation-bottom-status')).toContainText('N = 4')
   await expect(card.locator('.status-card-indicator')).toHaveCSS(
     'background-color',
@@ -430,15 +738,19 @@ test('pairs a reference loaded before the main track when current data arrives',
     mimeType: 'text/plain',
     buffer: Buffer.from(posTrack()),
   })
-  await expect(page.locator('.comparison-match-info')).toHaveText('Waiting for main track')
+  await expect(page.locator('.comparison-match-info')).toHaveCount(0)
+  await expect(page.getByTestId('show-track-difference')).toHaveCount(0)
   await page.getByRole('button', { name: 'Show or hide position status' }).click()
-  const statsSelect = page.getByTestId('deviation-status-card').getByTestId('comparison-stats-select')
+  const statsSelect = page
+    .getByTestId('deviation-status-card')
+    .getByTestId('comparison-stats-select')
   await expect(statsSelect).toContainText('Ref')
   await page.evaluate(async (text) => {
     const { useNmea } = await import('/src/composables/gnss/useNmea.ts')
     useNmea().processRtkLibPosData(`${text}\n`)
   }, mainTrack())
   await expect(page.getByTestId('comparison-match-info')).toHaveCount(0)
+  await expect(page.getByTestId('show-track-difference')).toBeVisible()
   await expect(statsSelect).toContainText('Main − Ref')
   await expect
     .poll(() =>
@@ -456,7 +768,8 @@ test('shows complete reference-only position and speed views without a main trac
     mimeType: 'text/plain',
     buffer: Buffer.from(posTrack()),
   })
-  await expect(page.locator('.comparison-match-info')).toHaveText('Waiting for main track')
+  await expect(page.locator('.comparison-match-info')).toHaveCount(0)
+  await expect(page.getByTestId('show-track-difference')).toHaveCount(0)
   await expect(page.locator('.tracking-switch')).toHaveAttribute('aria-pressed', 'false')
 
   const timeline = page.locator('.file-timeline')
@@ -547,7 +860,12 @@ test('aligns GPST playback with undated UTC epochs and draws matching current ma
   await page.getByTestId('reference-track-input').setInputFiles({
     name: 'reference-gga.nmea',
     mimeType: 'text/plain',
-    buffer: Buffer.from(nmeaTrack().split('\n').filter((line) => line.startsWith('$GPGGA')).join('\n')),
+    buffer: Buffer.from(
+      nmeaTrack()
+        .split('\n')
+        .filter((line) => line.startsWith('$GPGGA'))
+        .join('\n'),
+    ),
   })
   const timeline = page.locator('.file-timeline')
   await expect(timeline.locator('.timeline-epoch')).toHaveText('3 / 3')
@@ -605,14 +923,17 @@ test('aligns GPST playback with undated UTC epochs and draws matching current ma
     }
   })
   const markers = () =>
-    axis.evaluate((canvas) => Reflect.get(canvas, '__playbackMarkers') as Array<{
-      x: number
-      radius: number
-      color: string
-      filled: boolean
-      outline: string
-      shadowBlur: number
-    }>)
+    axis.evaluate(
+      (canvas) =>
+        Reflect.get(canvas, '__playbackMarkers') as Array<{
+          x: number
+          radius: number
+          color: string
+          filled: boolean
+          outline: string
+          shadowBlur: number
+        }>,
+    )
 
   const slider = timeline.locator('.timeline-slider')
   await slider.focus()
@@ -635,10 +956,12 @@ test('aligns GPST playback with undated UTC epochs and draws matching current ma
   }
 
   await timeline.getByTitle('Next epoch', { exact: true }).click()
-  await expect.poll(async () => {
-    const latest = await markers()
-    return latest.length === 2 && latest.every((marker, index) => marker.x > first[index].x)
-  }).toBe(true)
+  await expect
+    .poll(async () => {
+      const latest = await markers()
+      return latest.length === 2 && latest.every((marker, index) => marker.x > first[index].x)
+    })
+    .toBe(true)
   await page.getByRole('button', { name: 'Clear reference track' }).click()
   await expect(timeline.locator('.timeline-epoch')).toHaveText('3 / 4')
 })
@@ -646,7 +969,8 @@ test('aligns GPST playback with undated UTC epochs and draws matching current ma
 test('shades only the exterior of the current track marker outline', async ({ page }) => {
   await page.goto('/')
   const samples = await page.evaluate(async () => {
-    const { drawCurrentTrackMarker } = await import('/src/components/windows/gnss/drawCurrentTrackMarker.ts')
+    const { drawCurrentTrackMarker } =
+      await import('/src/components/windows/gnss/drawCurrentTrackMarker.ts')
     const center = 24
     const radius = 8
     const color = '#40a8ee'
@@ -821,7 +1145,7 @@ test('exits the difference view without toggling the clicked Main or Ref track',
         await expect(button).toHaveAttribute('aria-pressed', 'false')
         await expect(button).toHaveAttribute(
           'title',
-          'Exit Main − Ref and restore previous track visibility',
+          `${button === main ? 'Main track' : 'Reference track'} · Exit Main − Ref and restore previous track visibility`,
         )
       }
       await expect(quality).toBeVisible()
@@ -984,6 +1308,55 @@ test('uses icon-only toolbar buttons without overflow at wide and narrow widths'
   await expect(page.getByTestId('load-reference-track').locator('.el-icon')).toBeVisible()
 })
 
+test('collapses comparison labels into colored swatches in narrow panels', async ({ page }) => {
+  await openDeviation(page)
+  await page.getByTestId('reference-track-input').setInputFiles(
+    [1, 2].map((slot) => ({
+      name: `reference-${slot}.pos`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from(referencePosTrack(slot)),
+    })),
+  )
+  await page.getByTestId('show-track-difference').click()
+  const container = page.locator('.deviation-container')
+  await container.evaluate((element) => {
+    ;(element as HTMLElement).style.width = '700px'
+  })
+  const firstLabel = page.locator('.comparison-series-label').first()
+  await expect(firstLabel).toBeHidden()
+  const [viewBox, comparisonBox] = await Promise.all([
+    page.locator('.view-controls').boundingBox(),
+    page.getByTestId('deviation-track-controls').boundingBox(),
+  ])
+  expect(Math.abs(viewBox!.y - comparisonBox!.y)).toBeLessThan(4)
+
+  for (const [key, label] of [
+    ['main', 'Main track'],
+    ['reference', 'Reference track'],
+    ['reference2', 'Reference track 2'],
+  ] as const) {
+    const button = page.getByTestId(`show-track-${key}`)
+    await expect(button).toHaveAttribute('aria-label', label)
+    const colors = await button.evaluate((element) => {
+      const swatch = element.querySelector<HTMLElement>('.comparison-series-swatch')!
+      return {
+        swatch: getComputedStyle(swatch).backgroundColor,
+        text: getComputedStyle(element).color,
+      }
+    })
+    expect(colors.swatch).not.toBe(colors.text)
+  }
+  await expect(page.getByTestId('show-track-main')).toHaveAttribute(
+    'title',
+    'Main track · Exit Main − Ref and restore previous track visibility',
+  )
+
+  await container.evaluate((element) => {
+    ;(element as HTMLElement).style.width = '900px'
+  })
+  await expect(firstLabel).toBeVisible()
+})
+
 test('fits track controls in the header without covering the plot at narrow widths', async ({
   page,
 }) => {
@@ -1016,8 +1389,8 @@ test('fits track controls in the header without covering the plot at narrow widt
     expect(tracksBox.y + tracksBox.height).toBeLessThanOrEqual(headerBox.y + headerBox.height)
     expect(headerBox.y + headerBox.height).toBeCloseTo(plotBox.y)
     if (width === 440) {
-      const sizeBox = (await header.locator('.point-size-control').boundingBox())!
-      expect(tracksBox.y).toBeGreaterThanOrEqual(sizeBox.y + sizeBox.height)
+      await expect(header.getByTestId('point-size-inline')).toBeHidden()
+      await expect(header.getByTestId('point-size-popover-trigger')).toBeVisible()
     }
   }
   await trackControls.getByTestId('show-track-reference').click()

@@ -26,6 +26,8 @@ import {
 } from '@/core/gnsslib/RtkLibExConfig'
 import {
   mergeStarRtkOgRuntimeOptions,
+  isStarRtkProfileFormat,
+  parseStarRtkOgConfig,
   restoreStarRtkOgConfigContent,
   restoreStarRtkOgParameters,
 } from '@/core/gnsslib/StarRtkOgConfig'
@@ -38,7 +40,7 @@ import {
   type PostManualBaselines,
 } from '@/core/gnsslib/RtkPostOptionDraft'
 import type { SolverOptionKey, SolverOptionValue } from '@/core/gnsslib/GnssSolverOptions'
-import { fileFromGnssProfile } from './gnssProfilePath'
+import { fileFromGnssProfile } from '@/core/gnsslib/gnssProfilePath'
 import { JsonStorage } from '@/core/storage/JsonStorage'
 import { t } from '@/i18n'
 import {
@@ -100,7 +102,17 @@ const activeOptions = computed<RtkPostOptions>(() => {
       endTime: settings.options.endTime,
     }
   }
-  const outputFormat = settings.starRtk.outputFormat
+  const format = settings.starRtk.outputFormat
+  let outputFormat: RtkPostOptions['outputFormat'] = format === 'yaml'
+    ? (/\.pos$/i.test(settings.outputPath) ? 'llh' : 'nmea') : format
+  if (format === 'yaml') {
+    try {
+      const value = parseStarRtkOgConfig(settings.starRtk.configContent)['out-solformat']
+      if (isStarRtkProfileFormat(value)) outputFormat = value
+    } catch {
+      // The YAML editor reports syntax errors while a draft is being typed.
+    }
+  }
   return {
     ...DEFAULT_RTKPOST_OPTIONS,
     mode: relativeMode.value ? DEFAULT_RTKPOST_OPTIONS.mode : 0,
@@ -150,7 +162,8 @@ const automaticOutputPaths: Record<RtkPostEngine, string> = {
       : '',
   starrtk:
     settings.outputPath ===
-    defaultRtkPostOutputPath(settings.roverObsPath, settings.starRtk.outputFormat, 'starrtk')
+    defaultRtkPostOutputPath(settings.roverObsPath, activeOptions.value.outputFormat, 'starrtk',
+      settings.starRtk.nativeParameters['out-fieldsep'])
       ? settings.outputPath
       : '',
   'rtklib-ex':
@@ -334,6 +347,7 @@ export function useRtkPost() {
         ? {
             starRtkConfigContent: settings.starRtk.configContent,
             starRtkConfigPath: settings.starRtk.nativeConfigPath,
+            starRtkUseProfileFormat: settings.starRtk.outputFormat === 'yaml',
             starRtkParameters: { ...settings.starRtk.nativeParameters },
           }
         : {}),
@@ -349,7 +363,7 @@ export function useRtkPost() {
     const generated = native
       ? mergeStarRtkOgRuntimeOptions(buildStarRtkPostConfig(request), {
           rover: request.roverObsPath,
-          base: relativeMode.value ? request.baseObsPath : '',
+          ...(relativeMode.value ? { base: request.baseObsPath } : {}),
           navigation: request.navPaths[0] ?? '',
           solution: request.outputPath,
           start: gnssProfileCalendarTime(request.options.startTime),
@@ -371,19 +385,33 @@ export function useRtkPost() {
       ].filter((item) => item.trim()),
     })
     if (savedPath) {
-      if (native) settings.starRtk.nativeConfigPath = savedPath
-      else settings.rtklibEx.configPath = savedPath
+      if (native) {
+        settings.starRtk.nativeConfigPath = savedPath
+        settings.starRtk.configContent = generated
+        settings.starRtk.nativeParameters = restoreStarRtkOgParameters(parseStarRtkOgConfig(generated))
+      } else settings.rtklibEx.configPath = savedPath
     }
     return savedPath
   }
 
-  function applyStarRtkRuntimeOptions(options: RtkLibExParameters, sourcePath: string): void {
+  function applyStarRtkRuntimeOptions(
+    options: RtkLibExParameters, sourcePath: string, passthrough = new Set<string>(),
+  ): void {
+    // Do not replace a newer native input block with paths left by the previous run.
+    if (['inputs', 'rover', 'base', 'navigation'].some((key) => passthrough.has(key))) {
+      settings.roverObsPath = ''
+      settings.baseObsPath = ''
+      settings.navPaths = ['']
+    }
+    if (passthrough.has('pos1-posmode') && !options.base) settings.baseObsPath = ''
     if (options.rover) settings.roverObsPath = fileFromGnssProfile(sourcePath, options.rover)
     if (options.base) settings.baseObsPath = fileFromGnssProfile(sourcePath, options.base)
-    if (options.navigation) settings.navPaths[0] = fileFromGnssProfile(sourcePath, options.navigation)
+    if (options.navigation) settings.navPaths = [fileFromGnssProfile(sourcePath, options.navigation)]
     if (options.solution) settings.outputPath = fileFromGnssProfile(sourcePath, options.solution)
-    if (options.start) settings.options.startTime = options.start
-    if (options.end) settings.options.endTime = options.end
+    const start = parseCalendarTime(options.start ?? '')
+    const end = parseCalendarTime(options.end ?? '')
+    settings.options.startTime = start === undefined ? '' : formatRtkPostTime(start)
+    settings.options.endTime = end === undefined ? '' : formatRtkPostTime(end)
   }
 
   function restoreTask(runId: string): void {
@@ -421,11 +449,11 @@ export function useRtkPost() {
     try {
       if (observationStatus.value === 'loading') throw new Error(t('gnssRaw.rtkpost.timeLoading'))
       if (timeSelectionError.value) throw new Error(timeSelectionError.value)
-      if (!settings.navPaths.some((path) => path.trim())) {
+      if (!isStarRtk.value && !settings.navPaths.some((path) => path.trim())) {
         throw new Error(t('gnssRaw.rtkpost.navRequired'))
       }
       const runSettings = requestSettings()
-      if (observationSpan.value) {
+      if (observationSpan.value && !(isStarRtk.value && settings.starRtk.configContent.trim())) {
         if (!runSettings.options.startTime.trim())
           runSettings.options.startTime = formatRtkPostTime(observationSpan.value.start)
         if (!runSettings.options.endTime.trim())
@@ -468,6 +496,7 @@ export function useRtkPost() {
       settings.roverObsPath,
       activeOptions.value.outputFormat,
       settings.engine,
+      settings.starRtk.nativeParameters['out-fieldsep'],
     )
     if (!next) return
     const followsAutomaticPath = Object.values(automaticOutputPaths).includes(settings.outputPath)
@@ -757,7 +786,8 @@ function loadSettings(): RtkPostFormSettings {
       executablePath: stringValue(starRtk?.executablePath),
       navPaths: [stringValue(starRtk?.navPaths?.[0])],
       outputPath: stringValue(starRtk?.outputPath),
-      outputFormat: starRtk?.outputFormat === 'nmea' ? 'nmea' : 'llh',
+      outputFormat: starRtk && (isStarRtkProfileFormat(starRtk.outputFormat) || starRtk.outputFormat === 'yaml')
+        ? starRtk.outputFormat : 'llh',
       configContent: restoreStarRtkOgConfigContent(starRtk?.configContent),
       nativeParameters: restoreStarRtkOgParameters(starRtk?.nativeParameters),
       nativeConfigPath: /\.ya?ml$/i.test(stringValue(starRtk?.nativeConfigPath))

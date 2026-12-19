@@ -130,6 +130,25 @@ describe('track comparison', () => {
     expect(Math.abs(withBoth.trackB[0].north)).toBeGreaterThan(1000)
   })
 
+  it('shares an explicit ENU origin across multiple reference tracks without a main track', () => {
+    const origin = epoch(0, 39.98, 116.47)
+    const referenceA = epoch(0, 39.98001, 116.47001)
+    const referenceB = epoch(0, 39.98002, 116.47003)
+    const comparisonA = compareTracks([], [referenceA], 25, origin)!
+    const comparisonB = compareTracks([], [referenceB], 25, origin)!
+    const expectedA = compareTracks([origin], [referenceA])!.trackB[0]
+    const expectedB = compareTracks([origin], [referenceB])!.trackB[0]
+
+    expect(comparisonA.trackA).toEqual([])
+    expect(comparisonB.trackA).toEqual([])
+    expect(comparisonA.trackB[0].east).toBe(expectedA.east)
+    expect(comparisonA.trackB[0].north).toBe(expectedA.north)
+    expect(comparisonB.trackB[0].east).toBe(expectedB.east)
+    expect(comparisonB.trackB[0].north).toBe(expectedB.north)
+    expect(compareTracks([], [referenceB])!.trackB[0].east).toBeCloseTo(0, 9)
+    expect(comparisonB.trackB[0].east).not.toBe(0)
+  })
+
   it('does not invent a vertical difference when an RMC epoch has no altitude', () => {
     const comparison = compareTracks([epoch(0)], [{ ...epoch(0), height: null }])!
     expect(comparison.differences).toHaveLength(1)

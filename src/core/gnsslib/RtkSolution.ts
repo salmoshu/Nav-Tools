@@ -1,5 +1,6 @@
 import { validateNmeaChecksum } from '../data/NmeaStreamParser'
 import { gpsTimeToUtc } from '../gnss/GpsTime'
+import { MovingBaseParser, type MovingBaseEpoch } from './MovingBase'
 
 /**
  * Parser for the text solution formats emitted by Open-GNSS/RTKLIB.
@@ -9,7 +10,7 @@ import { gpsTimeToUtc } from '../gnss/GpsTime'
  * instead of assuming one fixed set of columns.
  */
 
-export type RtkSolutionFormat = 'llh' | 'xyz' | 'enu'
+export type RtkSolutionFormat = 'llh' | 'xyz' | 'enu' | 'moving-base' | 'moving-base-csv'
 export type RtkSolutionTimeFormat = 'hms' | 'tow'
 export type RtkSolutionTimeSystem = 'gpst' | 'utc' | 'jst'
 
@@ -26,7 +27,8 @@ export interface RtkSolution {
   longitude: number
   height: number
   quality: number
-  satellites: number
+  satellites: number | null
+  movingBase?: MovingBaseEpoch
   sdn: number | null
   sde: number | null
   sdu: number | null
@@ -93,7 +95,7 @@ function radiansToDegrees(value: number): number {
   return (value * 180) / Math.PI
 }
 
-function ecefToLlh(x: number, y: number, z: number): RtkSolutionReference | null {
+export function ecefToLlh(x: number, y: number, z: number): RtkSolutionReference | null {
   const p = Math.hypot(x, y)
   if (!Number.isFinite(p) || !Number.isFinite(z) || p < 1e-9) return null
 
@@ -192,7 +194,7 @@ export function towToCalendarTime(week: number, tow: number): string | null {
   if (!Number.isInteger(week) || week < 0 || !Number.isFinite(tow) || tow < 0 || tow >= 604800) {
     return null
   }
-  const date = new Date(GPS_EPOCH_MS + week * GPS_WEEK_MS + tow * 1000)
+  const date = new Date(GPS_EPOCH_MS + week * GPS_WEEK_MS + Math.round(tow * 1000))
   if (!Number.isFinite(date.getTime())) return null
   const year = date.getUTCFullYear()
   const month = String(date.getUTCMonth() + 1).padStart(2, '0')
@@ -300,6 +302,17 @@ function parseTime(
 
 export class RtkSolutionParser {
   private readonly state: RtkSolutionParserState
+  private readonly baseline = new MovingBaseParser()
+  /** Also set for status-only legacy rows that cannot produce a position. */
+  public lastMovingBase: MovingBaseEpoch | null = null
+
+  /** An explicitly missing position is an epoch boundary, not a point at the origin. */
+  public get lastGap() {
+    const mb = this.lastMovingBase
+    if (!mb || mb.rover) return null
+    const time = towToCalendarTime(mb.week, mb.tow)
+    return time ? { time, movingBase: mb, quality: mb.quality ?? -1 } : null
+  }
 
   public constructor(options: RtkSolutionParserOptions = {}) {
     this.state = {
@@ -312,6 +325,8 @@ export class RtkSolutionParser {
   }
 
   public reset(): void {
+    this.baseline.reset()
+    this.lastMovingBase = null
     this.state.format = 'llh'
     this.state.timeFormat = 'hms'
     this.state.timeSystem = undefined
@@ -320,8 +335,37 @@ export class RtkSolutionParser {
   }
 
   public addLine(line: string): RtkSolution | null {
+    this.lastMovingBase = null
     const raw = line.trim()
     if (!raw) return null
+    const mb = this.baseline.parse(raw, this.state.format.startsWith('moving-base'))
+    if (mb !== undefined) {
+      this.lastMovingBase = mb
+      if (!mb?.rover) return null
+      const time = towToCalendarTime(mb.week, mb.tow)
+      const position = ecefToLlh(...mb.rover)
+      if (!position || !time) return null
+      const [sde, sdn, sdu, sdne, sdun, sdeu] = mb.uncertainty
+      return {
+        ...position,
+        time,
+        timeSystem: 'gpst',
+        format: 'moving-base',
+        movingBase: mb,
+        raw,
+        // Legacy rows only carry the fixed flag. Unclassified is distinct from Q=0.
+        quality: mb.quality ?? (mb.fixed ? 1 : -1),
+        satellites: mb.satellites,
+        sde: sde ?? null,
+        sdn: sdn ?? null,
+        sdu: sdu ?? null,
+        sdne: sdne ?? null,
+        sdun: sdun ?? null,
+        sdeu: sdeu ?? null,
+        age: null,
+        ratio: mb.ratio,
+      }
+    }
     if (raw.startsWith('%') || raw.startsWith('+')) {
       updateStateFromHeader(raw, this.state)
       if (/\bGPST\b.*\b(?:latitude|x-ecef|e-baseline)/i.test(raw)) {

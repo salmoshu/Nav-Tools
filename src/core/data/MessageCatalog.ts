@@ -46,7 +46,7 @@ function identify(
   }
   if (format === 'rtklib-pos') {
     const text = messageText(record.raw, format, encoding).trim()
-    if (/^[%+]/.test(text)) {
+    if (/^[%+]/.test(text) || /^gps_week\b/i.test(text)) {
       return {
         protocol: 'RTKLIB POS',
         group: 'structured',

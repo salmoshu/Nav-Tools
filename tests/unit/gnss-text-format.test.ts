@@ -23,5 +23,6 @@ describe('GNSS text format detection', () => {
 
   it('returns undefined for unrelated text', () => {
     expect(detectGnssTextParser('hello,world\n1,2\n')).toBeUndefined()
+    expect(detectGnssTextParser('t,x,y,z,q,a,b\n1,2,3,4,5,6,7\n')).toBeUndefined()
   })
 })

@@ -39,6 +39,7 @@ import { useDataSourceManager } from '@/composables/useDataSourceManager'
 import type { TextDataParser } from '@/core/data/DataSourceStorage'
 import { createRecordRegex } from '@/core/data/TextRecordParser'
 import { detectGnssTextParser } from '@/core/data/GnssTextFormat'
+import { SolutionFileOrder } from '@/core/gnsslib/SolutionFileOrder'
 import { isRnxFileName, rtcmBasename } from '@/core/gnssraw/RtcmFileAccess'
 import { solveRtcmSppFile } from '@/core/gnss/RtcmSppFile'
 import { RtcmSppSession, type SppBatch, type SppObservations } from '@/core/gnss/RtcmSppSession'
@@ -1004,10 +1005,12 @@ async function loadGnssTimelineSource(
   beginGnssBulkImport()
 
   try {
-    await readSource(appendChunk, (progress) => {
+    const order = new SolutionFileOrder(appendChunk)
+    await readSource(parser === 'nmea' ? appendChunk : (text) => order.push(text), (progress) => {
       if (generation === workspaceDataGeneration) fileTimeline.updateIndexingProgress(progress)
     })
     if (generation !== workspaceDataGeneration) return
+    order.finish()
     if (pendingDetectionText) {
       parserOverride = detectGnssTextParser(pendingDetectionText) ?? fallbackParser
       dataSourceSettings.file.parser = parserOverride

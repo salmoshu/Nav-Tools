@@ -212,6 +212,8 @@ import { createComponentDesktopShortcut } from '@/core/panels/componentIcon'
 import { settingsSectionForComponent } from '@/core/settings/ComponentSettings'
 import { getPanelIconComponent } from '@/settings/panelIcons'
 import { useDevice } from '@/hooks/useDevice'
+import { detectGnssTextParser } from '@/core/data/GnssTextFormat'
+import type { GnssLaunch } from '@/core/handoff/AppHandoff'
 import { useApplicationSelector } from '@/composables/useApplicationSelector'
 import { shouldPreserveDeviceForHandoff } from '@/composables/useAppHandoff'
 import { usePanelDataStatus } from '@/composables/usePanelDataStatus'
@@ -257,7 +259,11 @@ if (props.initialApplicationId) {
 
 // 初始化设备管理和文件拖放功能 - 移到这里！
 const device = useDevice()
+// A lazy GNSS panel may mount after the main file has finished loading.
+const pendingGnssReferences = ref<GnssLaunch>()
+provide('pendingGnssReferences', pendingGnssReferences)
 watch(currentApplicationId, (next, previous) => {
+  pendingGnssReferences.value = undefined
   if (next !== previous && !shouldPreserveDeviceForHandoff(previous, next))
     device.removeCurrDevice({ clearWorkspace: true })
 }, { flush: 'sync' })
@@ -787,6 +793,27 @@ const handleRemoveItem = async (item: any) => {
   removeItem(item.i)
 }
 
+async function loadGnssLaunch() {
+  if (props.initialApplicationId !== 'gnss' || !window.electronAPI?.takeGnssLaunch) return
+  try {
+    const launch = await window.electronAPI.takeGnssLaunch()
+    if (!launch || currentApplicationId.value !== 'gnss') return
+    // Older Dashboard archives can contain NMEA sentences in solution.pos.
+    const head = await window.electronAPI.dataFormatReadHead(launch.track.path)
+    const format = detectGnssTextParser(new TextDecoder().decode(head)) ?? launch.track.format
+    if (currentApplicationId.value !== 'gnss') return
+    const panel = layoutDraggableList.value.find((item) => item.windowId === 'gnss-deviation')
+    if (panel) expandPanel(panel)
+    else await addItem('gnss-deviation')
+    const loaded = await device.loadGnssSolutionHandoff({ ...launch.track, format })
+    if (loaded && launch.references.length && currentApplicationId.value === 'gnss') {
+      pendingGnssReferences.value = launch
+    }
+  } catch (error) {
+    ElMessage.error(t('app.handoff.failed', { message: String(error) }))
+  }
+}
+
 // 生命周期
 onMounted(() => {
   // 监听主进程发送的保存请求
@@ -796,7 +823,7 @@ onMounted(() => {
     }
   })
 
-  initLayout()
+  void initLayout().then(loadGnssLaunch)
 
   emitter.on('edit', editLayout)
   emitter.on('save', saveLayout)
