@@ -94,6 +94,7 @@ it('runs checks before packaging, and only the upload job can publish', async ()
       'pnpm run test:e2e:production',
       'pnpm run test:desktop:acquisition',
       'pnpm run test:desktop:gnss',
+      'pnpm run test:desktop:injection',
     ]),
   )
   expect(build.jobs.checks.uses).toBe('./.github/workflows/ci.yml')

@@ -1,6 +1,6 @@
 import { _electron as electron, expect } from '@playwright/test'
 import net from 'node:net'
-import path from 'node:path'
+import { localSession, isolateWindows } from './local-session.mjs'
 
 const sockets = new Set()
 const timers = new Set()
@@ -68,16 +68,14 @@ const caster = await listen((socket) => {
 })
 
 const executablePath = process.argv[2]
-const launchEnv = { ...process.env }
-delete launchEnv.ELECTRON_RUN_AS_NODE
-delete launchEnv.VITE_DEV_SERVER_URL
-const args = [`--user-data-dir=${path.resolve('tmp', `injection-smoke-${Date.now()}`)}`]
+const { args, env: launchEnv, profile, dispose } = await localSession('data-injection')
 if (!executablePath) args.unshift('.')
 let app
 let page
 const pageErrors = []
 try {
   app = await electron.launch({ executablePath, args, env: launchEnv, timeout: 60000 })
+  await isolateWindows(app, profile)
   page = await app.firstWindow()
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.evaluate(
@@ -193,4 +191,5 @@ try {
   await Promise.all(
     [rover, caster].map((server) => new Promise((resolve) => server.close(resolve))),
   )
+  await dispose()
 }

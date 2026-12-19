@@ -46,6 +46,8 @@ jobs:
         run: pnpm run test:desktop:acquisition
       - name: Check GNSS launch and independent windows
         run: pnpm run test:desktop:gnss
+      - name: Verify binary forwarding and NTRIP on loopback
+        run: pnpm run test:desktop:injection
 
   markdown:
     if: github.event_name == 'pull_request'

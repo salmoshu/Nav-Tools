@@ -1,29 +1,19 @@
 // Run after pnpm run build:dir. Uses only synthetic local files and an isolated profile.
 import { _electron as electron, expect as playwrightExpect } from '@playwright/test'
 import { spawn } from 'node:child_process'
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import executablePath from 'electron'
+import { localSession, isolateWindows } from './local-session.mjs'
 
 const expect = playwrightExpect.configure({ timeout: 15_000 })
-const root = await realpath(tmpdir())
-const dir = await mkdtemp(path.join(root, 'nav-gnss-launch-'))
-const profile = path.join(dir, 'profile')
+const { args, env, dir, profile, dispose } = await localSession('gnss-launch')
 const main = path.join(dir, '主轨迹 1.pos')
 const reference = path.join(dir, '参考=2.POS')
 const hidden = path.join(dir, '隐藏参考 3.pos')
 const invalid = path.join(dir, '无有效点.pos')
 const legacy = path.join(dir, '旧版 solution.pos')
-const args = [
-  process.cwd(),
-  '--user-data-dir=' + profile,
-  '--disable-background-networking',
-  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
-]
-const env = { ...process.env }
-delete env.ELECTRON_RUN_AS_NODE
-delete env.VITE_DEV_SERVER_URL
+args.unshift(process.cwd())
 let app
 try {
   const rows = '2300 100 31 121 5 1 20\n2300 101 31 121 6 1 20\n'
@@ -49,10 +39,7 @@ try {
     ],
     env,
   })
-  await app.evaluate(({ app, BrowserWindow }) => {
-    for (const win of BrowserWindow.getAllWindows()) win.hide()
-    app.on('browser-window-created', (_, win) => win.hide())
-  })
+  await isolateWindows(app, profile)
   const first = await app.firstWindow()
   await expect(first).toHaveURL(/#app\/gnss$/)
   const loaded = first.getByTestId('load-reference-track')
@@ -119,8 +106,5 @@ try {
   console.log('GNSS 启动通过。已验证首条可见、全部隐藏、第一条无效、手动切换和独立窗口。')
 } finally {
   await app?.close()
-  const resolved = await realpath(dir)
-  if (path.dirname(resolved) !== root || !path.basename(resolved).startsWith('nav-gnss-launch-'))
-    throw new Error('Unexpected test profile location')
-  await rm(resolved, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  await dispose()
 }

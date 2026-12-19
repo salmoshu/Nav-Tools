@@ -7,8 +7,8 @@ import { spawn } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { once } from 'node:events'
 import net from 'node:net'
-import path from 'node:path'
 import ffmpeg from 'ffmpeg-static'
+import { localSession, isolateWindows } from './local-session.mjs'
 
 const loopback = '127.0.0.1'
 const jpeg = process.env.CAMERA_CODEC === 'mjpeg'
@@ -133,16 +133,14 @@ server.listen(0, loopback)
 await once(server, 'listening')
 
 const executablePath = process.argv[2]
-const env = { ...process.env }
-delete env.ELECTRON_RUN_AS_NODE
-delete env.VITE_DEV_SERVER_URL
-const args = [`--user-data-dir=${path.resolve('tmp', `camera-smoke-${Date.now()}`)}`]
+const { args, env, profile, dispose } = await localSession('camera-stream')
 if (!executablePath) args.unshift('.')
 let app
 let page
 let sampler
 try {
   app = await electron.launch({ executablePath, args, env, timeout: 60000 })
+  await isolateWindows(app, profile)
   page = await app.firstWindow()
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -350,4 +348,5 @@ try {
   for (const socket of sockets) socket.destroy()
   for (const source of sources) source.kill()
   server.close()
+  await dispose()
 }

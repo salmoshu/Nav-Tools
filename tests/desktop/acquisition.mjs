@@ -1,21 +1,16 @@
 // Run after pnpm run build:dir. Only the test process and a loopback socket exchange data.
 import { _electron as electron, expect as playwrightExpect } from '@playwright/test'
 import { once } from 'node:events'
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 import executablePath from 'electron'
+import { localSession, isolateWindows } from './local-session.mjs'
 
 const expect = playwrightExpect.configure({ timeout: 15_000 })
-const root = await realpath(tmpdir())
-const dir = await mkdtemp(path.join(root, 'nav-acquisition-'))
-const profile = path.join(dir, 'profile')
+const { args, env, dir, profile, dispose } = await localSession('acquisition')
 const capture = path.join(dir, 'capture.log')
 const input = path.join(dir, 'sample.pos')
-const env = { ...process.env }
-delete env.ELECTRON_RUN_AS_NODE
-delete env.VITE_DEV_SERVER_URL
 const packets = []
 const clients = []
 const server = createServer((socket) => {
@@ -88,23 +83,14 @@ try {
   const target = { host: '127.0.0.1', port: server.address().port, protocol: 'tcp' }
   app = await electron.launch({
     executablePath,
-    args: [
-      process.cwd(),
-      '--user-data-dir=' + profile,
-      '--disable-background-networking',
-      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
-      '--gnss-track=' + input,
-    ],
+    args: [process.cwd(), ...args, '--gnss-track=' + input],
     env,
     timeout: 60000,
   })
-  const actual = await app.evaluate(({ app, BrowserWindow, dialog }, file) => {
-    for (const win of BrowserWindow.getAllWindows()) win.hide()
-    app.on('browser-window-created', (_, win) => win.hide())
+  await isolateWindows(app, profile)
+  await app.evaluate(({ dialog }, file) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: file })
-    return app.getPath('userData')
   }, capture)
-  expect(path.relative(profile, actual)).toBe('')
   const a = await app.firstWindow()
   await ready(a)
   const b = await child(a, 'open-application-window', { id: 'gnss', name: 'GNSS' })
@@ -233,8 +219,5 @@ try {
   for (const socket of clients) socket.destroy()
   server.close()
   await app?.close()
-  const resolved = await realpath(dir)
-  if (path.dirname(resolved) !== root || !path.basename(resolved).startsWith('nav-acquisition-'))
-    throw new Error('测试目录校验失败')
-  await rm(resolved, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  await dispose()
 }
