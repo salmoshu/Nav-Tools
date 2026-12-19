@@ -20,6 +20,8 @@ export interface SerialPortCallbacks {
 export class SerialPortService {
   private currentPort: SerialPort | undefined
   private dataFormat: SerialDataFormat = 'ascii'
+  private decoder = new TextDecoder()
+  private abortOpening?: () => void
   private closing?: Promise<void>
   private intentionalClose?: SerialPort
   private readonly pendingWrites = new Set<(error: Error) => void>()
@@ -37,27 +39,47 @@ export class SerialPortService {
     if (this.currentPort || this.closing) throw new Error('当前串口已打开或正在切换')
 
     return new Promise<string>((resolve, reject) => {
-      const decoder = new TextDecoder('utf-8')
+      this.decoder = new TextDecoder()
       let settled = false
       let port: SerialPort
       port = new SerialPort(options, (error) => {
         if (!error) return
-        if (this.currentPort === port) this.currentPort = undefined
+        if (this.currentPort === port) {
+          this.currentPort = undefined
+          this.abortOpening = undefined
+        }
         settled = true
         reject(error)
       })
       this.currentPort = port
       this.currentOptions = { ...options }
 
+      this.abortOpening = () => {
+        if (settled || this.currentPort !== port) return
+        settled = true
+        reject(new Error('串口连接已取消'))
+      }
       port.once('open', () => {
+        // A driver can complete an uncancellable native open after its owner has gone away.
+        if (port !== this.currentPort) {
+          if (port.isOpen && !port.closing)
+            port.close((error) => {
+              if (error) console.error('关闭已取消的串口失败', error)
+            })
+          return
+        }
+        if (settled) return
         void this.applySignalLevels(port, options)
           .then(() => {
             if (settled || this.currentPort !== port) return
             settled = true
+            this.abortOpening = undefined
             resolve(`串口${options.path}打开成功`)
           })
           .catch((error: unknown) => {
+            if (settled || this.currentPort !== port) return
             settled = true
+            this.abortOpening = undefined
             void this.closeCurrentPort().then(() => reject(error), reject)
           })
       })
@@ -65,13 +87,14 @@ export class SerialPortService {
         if (this.currentPort !== port || this.closing) return
         for (const listener of this.rawDataListeners) listener(chunk)
         callbacks.onData(
-          this.dataFormat === 'hex' ? toHex(chunk) : decoder.decode(chunk, { stream: true }),
+          this.dataFormat === 'hex' ? toHex(chunk) : this.decoder.decode(chunk, { stream: true }),
         )
       })
       let disconnected = false
       const disconnect = (error: Error) => {
         if (disconnected || this.currentPort !== port) return
         disconnected = true
+        this.abortOpening = undefined
         for (const fail of this.pendingWrites) fail(error)
         if (!settled) {
           settled = true
@@ -96,6 +119,11 @@ export class SerialPortService {
     })
   }
 
+  public cancelPending(): void {
+    this.abortOpening?.()
+    this.abortOpening = undefined
+  }
+
   public async close(options: Pick<SerialPortOptions, 'path'>): Promise<void> {
     if (this.closing) return this.closing
     if (this.currentPort?.path !== options.path) return
@@ -103,7 +131,9 @@ export class SerialPortService {
   }
 
   public setDataFormat(format: string): void {
-    this.dataFormat = format === 'hex' ? 'hex' : 'ascii'
+    const next = format === 'hex' ? 'hex' : 'ascii'
+    if (next !== this.dataFormat) this.decoder = new TextDecoder()
+    this.dataFormat = next
   }
 
   public async send(data: string, format: SerialDataFormat): Promise<void> {
@@ -185,7 +215,9 @@ export class SerialPortService {
 
   private async closeCurrentPort(): Promise<void> {
     if (this.closing) return this.closing
+    this.cancelPending()
     const port = this.currentPort
+    for (const fail of this.pendingWrites) fail(new Error('串口已断开'))
     if (!port?.isOpen) {
       this.currentPort = undefined
       return

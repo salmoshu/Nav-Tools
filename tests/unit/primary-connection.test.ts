@@ -136,6 +136,34 @@ describe('primary connection isolation', () => {
     b.sender.emit('destroyed')
     await vi.waitFor(() => expect(ports.get('COM8')!.isOpen).toBe(false))
   })
+  it('rejects a blocked drain on close so a send cannot complete in the next session', async () => {
+    const { connectionId } = await open(a, 'COM3')
+    const port = ports.get('COM3')!
+    const drain = vi.spyOn(port, 'drain').mockReturnValue(undefined)
+    const result = expect(send(a, connectionId)).rejects.toThrow('串口已断开')
+    await vi.waitFor(() => expect(drain).toHaveBeenCalledTimes(1))
+    await close(a, connectionId, 'COM3')
+    await result
+    const next = await open(b, 'COM8')
+    await send(b, next.connectionId, 'next')
+    expect(ports.get('COM8')!.port!.recording.toString()).toBe('next')
+    await close(b, next.connectionId, 'COM8')
+  })
+
+  it('does not splice a partial UTF-8 code point across a HEX interval', async () => {
+    const { connectionId } = await open(a, 'COM3')
+    const port = ports.get('COM3')!
+    port.emit('data', Buffer.from([0xe4, 0xb8]))
+    ipc['serial-data-format'](a as never, 'hex', connectionId)
+    port.emit('data', Buffer.from([0xff]))
+    ipc['serial-data-format'](a as never, 'ascii', connectionId)
+    port.emit('data', Buffer.from([0xad]))
+    expect(a.sender.send).toHaveBeenCalledWith('serial-data-to-renderer', 'FF', connectionId)
+    expect(a.sender.send).toHaveBeenCalledWith('serial-data-to-renderer', '\ufffd', connectionId)
+    expect(a.sender.send).not.toHaveBeenCalledWith('serial-data-to-renderer', '中', connectionId)
+    await close(a, connectionId, 'COM3')
+  })
+
   it('records bytes in the main process before text conversion and stops on disconnect', async () => {
     const { connectionId } = await open(a, 'COM3')
     const write = vi.spyOn(logRecordingService, 'write')

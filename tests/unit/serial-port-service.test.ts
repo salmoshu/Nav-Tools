@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 // serialport 会加载原生模块，单元测试中整体 mock 掉
@@ -67,6 +68,64 @@ describe('SerialPortService.send', () => {
   it('sends ascii data as utf8 buffer', async () => {
     await service.send('hello', 'ascii')
     expect(port.write.mock.calls[0][0]).toEqual(Buffer.from('hello', 'utf8'))
+  })
+})
+
+describe('SerialPortService cancelled opens', () => {
+  function deferredPort(path: string) {
+    const port = Object.assign(new EventEmitter(), {
+      path,
+      isOpen: false,
+      baudRate: 115200,
+      set: vi.fn((_levels: unknown, done: (error?: Error) => void) => done()),
+      close: vi.fn((done: (error?: Error) => void) => {
+        port.isOpen = false
+        port.emit('close')
+        done()
+      }),
+    })
+    vi.mocked(SerialPort).mockImplementationOnce(() => port as unknown as SerialPort)
+    return port
+  }
+
+  const options = {
+    path: 'COM1',
+    baudRate: 115200,
+    dataBits: 8,
+    stopBits: 1,
+    parity: 'none',
+  } as const
+  const callbacks = { onData: vi.fn(), onDisconnected: vi.fn() }
+
+  it.each(['open', 'set'])('isolates delayed %s callbacks after cancellation', async (step) => {
+    const service = new SerialPortService()
+    const old = deferredPort(options.path)
+    const result = expect(service.open(options, callbacks)).rejects.toThrow('已取消')
+    if (step === 'set') {
+      old.isOpen = true
+      old.set.mockImplementationOnce(() => undefined)
+      old.emit('open')
+    }
+    service.cancelPending()
+    await service.close(options)
+    await result
+    const next = deferredPort('COM2')
+    const opened = service.open({ ...options, path: next.path }, callbacks)
+    next.isOpen = true
+    next.emit('open')
+    await opened
+    if (step === 'open') {
+      old.isOpen = true
+      old.emit('open')
+    } else {
+      old.set.mock.calls[0][1](new Error('late driver error'))
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(old.isOpen).toBe(false)
+    expect(old.close).toHaveBeenCalledTimes(1)
+    expect(next.close).not.toHaveBeenCalled()
+    expect(service.getConnectionInfo()?.path).toBe('COM2')
+    await service.close({ path: next.path })
   })
 })
 

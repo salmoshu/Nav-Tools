@@ -40,6 +40,7 @@ let controlResponseFramer: CameraResponseFramer | undefined
 export const logRecordingService = new LogRecordingService()
 const primary = new PrimaryConnection(stopPrimary, (session) => {
   if (session.transport === 'network') networkService.cancelPending()
+  else serialService.cancelPending()
 })
 
 function injectionTarget(): InjectionTarget | undefined {
@@ -76,6 +77,20 @@ async function stopPrimary(session: PrimarySession): Promise<void> {
   const stopping = dataInjectionService
     .stop()
     .catch((error) => console.error('停止注入失败', error))
+  const results = await Promise.allSettled([
+    closeTransport(session),
+    stopping,
+    recording,
+    upgrading,
+  ])
+  if (!session.owner.isDestroyed())
+    session.owner.send('data-injection-status', idleInjectionStatus())
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason
+  }
+}
+
+async function closeTransport(session: PrimarySession): Promise<void> {
   if (session.transport === 'serial') {
     await serialService.close({ path: session.path })
   } else {
@@ -86,9 +101,6 @@ async function stopPrimary(session: PrimarySession): Promise<void> {
     cameraCalibrationService.stopForControlLinkChange('控制连接已断开，设备参数需人工核实')
     await networkService.close()
   }
-  await Promise.all([stopping, recording, upgrading])
-  if (!session.owner.isDestroyed())
-    session.owner.send('data-injection-status', idleInjectionStatus())
 }
 
 export function requireRecordingSource(event: IpcMainInvokeEvent, connectionId: number): void {
