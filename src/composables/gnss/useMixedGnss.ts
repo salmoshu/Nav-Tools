@@ -20,7 +20,10 @@ export const mixedExporting = ref(false)
 export const mixedReady = ref(false)
 export const mixedPaged = ref(false)
 
+let nativeExport: MixedInput | undefined
+
 export function clearMixedGnss() {
+  if (nativeExport) window.electronAPI?.cancelMixedFile?.()
   mixedSummary.value = undefined
   mixedFile.value = undefined
   mixedReady.value = false
@@ -129,6 +132,25 @@ export async function exportMixed(kind: MixedProtocol | 'rinex') {
         )
       return
     }
+    const expectedBytes = kind === 'nmea' ? current.summary.nmeaBytes : current.summary.rtcmBytes
+    if (!expectedBytes) throw new Error('没有可导出的有效帧')
+    if (current.path && window.electronAPI?.saveMixedFile) {
+      nativeExport = current
+      try {
+        const result = await window.electronAPI.saveMixedFile({
+          file: current.path,
+          kind,
+          size: current.source.size,
+          lastModified: current.source.lastModified,
+          expectedBytes,
+        })
+        if (result?.bytes !== undefined && expectedBytes !== result.bytes)
+          throw new Error('导出长度与原始记录不一致')
+      } finally {
+        if (nativeExport === current) nativeExport = undefined
+      }
+      return
+    }
     const chunks: Blob[] = []
     let length = 0
     await scanMixedFile(
@@ -142,11 +164,7 @@ export async function exportMixed(kind: MixedProtocol | 'rinex') {
       valid,
     )
     if (!valid()) return
-    if (
-      !length ||
-      length !== (kind === 'nmea' ? current.summary.nmeaBytes : current.summary.rtcmBytes)
-    )
-      throw new Error('导出长度与原始记录不一致')
+    if (length !== expectedBytes) throw new Error('导出长度与原始记录不一致')
     download(
       name + '.' + kind,
       new Blob(chunks, { type: kind === 'nmea' ? 'text/plain' : 'application/octet-stream' }),

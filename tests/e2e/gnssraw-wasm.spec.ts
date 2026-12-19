@@ -140,6 +140,12 @@ test('imports a local RTCM capture through drag and drop with a stale NMEA setti
     !localCapture,
     'Set GNSS_RAW_TEST_FILE to verify a local capture without committing its data',
   )
+  await page.route('**/*', (route) => {
+    const host = new URL(route.request().url()).hostname
+    return !host || ['127.0.0.1', 'localhost', '[::1]'].includes(host)
+      ? route.continue()
+      : route.abort()
+  })
   await openRawWorkspace(page, 'nmea')
   await page.evaluate(() => {
     const input = document.createElement('input')
@@ -165,5 +171,6 @@ test('imports a local RTCM capture through drag and drop with a stale NMEA setti
   console.log(
     `Local RTCM capture: ${result.stats!.framesOk} valid frames, ${result.stats!.epochs} observation epochs`,
   )
-  await page.screenshot({ path: 'test-results/gnssraw-local-capture.png', fullPage: true })
+  if (process.env.GNSS_RAW_TEST_SCREENSHOT === '1')
+    await page.screenshot({ path: 'test-results/gnssraw-local-capture.png', fullPage: true })
 })

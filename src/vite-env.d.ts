@@ -95,6 +95,14 @@ interface Window {
     downloadUpdate: () => Promise<void>
     quitAndInstall: () => Promise<void>
     setUpdaterPrefs: (prefs: import('./core/update/UpdaterService').UpdaterPrefs) => void
+    saveMixedFile: (request: {
+      file: string
+      kind: 'nmea' | 'rtcm3'
+      size: number
+      lastModified: number
+      expectedBytes: number
+    }) => Promise<{ path: string; bytes: number } | undefined>
+    cancelMixedFile: () => void
     binaryFileInfo: (path: string) => Promise<{ size: number; lastModified: number }>
     binaryFileRead: (
       path: string,

@@ -131,6 +131,48 @@ test('GNSS-Raw file picker routes only verified RTCM frames to WASM', async ({ p
   expect(await state(page)).toMatchObject({ frames: 2, fixes: 2 })
 })
 
+test('the native split path submits file metadata only and cancels a pending write on source change', async ({
+  page,
+}) => {
+  await page.goto('/#app/gnss')
+  await drop(page, bytes, 'sample.nmea&rtcm')
+  await expect(page.getByTestId('mixed-summary')).toBeVisible()
+  await page.evaluate(async () => {
+    const path = '/src/composables/gnss/useMixedGnss.ts'
+    const { mixedFile } = await import(/* @vite-ignore */ path)
+    mixedFile.value.path = 'C:/receiver/sample.nmea&rtcm'
+    let finish: () => void
+    Reflect.set(window, 'electronAPI', {
+      ...Reflect.get(window, 'electronAPI'),
+      saveMixedFile: (request: unknown) => {
+        Reflect.set(window, 'splitRequest', request)
+        return new Promise<void>((resolve) => {
+          finish = resolve
+        })
+      },
+      cancelMixedFile: () => {
+        Reflect.set(window, 'splitCancelled', true)
+        finish()
+      },
+    })
+  })
+  await page.getByTestId('mixed-summary').click()
+  await page.getByTestId('mixed-panel').getByRole('button', { name: 'RTCM3', exact: true }).click()
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, 'splitRequest')))
+    .toEqual({
+      file: 'C:/receiver/sample.nmea&rtcm',
+      size: bytes.length,
+      kind: 'rtcm3',
+      lastModified: expect.any(Number),
+      expectedBytes: wire.length * 2,
+    })
+  await page.keyboard.press('Escape')
+  await drop(page, Buffer.concat([first, second]), 'normal.nmea')
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, 'splitCancelled'))).toBe(true)
+  expect(await page.evaluate(() => Reflect.get(window, '__captured'))).toEqual({})
+})
+
 const local = process.env.NAV_TOOLS_MIXED_SAMPLE
 if (local)
   test('native processing and RINEX export on the local dated field capture', async ({ page }) => {

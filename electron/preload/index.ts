@@ -66,6 +66,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     autoDownload: boolean
     ignoredVersion?: string
   }) => ipcRenderer.send('update-set-prefs', prefs),
+  saveMixedFile: (request: import('../main/services/MixedFileExport').MixedExportRequest) =>
+    ipcRenderer.invoke('mixed-export-save', request),
+  cancelMixedFile: () => ipcRenderer.send('mixed-export-cancel'),
   binaryFileInfo: (path: string) => ipcRenderer.invoke('binary-file-info', path),
   binaryFileRead: (path: string, offset: number, length: number, lastModified: number) =>
     ipcRenderer.invoke('binary-file-read', path, offset, length, lastModified),

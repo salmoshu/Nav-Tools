@@ -37,6 +37,7 @@ import { registerCameraCalibrationIpc } from './cameraCalibrationIpc'
 import { registerCameraScriptIpc } from './cameraScriptIpc'
 import { registerLidarIpc } from './lidarIpc'
 import { registerGnssRawIpc } from './gnssRawIpc'
+import { acceptsDetachedMessage, detachedMessage } from './services/DetachedPanelData'
 import { registerRtkPostIpc } from './rtkPostIpc'
 import { registerRtkNaviIpc } from './rtkNaviIpc'
 import { registerAppHandoffIpc } from './appHandoffIpc'
@@ -133,7 +134,7 @@ const disposeCalibration = registerCameraCalibrationIpc(
 const cameraScriptInjector = new CameraScriptInjector()
 registerCameraScriptIpc(cameraScriptInjector, cameraMeasurementStore)
 registerLidarIpc()
-registerGnssRawIpc()
+const mixedFileExport = registerGnssRawIpc()
 registerRtkPostIpc()
 registerRtkNaviIpc()
 registerAppHandoffIpc()
@@ -582,6 +583,7 @@ app.on('window-all-closed', () => {
 
 const shutdown = new ShutdownCoordinator({
   串口和网络: shutdownPrimary,
+  混合文件导出: () => mixedFileExport.shutdown(),
   录制: () => logRecordingService.stopAll(),
   注入: () => dataInjectionService.stop(),
   固件升级: () => iapUpgradeService.cancelAndWait(),
@@ -791,19 +793,13 @@ ipcMain.on('close-card-window', (event) => {
 ipcMain.on(
   'broadcast-incoming-data',
   (event, data: unknown, observations: unknown, route: unknown) => {
-    if (typeof data !== 'string') return
-    const messageRoute = route === 'spp' || Array.isArray(route) ? route : undefined
+    const message = detachedMessage(data, observations, route)
+    if (!message) return
     for (const [windowId, panel] of detachedPanels) {
-      if (panel.originWebContentsId !== event.sender.id) continue
-      if (Array.isArray(messageRoute) && panel.windowId !== 'raw-messages') continue
+      if (!acceptsDetachedMessage(panel, event.sender.id, message.rawOnly)) continue
       const target = BrowserWindow.fromId(windowId)
       if (target && !target.isDestroyed()) {
-        target.webContents.send(
-          'incoming-data',
-          data,
-          Array.isArray(observations) ? observations : undefined,
-          messageRoute,
-        )
+        target.webContents.send('incoming-data', ...message.args)
       }
     }
   },

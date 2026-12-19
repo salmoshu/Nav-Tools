@@ -1,7 +1,7 @@
-import { crc24q } from '../gnssraw/RtcmFileAccess'
+import { crc24q } from './Crc24q'
 import { validateNmeaChecksum } from './NmeaStreamParser'
 import { MS_PER_DAY, nmeaClockMs, nmeaDateMs, zdaDateMs, ggaFix } from '../gnss/NmeaFix'
-import { binaryBlocks, type BinarySource } from '../file/BinarySource'
+import { binaryBlocks, type BinarySource } from '../file/BinaryBlocks'
 
 export type MixedProtocol = 'nmea' | 'rtcm3'
 export type FrameKind = MixedProtocol | 'unknown' | 'bad-nmea' | 'bad-rtcm3'

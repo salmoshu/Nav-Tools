@@ -44,7 +44,16 @@ describe('binary GNSS framing', () => {
     const baseline = split(mixed, 0)
     expect(baseline.frames.map((r) => r.kind)).toEqual(['nmea', 'rtcm3', 'nmea', 'rtcm3'])
     expect(baseline.frames.map((r) => r.elapsedMs)).toEqual([0, 0, 1000, 1000])
-    for (let i = 1; i <= mixed.length; i++) expect(split(mixed, i)).toEqual(baseline)
+    // Compare the entire frame and its bytes at every split without recursing into each typed-array element.
+    const snapshot = (result: ReturnType<typeof split>) => ({
+      ...result,
+      frames: result.frames.map(({ bytes, ...meta }) => ({
+        ...meta,
+        bytes: Buffer.from(bytes).toString('hex'),
+      })),
+    })
+    const expected = snapshot(baseline)
+    for (let i = 1; i <= mixed.length; i++) expect(snapshot(split(mixed, i))).toEqual(expected)
   })
   it('accounts for unknown ranges and corrupt frames, including one-byte packets and a truncated tail', () => {
     const badNmea = nmea('123456.00')
