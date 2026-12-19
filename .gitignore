@@ -27,9 +27,8 @@ test-results
 *.sln
 *.sw?
 
-# lockfile
+# pnpm-lock.yaml is part of the reproducible build.
 package-lock.json
-pnpm-lock.yaml
 yarn.lock
 
 # temp

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach,beforeEach, describe, expect, it } from 'vitest'
 import {
   buildOpenComponentArg,
   parseOpenComponentArg,
@@ -35,10 +35,11 @@ describe('parseOpenComponentArg', () => {
 })
 
 describe('writeIcoFromPngDataUrl', () => {
-  const tempDir = path.join(os.tmpdir(), 'nav-tools-ico-test')
+  let tempDir:string
+  beforeEach(async()=>{tempDir=await fs.mkdtemp(path.join(os.tmpdir(),'nav-tools-ico-test-'))})
 
   afterEach(async () => {
-    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
+    if(tempDir)await fs.rm(tempDir, { recursive: true, force: true })
   })
 
   it('writes a single-frame PNG-compressed ICO container', async () => {

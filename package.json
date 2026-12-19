@@ -23,16 +23,18 @@
   "scripts": {
     "dev": "vite",
     "dev:web": "vite --config vite.renderer.config.ts",
-    "build": "vue-tsc --noEmit && tsc -p tsconfig.node.json --noEmit && vite build && electron-builder",
+    "build": "pnpm run build:dir && electron-builder --publish never && node scripts/release-files.mjs check",
     "build:dir": "vue-tsc --noEmit && tsc -p tsconfig.node.json --noEmit && vite build",
-    "publish": "pnpm run build:dir && electron-builder --publish always",
+    "publish": "node scripts/release-files.mjs tag && pnpm run verify && pnpm run test:e2e:production && electron-builder --publish never && node scripts/release-files.mjs publish",
+    "verify": "pnpm run typecheck && pnpm run lint && pnpm run lint:all && pnpm run format:check && pnpm run test && pnpm run test:smoke",
     "build:web": "vue-tsc --noEmit && vite build --config vite.renderer.config.ts",
     "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "typecheck:electron": "tsc -p tsconfig.node.json --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --maxWorkers=4",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "test:smoke": "playwright test --workers=1 --timeout=60000 tests/e2e/serial-connection.spec.ts tests/e2e/app-handoff-general.spec.ts tests/e2e/gnss-epoch-selection.spec.ts tests/e2e/text-file-replay.spec.ts tests/e2e/gnss-rtcm-spp.spec.ts tests/e2e/mixed-gnss.spec.ts",
     "test:e2e:production": "pnpm run build:dir && playwright test --config playwright.production.config.ts",
     "test:desktop:camera": "node tests/desktop/camera-stream.mjs",
     "test:desktop:injection": "node tests/desktop/data-injection.mjs",
@@ -41,8 +43,8 @@
     "format": "prettier --write \"src/core/**/*.ts\" \"electron/main/services/**/*.ts\" \"tests/**/*.ts\" \"*.config.ts\"",
     "format:check": "prettier --check \"src/core/**/*.ts\" \"electron/main/services/**/*.ts\" \"tests/**/*.ts\" \"*.config.ts\"",
     "preview": "vite preview",
-    "clean": "rimraf node_modules dist dist-electron release",
-    "rebuild": "npm run clean && npm ci"
+    "clean": "node scripts/clean-build.mjs",
+    "rebuild": "pnpm install --frozen-lockfile && pnpm run build:dir"
   },
   "devDependencies": {
     "@playwright/test": "^1.55.1",

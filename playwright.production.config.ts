@@ -9,7 +9,7 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   use: { baseURL: 'http://127.0.0.1:4188', trace: 'on-first-retry' },
-  projects: [{ name: 'chrome', use: { ...devices['Desktop Chrome'], channel: 'chrome' } }],
+  projects: [{ name: 'chrome', use: { ...devices['Desktop Chrome'], channel: process.env.CI ? undefined : 'chrome' } }],
   webServer: {
     command:
       'pnpm exec vite preview --config vite.renderer.config.ts --host 127.0.0.1 --port 4188 --strictPort',

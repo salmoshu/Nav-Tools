@@ -1,91 +1,59 @@
-/**
- * NSat 图表性能测试：解析 rs.txt（11+ 分钟 NMEA 数据）后验证数据处理性能
- */
-import { existsSync, readFileSync } from 'node:fs'
-import { describe, expect, it, beforeEach } from 'vitest'
+import { describe, expect, it, beforeAll } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useNmea } from '@/composables/gnss/useNmea'
+import {calculateNmeaChecksum} from '@/core/data/NmeaStreamParser'
 
-// 数据样本只存在于特定测试机；缺失时整组跳过，不阻塞 CI
-const RAW_PATH = 'C:\\Users\\ESSZ\\Desktop\\gnss-test\\rs.txt'
-const HAS_DATA = existsSync(RAW_PATH)
-const RAW = HAS_DATA ? readFileSync(RAW_PATH, 'utf8') : ''
-const LINES = RAW.split('\n')
+const EPOCHS=6441
+const LINES=88000
+const sentence=(body:string)=>body+'*'+calculateNmeaChecksum(body)
+function generateFixture(){
+  const lines:string[]=[]
+  const gsv=['GP','GA'].flatMap(talker=>Array.from({length:4},(_,i)=>{
+    const sats=Array.from({length:4},(_,n)=>String(i*4+n+1).padStart(2,'0')+',40,083,46')
+    return sentence('$'+talker+'GSV,4,'+(i+1)+',16,'+sats.join(','))
+  }))
+  const gsa=sentence('$GNGSA,A,3,01,02,03,04,05,06,07,08,09,10,11,12,1.2,0.8,1.0')
+  const vtg=sentence('$GNVTG,87,T,,M,1.0,N,1.852,K,A')
+  const start=Date.UTC(2025,0,1,9,23,27,800)-(EPOCHS-1)*100
+  for(let i=0;i<EPOCHS;i++){
+    const clock=new Date(start+i*100).toISOString().slice(11,23).replaceAll(':','')
+    lines.push(...gsv,gsa,vtg,
+      sentence('$GNGGA,'+clock+',3100.00,N,12100.00,E,4,32,0.8,15,M,10,M,,'),
+      sentence('$GNRMC,'+clock+',A,3100.00,N,12100.00,E,1.0,87,010125,,,R'),
+      sentence('$GNGST,'+clock+',0.5,0.3,0.2,0,0.3,0.2,0.1'))
+    if(i<LINES-EPOCHS*13)lines.push(sentence('$GNZDA,'+clock+',01,01,2025,00,00'))
+  }
+  return lines
+}
 
-// 解析 88k 行 NMEA 数据需要较长时间，设置 30s 超时
-const PERF_TIMEOUT = 30000
-
-describe.skipIf(!HAS_DATA)('NSat chart performance with 11min real NMEA data', () => {
-  beforeEach(() => {
+describe('NSat history over a 10 Hz receiver stream',()=>{
+  let data:ReturnType<typeof useNmea>
+  let elapsed:number
+  beforeAll(()=>{
     setActivePinia(createPinia())
-    useNmea().clearData()
+    data=useNmea()
+    data.clearData()
+    const lines=generateFixture()
+    expect(lines.length).toBe(LINES)
+    const start=performance.now()
+    data.beginBulkImport()
+    try{
+      for(const line of lines)data.parseNmea(line)
+    }finally{data.endBulkImport()}
+    elapsed=performance.now()-start
+  },30000)
+
+  it('processes 88k verified receiver sentences within the import budget',()=>{
+    expect(elapsed).toBeLessThan(8000)
+    expect(data.satelliteSnrData.value.length).toBeGreaterThan(0)
   })
 
-  it(
-    'processes 88k NMEA lines within performance budget',
-    () => {
-      const { satelliteSnrData, currentData, parseNmea } = useNmea()
-
-      const start = performance.now()
-      let processed = 0
-      for (const line of LINES) {
-        const trimmed = line.trim()
-        if (!trimmed || !trimmed.startsWith('$')) continue
-        parseNmea(trimmed)
-        processed++
-      }
-      const elapsed = performance.now() - start
-
-      console.log(`Processed ${processed} lines in ${elapsed.toFixed(1)}ms`)
-      console.log(`SatelliteSnrData size: ${satelliteSnrData.value.length}`)
-      console.log(`Current time: ${currentData.value.time}`)
-
-      // 88k 行处理应在 8s 内完成（环境波动留余量）
-      expect(elapsed).toBeLessThan(8000)
-      expect(satelliteSnrData.value.length).toBeGreaterThan(0)
-    },
-    PERF_TIMEOUT,
-  )
-
-  it(
-    'retains the complete satellite epoch history from real desktop sample',
-    () => {
-      const { satelliteEpochHistory, positionEpochHistory, speedEpochHistory, parseNmea } =
-        useNmea()
-
-      const start = performance.now()
-      let processed = 0
-      for (const line of LINES) {
-        const trimmed = line.trim()
-        if (!trimmed || !trimmed.startsWith('$')) continue
-        parseNmea(trimmed)
-        processed++
-      }
-      const elapsed = performance.now() - start
-
-      const history = satelliteEpochHistory.value
-      const last = history.getSample(history.length - 1)
-
-      console.log(
-        `Parsed ${processed} lines, built ${history.length} epoch samples in ${elapsed.toFixed(1)}ms`,
-      )
-      console.log(
-        `Last epoch time: ${last?.time}, total: ${last?.total}, complete: ${last?.complete}`,
-      )
-
-      // 解析 88k 行并构建历元历史应在性能预算内（环境波动留余量）
-      expect(elapsed).toBeLessThan(10000)
-      // 每个完整 GSV 周期在 GGA 提交，最多保留 6000 历元
-      expect(history.length).toBe(6441)
-      expect(last.time).toBe('09:23:27.800')
-      expect(last.total).toBe(32)
-      expect(last.complete).toBe(true)
-      expect(positionEpochHistory.value.length).toBe(6441)
-      expect(speedEpochHistory.value.length).toBeGreaterThan(6400)
-      expect(
-        speedEpochHistory.value.getValue('SPEED', speedEpochHistory.value.length - 1),
-      ).not.toBeNull()
-    },
-    PERF_TIMEOUT,
-  )
+  it('keeps all complete 32-satellite GSV cycles with position and speed',()=>{
+    const history=data.satelliteEpochHistory.value
+    expect(history.length).toBe(EPOCHS)
+    expect(history.getSample(EPOCHS-1)).toMatchObject({time:'09:23:27.800',total:32,complete:true})
+    expect(data.positionEpochHistory.value.length).toBe(EPOCHS)
+    expect(data.speedEpochHistory.value.length).toBe(EPOCHS)
+    expect(data.speedEpochHistory.value.getValue('SPEED',EPOCHS-1)).not.toBeNull()
+  })
 })

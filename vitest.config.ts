@@ -15,7 +15,14 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],
-      include: ['src/core/**/*.ts'],
+      include: [
+        'src/core/**/*.ts',
+        'src/composables/**/*.ts',
+        'src/hooks/**/*.ts',
+        'electron/main/**/*.ts',
+        'electron/preload/**/*.ts',
+      ],
+      exclude: ['**/*.d.ts'],
     },
   },
 })
