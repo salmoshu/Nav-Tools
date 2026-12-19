@@ -243,7 +243,7 @@ test('offers TCP and UDP network inputs in a compact dialog', async ({ page }) =
   await expect(parserSelect).toBeVisible()
   await parserSelect.click()
   await page.locator('.el-cascader-node:has-text("协议"):visible').first().hover()
-  await page.locator('.el-cascader-node:has-text("NMEA"):visible').first().click()
+  await page.locator('.el-cascader-node:visible').getByText('NMEA', { exact: true }).click()
   await expect(dialog.locator('.parser-select:visible input')).toHaveValue('NMEA')
   await expect(page.locator('.data-parser-badge')).toContainText('无')
   await expect(page.locator('.data-input-overlay')).toHaveCSS('-webkit-app-region', 'no-drag')
