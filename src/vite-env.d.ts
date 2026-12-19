@@ -154,5 +154,6 @@ interface Window {
       request: import('./core/handoff/AppHandoff').AppHandoffRinexWriteRequest,
     ) => Promise<import('./core/handoff/AppHandoff').AppHandoffArtifact>
   }
-  ipcRenderer: import('./core/platform/RendererChannels').RendererBridge
+  readonly navIpc?: import('./core/platform/RendererChannels').NativeBridge
+  readonly ipcRenderer: import('./core/platform/RendererChannels').RendererBridge
 }

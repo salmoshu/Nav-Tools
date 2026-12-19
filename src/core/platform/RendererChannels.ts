@@ -124,11 +124,14 @@ export type SendChannel = (typeof sendChannels)[number]
 
 export type BridgeListener = (event: undefined, ...args: any[]) => void
 
-export interface RendererBridge {
+export interface NativeBridge {
   on(channel: OnChannel, listener: BridgeListener): () => void
-  off(channel: OnChannel, listener: BridgeListener): void
   send(channel: SendChannel, ...args: unknown[]): void
   invoke(channel: InvokeChannel, ...args: unknown[]): Promise<any>
+}
+
+export interface RendererBridge extends NativeBridge {
+  off(channel: OnChannel, listener: BridgeListener): void
 }
 
 export function allowed<T extends string>(channels: readonly T[], channel: string): T {

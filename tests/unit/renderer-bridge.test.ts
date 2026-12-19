@@ -1,11 +1,16 @@
 import { it, expect, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import type { IpcRenderer } from 'electron'
+import { bindRendererListeners } from '@/core/platform/RendererListeners'
 import { createRendererBridge } from '../../electron/preload/RendererBridge'
 
 it('balances duplicate callbacks, makes unsubscribe idempotent and hides the sender', () => {
   const ipc = new EventEmitter()
-  const bridge = createRendererBridge(ipc as unknown as IpcRenderer)
+  const native = createRendererBridge(ipc as unknown as IpcRenderer)
+  const bridge = bindRendererListeners({
+    ...native,
+    on: (channel, listener) => native.on(channel, (...args) => listener(...args)),
+  })
   const callback = vi.fn()
   const channel = 'serial-disconnected'
   const first = bridge.on(channel, callback)

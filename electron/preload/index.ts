@@ -119,7 +119,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       import('../../src/core/handoff/AppHandoff').AppHandoffArtifact
     >,
 })
-contextBridge.exposeInMainWorld('ipcRenderer', createRendererBridge(ipcRenderer))
+contextBridge.exposeInMainWorld('navIpc', createRendererBridge(ipcRenderer))
 
 // --------- Preload scripts loading ---------
 function domReady(condition: string[] = ['complete', 'interactive']) {
