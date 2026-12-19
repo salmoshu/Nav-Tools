@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto'
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
+import { mkdir, copyFile, mkdtemp, symlink, writeFile, readFile, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse, stringify } from 'yaml'
@@ -48,6 +49,35 @@ it('checks the installer, blockmap and updater metadata before publishing', asyn
   }
 })
 
+it('preflights both output folders without following a link to dependencies or release files', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nav-clean-'))
+  try {
+    const script = join(dir, 'scripts', 'clean-build.mjs')
+    const clean = () => execFileSync(process.execPath, [script], { cwd: dir, stdio: 'pipe' })
+    for (const sub of ['scripts', 'release', 'node_modules', 'dist']) {
+      await mkdir(join(dir, sub))
+      await writeFile(join(dir, sub, 'marker'), sub)
+    }
+    await copyFile('scripts/clean-build.mjs', script)
+    const electron = join(dir, 'dist-electron')
+    await symlink(join(dir, 'release'), electron, process.platform === 'win32' ? 'junction' : 'dir')
+    expect(clean).toThrow(/拒绝清理/)
+    expect(await readFile(join(dir, 'dist', 'marker'), 'utf8')).toBe('dist')
+    await rm(electron)
+    await mkdir(electron)
+    clean()
+    clean()
+    for (const sub of ['release', 'node_modules']) {
+      expect(await readFile(join(dir, sub, 'marker'), 'utf8')).toBe(sub)
+    }
+    for (const sub of ['dist', 'dist-electron']) {
+      await expect(readFile(join(dir, sub))).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  } finally {
+    await rm(dir, { recursive: true })
+  }
+})
+
 it('runs checks before packaging, and only the upload job can publish', async () => {
   const workflow = async (name: string) =>
     parse(await readFile('.github/workflows/' + name + '.yml', 'utf8'))
@@ -62,6 +92,8 @@ it('runs checks before packaging, and only the upload job can publish', async ()
       'pnpm install --frozen-lockfile',
       'pnpm run verify',
       'pnpm run test:e2e:production',
+      'pnpm run test:desktop:acquisition',
+      'pnpm run test:desktop:gnss',
     ]),
   )
   expect(build.jobs.checks.uses).toBe('./.github/workflows/ci.yml')

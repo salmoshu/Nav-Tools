@@ -42,6 +42,10 @@ jobs:
         run: pnpm run verify
       - name: Verify the production bundle
         run: pnpm run test:e2e:production
+      - name: Check desktop IPC, capture and shutdown
+        run: pnpm run test:desktop:acquisition
+      - name: Check GNSS launch and independent windows
+        run: pnpm run test:desktop:gnss
 
   markdown:
     if: github.event_name == 'pull_request'

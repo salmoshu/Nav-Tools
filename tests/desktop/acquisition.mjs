@@ -1,5 +1,5 @@
 // Run after pnpm run build:dir. Only the test process and a loopback socket exchange data.
-import { _electron as electron, expect } from '@playwright/test'
+import { _electron as electron, expect as playwrightExpect } from '@playwright/test'
 import { once } from 'node:events'
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import executablePath from 'electron'
 
+const expect = playwrightExpect.configure({ timeout: 15_000 })
 const root = await realpath(tmpdir())
 const dir = await mkdtemp(path.join(root, 'nav-acquisition-'))
 const profile = path.join(dir, 'profile')
@@ -26,12 +27,25 @@ const invoke = (page, channel, ...args) =>
   page.evaluate(([ch, params]) => window.ipcRenderer.invoke(ch, ...params), [channel, args])
 const send = (page, id, data) =>
   invoke(page, 'send-data-chunk', { connectionId: id, transport: 'network', format: 'ascii', data })
+async function ready(page) {
+  // Hidden Electron windows can suspend requestAnimationFrame. Poll from Playwright.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => ({
+          preload: !!window.electronAPI,
+          bridge: !!window.ipcRenderer,
+        })),
+      { timeout: 30_000 },
+    )
+    .toEqual({ preload: true, bridge: true })
+}
 async function child(page, channel, value) {
   const [created] = await Promise.all([
     app.waitForEvent('window', { timeout: 30000 }),
     invoke(page, channel, value),
   ])
-  await created.waitForFunction(() => !!window.ipcRenderer)
+  await ready(created)
   return created
 }
 async function messages(page) {
@@ -92,7 +106,7 @@ try {
   }, capture)
   expect(path.relative(profile, actual)).toBe('')
   const a = await app.firstWindow()
-  await a.waitForFunction(() => !!window.electronAPI && !!window.ipcRenderer)
+  await ready(a)
   const b = await child(a, 'open-application-window', { id: 'gnss', name: 'GNSS' })
   const left = await messages(a)
   const right = await messages(b)
@@ -192,9 +206,29 @@ try {
   await expect.poll(() => left.evaluate(() => window.fanned)).toEqual([[...rtcm]])
   expect(await left.evaluate(() => window.records)).toEqual(['A', ''])
   expect(await right.evaluate(() => window.records)).toEqual(['B'])
-  console.log(
-    '桌面采集通过。独立窗口、回环收发、原始录制、标签、分块读取、重载与旧连接隔离均正常。',
-  )
+  const onExit = path.join(dir, 'active-on-exit.log')
+  await app.evaluate(({ dialog }, file) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: file })
+  }, onExit)
+  const final = await open(a)
+  await expect.poll(() => clients.length).toBe(4)
+  expect(await invoke(a, 'log-recording-start', final.connectionId, 4)).toMatchObject({
+    started: true,
+  })
+  const tail = Buffer.concat(Array.from({ length: 512 }, () => mixed))
+  const socket = clients.at(-1)
+  socket.write(tail)
+  await expect
+    .poll(() => a.evaluate(() => window.received.reduce((n, entry) => n + entry.bytes.length, 0)))
+    .toBe(expected.length + tail.length)
+  // Quit while the connection and recording are still active.
+  await app.close()
+  app = undefined
+  await expect.poll(() => socket.destroyed).toBe(true)
+  expect(await readFile(onExit)).toEqual(tail)
+  const endTag = await readFile(onExit + '.tag')
+  expect(endTag.readUInt32LE(endTag.length - 4)).toBe(tail.length)
+  console.log('桌面双窗口、回环收发、录制、标签、分块读取、混合拆分、重载隔离和退出落盘均通过。')
 } finally {
   for (const socket of clients) socket.destroy()
   server.close()
