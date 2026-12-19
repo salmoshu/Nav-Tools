@@ -5,7 +5,7 @@ export default defineConfig({
   testDir: './tests/e2e',
   testMatch: 'gnss-solver-production.spec.ts',
   outputDir: './tmp/gnss-solver-production-results',
-  fullyParallel: true,
+  workers: 1,
   timeout: 45_000,
   reporter: 'list',
   use: { baseURL: 'http://127.0.0.1:4188', trace: 'on-first-retry' },
