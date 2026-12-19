@@ -1,4 +1,5 @@
 import { computed, ref } from "vue"
+import {TextLines} from '@/core/data/TextLines'
 import {
   DEFAULT_KEY_VALUE_REGEX,
   csvHeaderKeys,
@@ -31,205 +32,128 @@ const flowData = ref<FlowDataType>({
 });
 
 // 如果开启滑窗，则显示100条数据
-const enableWindow = ref(false);
+const enableWindow = ref(false)
+const WINDOW_ROWS = 100
+const LIVE_ROWS = 10_000
+const MAX_LIVE_FIELDS = 256
+const lines = new TextLines()
+let streamParser:TextDataParser | undefined
+let streamRegex = ''
+let csvKeys:string[]|undefined
+let headerPending = true
+const droppedLines = ref(0)
+const evictedRows = ref(0)
+
 const plotData = computed<FlowDataType>(() => {
-  if (enableWindow.value) {
-    const result: FlowDataType = {};
-    for (const key in flowData.value) {
-      const value = flowData.value[key];
-      if (Array.isArray(value)) {
-        result[key] = value.slice(-100);
-      } else {
-        result[key] = value;
-      }
-    }
-    return result;
-  } else {
-    return flowData.value;
+  if (!enableWindow.value || !flowData.value.isBatchData) return flowData.value
+  return Object.fromEntries(Object.entries(flowData.value).map(([key,value])=>
+    [key,Array.isArray(value)&&key!=='rawDataKeys' ? value.slice(-WINDOW_ROWS) : value]))
+})
+
+function trimLiveRows() {
+  const rows=flowData.value
+  if(rows.isBatchData) return
+  const excess = rows.plotTime!.length - (enableWindow.value ? WINDOW_ROWS : LIVE_ROWS)
+  if (excess<=0) return
+  // Replace columns once per input batch, avoiding per-element reactive shifts.
+  for (const key of ['plotTime','timestamp',...rows.rawDataKeys!]) {
+    const column=rows[key]
+    if (Array.isArray(column)) rows[key]=column.slice(excess)
   }
-});
+  evictedRows.value+=excess
+}
 
-export function useFlow() {
-  const toggleSlideWindow = () => {
-    enableWindow.value = !enableWindow.value
+function toggleSlideWindow(){
+  enableWindow.value = !enableWindow.value
+  trimLiveRows()
+}
+
+function clearRawData(){
+  lines.reset()
+  streamParser=undefined
+  csvKeys=undefined
+  headerPending=true
+  droppedLines.value=0
+  evictedRows.value=0
+  enableWindow.value=false
+  flowData.value={plotTime:[],timestamp:[],startTime:0,isBatchData:false,rawString:'',rawDataKeys:[]}
+}
+
+function appendRecord(record:ParsedTextRecord,live=false) {
+  const rows=flowData.value
+  const count=rows.timestamp!.length
+  const keys=Object.keys(record).filter(key=>key!=='time'&&!(key in rows))
+  if(live && rows.rawDataKeys!.length+keys.length>MAX_LIVE_FIELDS) {
+    droppedLines.value++
+    return
   }
-
-  const clearRawData = () => {
-    // 重置所有数据
-    flowData.value = {
-      plotTime: [],
-      timestamp: [],
-      startTime: 0,
-      isBatchData: false,
-      rawString: '',
-      rawDataKeys: []
-    }
+  for(const key of keys) {
+    rows[key]=Array(count).fill(null)
+    rows.rawDataKeys!.push(key)
   }
-
-  // 追加单条记录：注册新 key（回填 null）、处理时间戳、按 rawDataKeys 推值。
-  // 批量导入与文件回放投影共用；调用方可在 record 上注入 time 来对齐虚拟时间轴。
-  const appendRecord = (json: ParsedTextRecord) => {
-    // 自适应添加新的数据源字段
-    Object.keys(json).forEach(key => {
-      if (!(key in flowData.value) && key !== 'time') {
-        flowData.value[key] = Array(flowData.value.plotTime?.length ?? 0).fill(null)
-        flowData.value.rawDataKeys!.push(key)
-      }
-    })
-
-    // 处理时间戳
-    if (typeof json.time === 'number') {
-      if (flowData.value.plotTime?.length == 0) {
-        flowData.value.startTime = Number(json.time)
-      }
-      flowData.value.plotTime!.push(Number(json.time) - flowData.value.startTime!)
-      flowData.value.timestamp!.push(Number(json.time))
-    } else {
-      // 如果没有time属性，则按照样本逐一展示
-      if (flowData.value.plotTime?.length == 0) {
-        flowData.value.startTime = 0
-        flowData.value.plotTime!.push(0)
-        flowData.value.timestamp!.push(0)
-      } else {
-        const lastTimestamp = flowData.value.timestamp![flowData.value.timestamp!.length - 1]
-        flowData.value.plotTime!.push(lastTimestamp + 1)
-        flowData.value.timestamp!.push(lastTimestamp + 1)
-      }
-    }
-
-    // 存储数据
-    flowData.value.rawDataKeys!.forEach(key => {
-      if (Array.isArray(flowData.value[key])) {
-        (flowData.value[key] as any[]).push(key in json ? json[key] : null)
-      }
-    })
+  const timed=typeof record.time==='number'&& Number.isFinite(record.time)
+  const previous=rows.timestamp!.at(-1)
+  const now=timed ? Number(record.time) : live ? Date.now()/1000 : (previous??-1)+1
+  if(!count) rows.startTime=now
+  if(live && !timed && previous!==undefined && now-previous>1) {
+    rows.plotTime!.push(now-rows.startTime!-0.5)
+    rows.timestamp!.push(now-0.5)
+    for(const key of rows.rawDataKeys!) (rows[key] as unknown[]).push(null)
   }
+  rows.plotTime!.push(now-rows.startTime!)
+  rows.timestamp!.push(now)
+  for(const key of rows.rawDataKeys!) (rows[key] as unknown[]).push(Object.hasOwn(record,key)?record[key]:null)
+}
 
-  const initRawData = (
-    data: string,
-    parser: TextDataParser = 'json',
-    regexPattern = DEFAULT_KEY_VALUE_REGEX,
-  ) => {
-    clearRawData()
-    const lines = data.split("\n")
-    flowData.value.isBatchData = true
-
-    // CSV 批量导入：首个非空行若判定为表头（无非空数值单元格），
-    // 其内容作为字段 key（Status View / 绘图共用），表头行本身不进入数据。
-    let csvKeys: string[] | undefined
-    let csvHeaderProbePending = parser === 'csv'
-
-    for (const line of lines) {
-      if (line.trim() !== "") {
-        try {
-          const combined_reg = /^(\d{2}:\d{2}:\d{2}\.\d+)?\s*(\[MSG ⬅️\]:\s+|\[STR ➡️\]:\s+|\[HEX ➡️\]:\s+)?/;
-          const cleanedLine = line.replace(combined_reg, '').trim()
-
-          if (csvHeaderProbePending) {
-            csvHeaderProbePending = false
-            const cells = splitCsvLine(cleanedLine)
-            if (isCsvHeaderRow(cells)) {
-              csvKeys = csvHeaderKeys(cells)
-              continue
-            }
-          }
-
-          const parsed =
-            parser === 'csv' && csvKeys
-              ? parseCsvRecordWithKeys(cleanedLine, csvKeys)
-              : parseTextRecord(cleanedLine, parser, regexPattern)
-          if (!parsed.valid || !parsed.record) continue
-          appendRecord(parsed.record)
-        } catch (error) {
-          // console.log(`json解析失败: ${error}`)
-        }
-      }
-    }
-  }
-
-  const addNullData = (now: number) => {
-    // 数据间隔超过1s则存储null作为分隔
-    flowData.value.plotTime!.push(now - flowData.value.startTime! - 0.5)
-    flowData.value.timestamp!.push(now - 0.5)
-
-    // 为所有数据字段添加null
-    Object.keys(flowData.value).forEach(key => {
-      if (Array.isArray(flowData.value[key]) && key !== 'plotTime' && key !== 'timestamp' && key !== 'rawDataKeys') {
-        (flowData.value[key] as any[]).push(null)
-      }
-    })
-  }
-
-  const addRawData = (
-    data: string,
-    parser: TextDataParser = 'json',
-    regexPattern = DEFAULT_KEY_VALUE_REGEX,
-  ) => {
-    if (flowData.value.isBatchData) {
-      clearRawData()
-      flowData.value.isBatchData = false
-    }
-    enableWindow.value = true;
-    
-    // 处理原始字符串
-    flowData.value.rawString! += data
-    
-    if (flowData.value.rawString!.indexOf('\n') === -1) {
+function consume(line:string,parser:TextDataParser,pattern:string,live:boolean) {
+  const cleaned=live ? line.trim() : line.replace(/^(\d{2}:\d{2}:\d{2}\.\d+)?\s*(\[MSG ⬅️\]:\s+|\[STR ➡️\]:\s+|\[HEX ➡️\]:\s+)?/,'').trim()
+  if (!cleaned) return
+  if (parser==='csv' && headerPending) {
+    headerPending=false
+    const cells=splitCsvLine(cleaned)
+    if(isCsvHeaderRow(cells)) {
+      csvKeys=csvHeaderKeys(cells)
       return
     }
-    
-    const lines = flowData.value.rawString!.split('\n')
-    flowData.value.rawString = lines[lines.length - 1]
-
-    for (const line of lines) {
-      if (line.trim() !== "") {
-        try {
-          const parsed = parseTextRecord(line, parser, regexPattern)
-          if (!parsed.valid || !parsed.record) continue
-          const json: ParsedTextRecord = parsed.record
-          
-          // 自适应添加新的数据源字段
-          Object.keys(json).forEach(key => {
-            if (!(key in flowData.value) && key !== 'time') {
-              flowData.value[key] = Array(flowData.value.plotTime?.length ?? 0).fill(null)
-              flowData.value.rawDataKeys!.push(key)
-            }
-          })
-
-          if (typeof json.time === 'number') {
-            // 处理数据流包含time字段的情形
-            if (flowData.value.plotTime?.length == 0) {
-              flowData.value.startTime = Number(json.time)
-            }
-            flowData.value.plotTime!.push(Number(json.time) - flowData.value.startTime!)
-            flowData.value.timestamp!.push(Number(json.time))
-          } else {
-            const now = Date.now() / 1000
-            if (flowData.value.startTime === 0) {
-              flowData.value.startTime = now
-            }
-            const lastTimestamp = (flowData.value.startTime ?? 0) + (flowData.value.plotTime?.[flowData.value.plotTime.length - 1] ?? 0)
-
-            if (lastTimestamp && now - lastTimestamp > 1) {
-              addNullData(now)
-            }
-            flowData.value.plotTime!.push(now - flowData.value.startTime!)
-            flowData.value.timestamp!.push(now)
-          }
-          
-          // 存储数据
-          flowData.value.rawDataKeys!.forEach(key => {
-            if (Array.isArray(flowData.value[key])) {
-              (flowData.value[key] as any[]).push(key in json ? json[key] : null)
-            }
-          })
-        } catch (error) {
-          // console.log(`json解析失败: ${error}`)
-        }
-      }
-    }
   }
-  
+  const parsed= parser==='csv' && csvKeys ? parseCsvRecordWithKeys(cleaned,csvKeys) : parseTextRecord(cleaned,parser,pattern)
+  if(parsed.valid && parsed.record) appendRecord(parsed.record,live)
+  else droppedLines.value++
+}
+
+function initRawData(data:string,parser:TextDataParser='json',regexPattern=DEFAULT_KEY_VALUE_REGEX) {
+  clearRawData()
+  flowData.value.isBatchData=true
+  const file=new TextLines(Number.MAX_SAFE_INTEGER)
+  const add=(line:string)=>consume(line,parser,regexPattern,false)
+  file.push(data,add)
+  file.finish(add)
+}
+
+function addRawData(data:string,parser:TextDataParser='json',regexPattern=DEFAULT_KEY_VALUE_REGEX) {
+  if (flowData.value.isBatchData || (streamParser && (streamParser!==parser || regexPattern!==streamRegex))) clearRawData()
+  if (!streamParser) enableWindow.value=true
+  streamParser=parser
+  streamRegex=regexPattern
+  const dropped=lines.dropped
+  lines.push(data,line=>consume(line,parser,regexPattern,true))
+  droppedLines.value+=lines.dropped-dropped
+  flowData.value.rawString=lines.pending
+  trimLiveRows()
+}
+
+function finishRawData(){
+  const parser=streamParser
+  if(!parser) return
+  lines.finish(line=>consume(line,parser,streamRegex,true))
+  flowData.value.rawString=''
+  trimLiveRows()
+  streamParser=undefined
+  headerPending=true
+  csvKeys=undefined
+}
+
+export function useFlow() {
   const saveData = () => {
     // 获取第一个数据字段的长度作为基准
     const firstField = Object.keys(flowData.value).find(key => 
@@ -292,6 +216,9 @@ export function useFlow() {
     enableWindow,
     toggleSlideWindow,
     addRawData,
+    finishRawData,
+    droppedLines,
+    evictedRows,
     initRawData,
     appendRecord,
     clearRawData,

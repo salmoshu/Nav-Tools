@@ -1,6 +1,8 @@
 // GNSS-Raw 全局单例状态（对齐 useMcapPlayer 的模块级单例模式）：
 // 持有解码 Worker、加载进度与列式数据集，所有 GNSS-Raw 面板共享。
 // 支持 RTCM 二进制流（单文件）与 RINEX 文本（obs/nav 多文件合并）。
+import { GnssFileDecode } from '@/core/gnssraw/GnssFileDecode'
+import { readBytes,type BinarySource } from '@/core/file/BinarySource'
 import { ref, shallowRef } from 'vue'
 import {
   classifyRinexFile,
@@ -47,9 +49,9 @@ const recentStore = new RecentInputFiles(new JsonStorage(localStorage))
 
 let worker: Worker | null = null
 let loadSeq = 0
-let settleDecode: (() => void) | undefined
-/** RTCM 源字节（导出 RINEX 用；RINEX 源不需要保留） */
-let sourceBytes: Uint8Array | null = null
+let decoding:GnssFileDecode|undefined
+let sourceFile:BinarySource|null=null
+let cancelConversion:(()=>void)|undefined
 
 // new Worker(new URL(...)) 必须保持直接嵌套：Vite 构建期只识别这种模式来打包 Worker，
 // 抽成函数会导致 Worker 未被编译（.ts 源码被当静态资源内联为 data URL），生产环境启动失败。
@@ -64,8 +66,10 @@ function ensureWorker(): Worker {
 function teardownWorker(): void {
   worker?.terminate()
   worker = null
-  settleDecode?.()
-  settleDecode = undefined
+  decoding?.cancel()
+  decoding=undefined
+  cancelConversion?.()
+  cancelConversion=undefined
 }
 
 async function startLoad(loadKind: GnssRawKind, items: LoadedRtcmBytes[]): Promise<boolean> {
@@ -78,7 +82,7 @@ async function startLoad(loadKind: GnssRawKind, items: LoadedRtcmBytes[]): Promi
     loadKind === 'rnx'
       ? items.flatMap((item) => {
           if (!item.path) return []
-          const type = classifyRinexFile(item.name, item.bytes)
+          const type = classifyRinexFile(item.name, item.head)
           if (type === 'unknown') return []
           return [
             {
@@ -102,67 +106,63 @@ async function startLoad(loadKind: GnssRawKind, items: LoadedRtcmBytes[]): Promi
   progress.value = { done: 0, total: items.length }
   liveStats.value = null
   dataset.value = null
-  sourceBytes = loadKind === 'rtcm' ? items[0].bytes : null
+  sourceFile = loadKind === 'rtcm' ? items[0].source : null
   for (const item of items) {
     if (item.path) {
       recentStore.record({ path: item.path, name: item.name, sizeBytes: item.sizeBytes })
     }
   }
 
-  const w = ensureWorker()
-  const buffers = items.map(
-    (item) =>
-      item.bytes.buffer.slice(
-        item.bytes.byteOffset,
-        item.bytes.byteOffset + item.bytes.byteLength,
-      ) as ArrayBuffer,
-  )
-
-  await new Promise<void>((resolve) => {
-    settleDecode = resolve
-    w.onmessage = (event: MessageEvent) => {
-      if (seq !== loadSeq) return resolve()
-      const message = event.data
-      if (message?.type === 'progress') {
-        progress.value = { done: message.done as number, total: message.total as number }
-        liveStats.value = message.stats as GnssStreamStats
-        return
-      }
-      if (message?.type === 'done') {
-        dataset.value = message.dataset as GnssRawDataset
-        status.value = 'ready'
-        progress.value = null
-        return resolve()
-      }
-      if (message?.type === 'error') {
-        errorText.value = String(message.message ?? 'decode failed')
-        status.value = 'error'
-        progress.value = null
-        return resolve()
-      }
-    }
-    w.onerror = (event) => {
-      if (seq !== loadSeq) return resolve()
-      const detail = event.message?.trim()
-      const where = event.filename
-        ? ` (${event.filename.split('/').pop() ?? ''}:${event.lineno ?? 0})`
-        : ''
-      errorText.value = detail
-        ? `${detail}${where}`
-        : 'GNSS-Raw 解码 Worker 启动失败，请刷新页面或重启应用后重试'
-      status.value = 'error'
-      progress.value = null
-      resolve()
-    }
-    w.postMessage({ type: 'decode', kind: loadKind, buffers }, buffers)
+  const worker=ensureWorker()
+  const decoder=new GnssFileDecode(worker,(done,total,stats)=>{
+    if(seq!==loadSeq)return
+    progress.value={done,total}
+    if(stats)liveStats.value=stats
   })
-  if (seq !== loadSeq) return false
-  settleDecode = undefined
-  return (status.value as GnssRawStatus) === 'ready'
+  decoding=decoder
+  try{
+    const result=await decoder.decode(loadKind,items)
+    if(seq!==loadSeq)return false
+    dataset.value=result
+    status.value='ready'
+    return true
+  }catch(error){
+    if(seq!==loadSeq)return false
+    status.value='error'
+    errorText.value=error instanceof Error?error.message:String(error)
+    return false
+  }finally{
+    if(seq===loadSeq){
+      progress.value=null
+      decoding=undefined
+      teardownWorker()
+    }
+  }
+}
+
+async function loadInputs(files: Array<File|string>,forcedKind?:GnssRawKind){
+  if(!files.length)return false
+  const seq=++loadSeq
+  teardownWorker()
+  status.value='loading'
+  sourceFile=null
+  try{
+    const items:LoadedRtcmBytes[]=[]
+    for(const file of files){
+      items.push(await (typeof file==='string'?readRtcmFromPath(file):readRtcmFromFile(file)))
+      if(seq!==loadSeq)return false
+    }
+    return await loadItems(items,forcedKind)
+  }catch(error){
+    if(seq!==loadSeq)return false
+    status.value='error'
+    errorText.value=error instanceof Error?error.message:String(error)
+    return false
+  }
 }
 
 async function loadItems(items: LoadedRtcmBytes[], forcedKind?: GnssRawKind): Promise<boolean> {
-  const kinds = items.map((item) => forcedKind ?? detectGnssRawKind(item.name, item.bytes.subarray(0, 8192)))
+  const kinds = items.map((item) => forcedKind ?? detectGnssRawKind(item.name, item.head))
   const first = kinds[0]
   const fail = (text: string): boolean => {
     errorText.value = text
@@ -189,7 +189,7 @@ export function useGnssRaw() {
     progress.value = null
     liveStats.value = null
     dataset.value = null
-    sourceBytes = null
+    sourceFile = null
     const w = ensureWorker()
     w.onmessage = (event: MessageEvent) => {
       if (seq !== loadSeq) return
@@ -219,10 +219,7 @@ export function useGnssRaw() {
   }
   /** 浏览器 File 对象（拖拽 / input[type=file]）；RINEX 可多选（obs+nav）。 */
   async function loadFromFiles(files: File[], forcedKind?: GnssRawKind): Promise<boolean> {
-    const seq = loadSeq
-    const items = await Promise.all(files.map((file) => readRtcmFromFile(file)))
-    if (seq !== loadSeq) return false
-    return loadItems(items, forcedKind)
+    return loadInputs(files,forcedKind)
   }
 
   /** 单 File 兼容入口。 */
@@ -232,17 +229,7 @@ export function useGnssRaw() {
 
   /** 本地路径（Electron 对话框 / 最近文件）；RINEX 可多个（obs+nav）。 */
   async function loadFromPaths(paths: string[], forcedKind?: GnssRawKind): Promise<boolean> {
-    const seq = loadSeq
-    try {
-      const items = await Promise.all(paths.map((path) => readRtcmFromPath(path)))
-      if (seq !== loadSeq) return false
-      return await loadItems(items, forcedKind)
-    } catch (error) {
-      if (seq !== loadSeq) return false
-      errorText.value = error instanceof Error ? error.message : String(error)
-      status.value = 'error'
-      return false
-    }
+    return loadInputs(paths,forcedKind)
   }
 
   /** 单路径兼容入口。 */
@@ -255,19 +242,24 @@ export function useGnssRaw() {
    * 一次性 Worker 内执行，不占用解码 Worker。
    */
   async function convertToRnx(): Promise<RnxOutputFile[]> {
-    if (kind.value !== 'rtcm' || !sourceBytes) {
+    if (kind.value !== 'rtcm' || !sourceFile || status.value!=='ready') {
       throw new Error('仅 RTCM 数据源可导出 RINEX')
     }
     const base = (fileInfo.value?.name ?? 'output').replace(/\.[^.]*$/, '') || 'output'
-    const buffer = sourceBytes.buffer.slice(
-      sourceBytes.byteOffset,
-      sourceBytes.byteOffset + sourceBytes.byteLength,
-    ) as ArrayBuffer
+    if(cancelConversion)throw new Error('正在转换 RINEX')
+    const seq=loadSeq
+    const source=sourceFile
+    let cancelled=false
+    let rejectWorker:((error:Error)=>void)|undefined
+    const cancel=()=>{cancelled=true;rejectWorker?.(new Error('转换已取消'))}
+    cancelConversion=cancel
     const convertWorker = new Worker(new URL('../core/gnssraw/rtcm.worker.ts', import.meta.url), {
       type: 'module',
     })
     try {
+      const buffer=(await readBytes(source,0,source.size,()=>!cancelled && loadSeq===seq)).buffer
       return await new Promise<RnxOutputFile[]>((resolve, reject) => {
+        rejectWorker=reject
         convertWorker.onmessage = (event: MessageEvent) => {
           const message = event.data
           if (message?.type === 'converted') resolve(message.files as RnxOutputFile[])
@@ -283,6 +275,7 @@ export function useGnssRaw() {
         convertWorker.postMessage({ type: 'convert', buffers: [buffer], base }, [buffer])
       })
     } finally {
+      if(cancelConversion===cancel)cancelConversion=undefined
       convertWorker.terminate()
     }
   }
@@ -297,7 +290,7 @@ export function useGnssRaw() {
     progress.value = null
     liveStats.value = null
     dataset.value = null
-    sourceBytes = null
+    sourceFile = null
   }
 
   function recentFiles() {

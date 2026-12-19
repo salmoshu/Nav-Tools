@@ -576,7 +576,9 @@ test('keeps the current track as main and loads only a reference for Main minus 
   const card = page.getByRole('region', { name: 'Position status' })
   const statsSelect = card.getByTestId('comparison-stats-select')
   await expect(statsSelect).toContainText('Main − Ref')
-  await expect(card.locator('.status-card-metrics')).toContainText('U 1.0000 m')
+  // POS gives ellipsoid height 60 m. GGA provides 61 m MSL plus 46.9 m separation.
+  await expect(card.locator('.status-card-metrics')).toContainText('U -47.900 m')
+  await expect(card.locator('.status-card-metrics')).toContainText('U 47.900 m')
   const plotBounds = (await canvas.boundingBox())!
   const sliderBounds = (await header.locator('.point-size-control').boundingBox())!
   const toolbarBounds = (await toolbar.boundingBox())!

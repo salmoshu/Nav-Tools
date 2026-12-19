@@ -397,6 +397,8 @@
     <div class="console-footer">
       <span>{{ t('common.rawMessages.totalMessages', { count: totalCount }) }}</span>
       <span>&nbsp;|&nbsp;{{ t('common.rawMessages.validCount', { count: validMsgCount }) }}</span>
+      <span v-if="historyTruncated">&nbsp;|&nbsp;{{ t('common.rawMessages.historyTruncated') }}</span>
+      <span v-if="errorSummary">&nbsp;|&nbsp;{{ errorSummary }}</span>
       <span v-if="messageRate > 0">&nbsp;|&nbsp;{{ messageRate }} {{ t('common.rawMessages.perSecond') }}</span>
       <span v-if="isPaused">&nbsp;|&nbsp;{{ t('common.rawMessages.paused') }}</span>
     </div>
@@ -406,6 +408,7 @@
 
 <script setup lang="ts">
 import { ref, shallowRef, computed, inject, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { useNmea } from '@/composables/gnss/useNmea'
 import { gnssSolverSessionKey } from '@/composables/useGnssSolverSession'
 import { 
   Filter, 
@@ -459,6 +462,8 @@ const solverSession = inject(gnssSolverSessionKey, null)
 const {
   messages,
   validMsgCount,
+  historyTruncated,
+  skippedLines,
   dataFormat,
   regexPattern,
   csvSchema,
@@ -484,6 +489,14 @@ const {
 // 获取设备连接状态
 const { deviceConnected, activeDataParser, globalDevice } = useDevice()
 const { showMessageDividers, messageViewMode, setMessageViewMode } = useMessageSettings()
+const {parseErrors} = useNmea()
+const errorSummary = computed(()=>{
+  const errors=!solverSession && dataFormat.value==='nmea' ? parseErrors.value : null
+  const checksum=errors?.checksum??0
+  const malformed=errors?.malformed??0
+  const dropped=(errors?.dropped??0)+skippedLines.value
+  return checksum+malformed+dropped ? t('common.rawMessages.inputErrors',{checksum,malformed,dropped}) : ''
+})
 const solverLog = computed(() => solverSession?.channel.value === 'log')
 const recognizedFormat = computed<InspectableMessageFormat | 'none'>(() => {
   if (solverLog.value) return 'none'

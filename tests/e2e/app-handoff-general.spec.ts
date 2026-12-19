@@ -90,13 +90,8 @@ async function installDesktop(
     const api: Record<string, (...args: unknown[]) => unknown> = {
       getAppVersion: async () => 'test',
       getWindowState: async () => ({ maximized: false, alwaysOnTop: false }),
-      gnssRawReadFile: async (path: unknown) => ({
-        data: Array.from(
-          new TextEncoder().encode(
-            String(path).endsWith('.nav') ? (options.rinexNav ?? '') : (options.rinexObs ?? ''),
-          ),
-        ),
-      }),
+      binaryFileInfo:async (path:string)=>({size:new TextEncoder().encode(path.endsWith('.nav')?options.rinexNav:options.rinexObs).length,lastModified:1}),
+      binaryFileRead:async (path:string,offset:number,length:number)=>new TextEncoder().encode(path.endsWith('.nav')?options.rinexNav:options.rinexObs).slice(offset,offset+length).buffer,
       appHandoffRegisterArtifact: async (artifact: unknown) => {
         Reflect.set(window, '__registeredArtifact', artifact)
         return artifact

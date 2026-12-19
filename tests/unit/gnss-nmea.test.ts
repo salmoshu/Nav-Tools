@@ -167,12 +167,12 @@ describe('NMEA GNSS status extraction', () => {
     expect(statusEpochHistory.value.duration).toBe(100)
 
     applyStatusEpoch(0)
-    expect(store.status.utcTime).toBe('2094/03/23 12:35:19.300')
+    expect(store.status.utcTime).toBe('1994/03/23 12:35:19.300')
     expect(store.status.velocity).toBe((10 * 1.852).toFixed(2))
     expect(store.status.satsUsed).toBe('8')
 
     applyStatusEpoch(1)
-    expect(store.status.utcTime).toBe('2094/03/23 12:35:19.400')
+    expect(store.status.utcTime).toBe('1994/03/23 12:35:19.400')
     expect(store.status.velocity).toBe((20 * 1.852).toFixed(2))
     expect(store.status.satsUsed).toBe('9')
 

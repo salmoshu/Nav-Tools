@@ -95,9 +95,9 @@ interface Window {
     downloadUpdate: () => Promise<void>
     quitAndInstall: () => Promise<void>
     setUpdaterPrefs: (prefs: import('./core/update/UpdaterService').UpdaterPrefs) => void
-    lidarMcapReadFile: (path: string) => Promise<{ data: ArrayBuffer; size: number }>
+    binaryFileInfo: (path:string)=>Promise<{size:number;lastModified:number}>
+    binaryFileRead: (path:string,offset:number,length:number,lastModified:number)=>Promise<ArrayBuffer>
     lidarMcapListFamily: (path: string) => Promise<string[]>
-    gnssRawReadFile: (path: string) => Promise<{ data: ArrayBuffer; size: number }>
     gnssSppFileInfo: (path: string) => Promise<{ size: number; lastModified: number; tag?: ArrayBuffer }>
     gnssSppFileRead: (path: string, offset: number, length: number) => Promise<ArrayBuffer>
     dataFormatReadHead: (path: string) => Promise<ArrayBuffer>
@@ -136,5 +136,5 @@ interface Window {
       request: import('./core/handoff/AppHandoff').AppHandoffRinexWriteRequest,
     ) => Promise<import('./core/handoff/AppHandoff').AppHandoffArtifact>
   }
-  ipcRenderer: import('electron').IpcRenderer
+  ipcRenderer: import('./core/platform/RendererChannels').RendererBridge
 }

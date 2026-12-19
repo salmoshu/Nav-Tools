@@ -1,3 +1,4 @@
+import { readBytes,openBinarySource } from '../file/BinarySource'
 import { RtcmSppSession, type SppBatch, type SppObservations } from './RtcmSppSession'
 
 interface BinarySource {
@@ -103,9 +104,7 @@ export async function solveRtcmSppFile(
       await scanOrSolve(session, false)
     }
     for (const navigation of input.navigation ?? []) {
-      const bytes = typeof navigation === 'string'
-        ? (await window.electronAPI.gnssRawReadFile(navigation)).data
-        : await navigation.arrayBuffer()
+      const bytes=(await readBytes(await openBinarySource(navigation))).buffer
       await session.request({ type: 'navigation', bytes })
     }
     await session.request({ type: 'replay' })

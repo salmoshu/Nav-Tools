@@ -21,6 +21,7 @@ export default {
   qualityFix: 'Fixed',
   qualityFloat: 'Float',
   qualityPpp: 'PPP',
+  qualityDr: 'Dead reckoning',
   qualityUnknown: 'Unknown',
 
   // useNmea.ts — signal / fix status labels

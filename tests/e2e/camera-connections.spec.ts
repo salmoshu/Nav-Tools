@@ -94,8 +94,7 @@ async function openCameraConnections(
               await accessReady
               return { host: '192.168.3.14', port: 22, username: 'root', hasPassword }
             }
-            if (channel === 'camera-calibration-password')
-              return hasPassword ? 'saved-camera-test' : ''
+            if (channel === 'camera-calibration-password') throw new Error('Saved secrets must stay in the main process')
             if (channel === 'camera-calibration-snapshot') {
               return observing ? streaming : { observing: false, ssh: null }
             }
@@ -143,7 +142,7 @@ async function openCameraConnections(
   await page.getByRole('tab', { name: '连接管理', exact: true }).click()
 }
 
-test('merges camera TCP cards and reveals or hides the saved SSH password', async ({ page }) => {
+test('merges camera TCP cards, reveals only typed passwords and clears them on host changes', async ({ page }) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openCameraConnections(page)
@@ -169,7 +168,9 @@ test('merges camera TCP cards and reveals or hides the saved SSH password', asyn
   )
   await expect(dialog.getByRole('textbox', { name: 'SSH 用户名', exact: true })).toHaveValue('root')
   const password = dialog.getByRole('textbox', { name: 'SSH 密码', exact: true })
-  await expect(password).toHaveValue('saved-camera-test')
+  await expect(password).toHaveValue('')
+  await expect(password).toHaveAttribute('placeholder', /已保存/)
+  await password.fill('typed-for-old-camera')
   await expect(password).toHaveAttribute('type', 'password')
   const reveal = dialog.getByRole('button', { name: '显示密码', exact: true })
   await expect(reveal).toHaveText('')
@@ -179,6 +180,9 @@ test('merges camera TCP cards and reveals or hides the saved SSH password', asyn
   await dialog.getByRole('button', { name: '隐藏密码', exact: true }).click()
   await expect(password).toHaveAttribute('type', 'password')
   await dialog.getByRole('textbox', { name: '相机地址', exact: true }).fill('192.168.3.20')
+  await expect(password).toHaveValue('')
+  await expect(password).not.toHaveAttribute('placeholder', /已保存/)
+  await password.fill('typed-for-new-camera')
   await dialog
     .getByRole('button', { name: '连接', exact: true })
     .evaluate((element) => element.click())
@@ -208,7 +212,7 @@ test('SSH card shows connecting and a persistent failure, then allows retry', as
   await expect(card.getByRole('alert')).toHaveCount(0)
 })
 
-test('loads the saved password when SSH configuration is opened before access metadata arrives', async ({
+test('indicates a saved credential without returning it when the dialog opens before metadata arrives', async ({
   page,
 }) => {
   await openCameraConnections(page, true, true)
@@ -217,9 +221,9 @@ test('loads the saved password when SSH configuration is opened before access me
   const dialog = page.getByRole('dialog', { name: 'SSH 设备访问', exact: true })
   await expect(dialog).toBeVisible()
   await page.evaluate(() => Reflect.get(window, '__sshAccessResolve')())
-  await expect(dialog.getByRole('textbox', { name: 'SSH 密码', exact: true })).toHaveValue(
-    'saved-camera-test',
-  )
+  const password=dialog.getByRole('textbox',{name:'SSH 密码',exact:true})
+  await expect(password).toHaveAttribute('placeholder',/已保存/)
+  await expect(password).toHaveValue('')
 })
 
 test('SSH Connect opens configuration when the saved password is missing', async ({ page }) => {

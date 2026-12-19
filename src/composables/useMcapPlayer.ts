@@ -192,7 +192,7 @@ export function useMcapPlayer() {
     errorText.value = ''
     try {
       const doc = await McapDocument.load(
-        parts.length === 1 ? parts[0].bytes : parts.map((part) => part.bytes),
+        parts.map(part=>part.source),()=>generation===loadGeneration,
       )
       if (generation !== loadGeneration) return false
       docRef.value = doc
@@ -242,7 +242,7 @@ export function useMcapPlayer() {
 
   async function loadFromFiles(files: File[]): Promise<boolean> {
     if (status.value === 'loading') return false
-    const generation = loadGeneration
+    const generation = ++loadGeneration
     const seen = new Set<string>()
     const unique = files.filter((file) => {
       const key = `${file.name}:${file.size}`
@@ -270,7 +270,7 @@ export function useMcapPlayer() {
 
   async function loadFromPaths(paths: string[]): Promise<boolean> {
     if (status.value === 'loading') return false
-    const generation = loadGeneration
+    const generation = ++loadGeneration
     const unique = [...new Set(paths)]
     if (unique.length === 0) return false
     try {

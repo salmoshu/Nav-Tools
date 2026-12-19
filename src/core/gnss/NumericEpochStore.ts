@@ -123,6 +123,10 @@ export class NumericEpochStore {
   private readonly fieldIndices = new Map<string, number>()
   private readonly chunks: EpochChunk[] = []
   private _length = 0
+  private _generation = 0
+
+  /** Detect clear and refill even when both occur in one reactive batch. */
+  public get generation(): number { return this._generation }
   private minimumInterval = Infinity
 
   public constructor(fields: readonly string[], options: NumericEpochStoreOptions = {}) {
@@ -273,6 +277,7 @@ export class NumericEpochStore {
   }
 
   public clear(): void {
+    this._generation++
     this.chunks.length = 0
     this._length = 0
     this.minimumInterval = Infinity

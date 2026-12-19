@@ -361,6 +361,7 @@ export default {
     quality4: 'DGPS',
     quality5: 'Single',
     quality6: 'PPP',
+    quality7: 'Dead reckoning',
     qualityOther: 'No solution',
   },
 }

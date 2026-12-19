@@ -12,6 +12,7 @@ export interface RtcmWorkerRequest {
   type: 'decode' | 'convert' | 'stream-start' | 'stream-push' | 'stream-stop'
   /** 数据种类（decode 必填） */
   kind?: GnssRawKind
+  file?:boolean
   /** 文件字节（转移所有权）；RINEX 支持多文件（obs+nav 合并） */
   buffers: ArrayBuffer[]
   /** convert：输出文件基名 */
@@ -48,9 +49,16 @@ async function processMessage(message: RtcmWorkerRequest): Promise<void> {
   if (message.type === 'stream-push' || message.type === 'stream-stop') {
     if (!streamDecoder || !streamBuilder) return
     if (message.type === 'stream-push') {
-      streamBuilder.push(streamDecoder.push(new Uint8Array(message.buffers[0])) as unknown as GnssEvent[])
+      const bytes=new Uint8Array(message.buffers[0])
+      for(let offset=0;offset<bytes.length;offset+=CHUNK_BYTES)
+        streamBuilder.push(streamDecoder.push(bytes.subarray(offset,offset+CHUNK_BYTES)) as unknown as GnssEvent[])
+      if(message.file){
+        self.postMessage({type:'block-done',stats:streamDecoder.stats()})
+        return
+      }
     } else {
       streamBuilder.push(streamDecoder.flush() as unknown as GnssEvent[])
+      if(message.file && !streamDecoder.stats().framesOk)throw new Error('未找到通过 CRC 校验的 RTCM3 帧')
     }
     if (message.type === 'stream-stop' || Date.now() - lastStreamUpdate >= 1000) {
       lastStreamUpdate = Date.now()

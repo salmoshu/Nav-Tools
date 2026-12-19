@@ -252,6 +252,7 @@ const primaryVisible = computed(() => props.primaryVisible && referenceOnlySourc
 // a computed that only reads sourceStore.value.length would not be invalidated
 // when an in-place append keeps the computed store reference unchanged.
 const sourceLength = computed(() => {
+  void props.sourceRevision
   void primarySourceLength.value
   return sourceStore.value.length
 })

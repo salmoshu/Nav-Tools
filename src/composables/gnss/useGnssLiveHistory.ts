@@ -1,5 +1,6 @@
+import { RetainedText } from '@/core/data/RetainedText'
+import { nmeaClockMs, MS_PER_DAY } from '@/core/gnss/NmeaFix'
 import { NumericEpochStore } from '@/core/gnss/NumericEpochStore'
-import { recordingClockDifference } from '@/core/gnss/EpochSelection'
 import { RtkSolutionParser } from '@/core/gnsslib/RtkSolution'
 import { validateNmeaChecksum } from '@/core/data/NmeaStreamParser'
 import type { ConsoleState } from '@/composables/flow/useConsole'
@@ -13,10 +14,12 @@ interface LiveHistoryOptions {
   messages: ConsoleState
   timeline: FileTimeline
   generation(): number
+  maxTextLength?:number
+  maxMessageRows?:number
   yieldToUi?: () => Promise<void>
 }
 
-/** Keep incoming text compact while live; build the full message index only after stopping. */
+/** Keep full numeric histories and a bounded tail of complete text messages. */
 export function createGnssLiveHistory(options: LiveHistoryOptions) {
   const { data, messages, timeline } = options
   const yieldToUi =
@@ -27,15 +30,11 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
   let generation = -1
   let receiving = false
   let revision = 0
-  let chunks: string[] = []
-  let tail = ''
-  let length = 0
+  const retained=new RetainedText(options.maxTextLength,options.maxMessageRows)
   let stopping: Promise<boolean> | undefined
 
   function resetText(): void {
-    chunks = []
-    tail = ''
-    length = 0
+    retained.clear()
   }
 
   function observeClear(): void {
@@ -83,18 +82,9 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
   function append(text: string): void {
     if (!receiving || !captureTextMessages || !text) return
     observeClear()
-    length += text.length
-    if (tail.length + text.length <= 64 * 1024) {
-      tail += text
-    } else {
-      if (tail) chunks.push(tail)
-      tail = ''
-      let offset = 0
-      for (; offset + 64 * 1024 <= text.length; offset += 64 * 1024) {
-        chunks.push(text.slice(offset, offset + 64 * 1024))
-      }
-      tail = text.slice(offset)
-    }
+    const history=data.statusEpochHistory.value
+    retained.append(text,history.length ? history.getTimestamp(history.length-1) : 0)
+    if(retained.truncated) messages.historyTruncated.value=true
   }
 
   function stop(): Promise<boolean> {
@@ -108,11 +98,9 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
     if (parser === 'rtklib-pos') data.processRtkLibPosData('\n')
     else data.processRawData('\n')
     data.attitude.setLive(false)
-    if (!data.statusEpochHistory.value.length || (captureTextMessages && !length))
-      return Promise.resolve(false)
+    if (!data.statusEpochHistory.value.length) return Promise.resolve(false)
 
-    const source = [...chunks, tail]
-    const total = length
+    const {chunks:source,length:total,headers,truncated,anchor}=retained.snapshot()
     const valid = () => token === revision && runGeneration === options.generation()
     const indexMessages = async (): Promise<boolean> => {
       timeline.beginIndexing()
@@ -120,26 +108,22 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
       messages.beginFileReplayMessages()
       const clock = new NumericEpochStore(['ROW'])
       const positionParser = new RtkSolutionParser()
+      for(const header of headers) positionParser.addLine(header)
+      messages.historyTruncated.value=truncated
       const startTimestamp = data.statusEpochHistory.value.getTimestamp(0)
-      let lastElapsed = 0
+      let lastElapsed = truncated ? Math.max(0,anchor-startTimestamp):0
       messages.setFileReplayElapsedResolver((line) => {
         const nmea = line.match(/^\s*\$..(?:GGA|RMC|GST|ZDA),(\d{6}(?:\.\d+)?),/)
         const position = nmea ? null : positionParser.addLine(line) ?? positionParser.lastGap
         const clockText = nmea?.[1]
-        const validClock =
-          clockText !== undefined &&
-          Number(clockText.slice(0, 2)) < 24 &&
-          Number(clockText.slice(2, 4)) < 60 &&
-          Number(clockText.slice(4)) < 60 &&
-          validateNmeaChecksum(line.trim())
+        const validClock = nmeaClockMs(clockText)!==null && validateNmeaChecksum(line.trim())
         const time = validClock ? clockText : position?.time
         if (time) {
           const index = clock.append(time, { ROW: 0 }, { replaceLast: true })
-          lastElapsed = Math.max(
-            lastElapsed,
-            recordingClockDifference(clock.getTimestamp(0), startTimestamp) +
-              clock.getElapsedTime(index),
-          )
+          const first=clock.getTimestamp(0)
+          const near=anchor||startTimestamp
+          const dateOffset = first < MS_PER_DAY ? Math.round((near-first)/MS_PER_DAY)*MS_PER_DAY : 0
+          lastElapsed = Math.max(lastElapsed,first+dateOffset-startTimestamp+clock.getElapsedTime(index))
         }
         return lastElapsed
       })

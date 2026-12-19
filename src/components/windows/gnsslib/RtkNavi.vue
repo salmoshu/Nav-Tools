@@ -496,7 +496,7 @@ const currentOutputPath = computed(
 const statusText = computed(() => t(`gnssLib.rtknavi.${store.status.value.state}`))
 const qualityText = computed(() => {
   const quality = store.latestSolution.value?.quality
-  return quality !== undefined && quality >= 1 && quality <= 6
+  return quality !== undefined && quality >= 1 && quality <= 7
     ? t(`gnssLib.rtknavi.quality${quality}`)
     : t('gnssLib.rtknavi.qualityOther')
 })

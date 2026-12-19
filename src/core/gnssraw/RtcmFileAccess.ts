@@ -1,5 +1,6 @@
 // RTCM 二进制流文件获取与识别：Electron 走主进程 IPC，Web 降级 File API。
 // 扩展名之外提供内容嗅探——实际采样（如 RTCM_test）可能没有扩展名。
+import {openBinarySource,readBytes,type BinarySource} from '../file/BinarySource'
 import { classifyRinexFile as classifyRinexFileContent } from './RinexFileAccess'
 import type { GnssRawKind } from './types'
 
@@ -11,7 +12,8 @@ export interface LoadedRtcmBytes {
   name: string
   path?: string
   sizeBytes: number
-  bytes: Uint8Array
+  head: Uint8Array
+  source:BinarySource
 }
 
 /** 常见 RTCM 扩展名（不含无扩展名采样，交给内容嗅探） */
@@ -129,20 +131,20 @@ export function sniffRtcm(bytes: Uint8Array, probeBytes = 8192, minFrames = 2): 
 
 /** 从本地路径读取（仅 Electron）。 */
 export async function readRtcmFromPath(path: string): Promise<LoadedRtcmBytes> {
-  const result = await window.electronAPI.gnssRawReadFile(path)
-  const bytes = new Uint8Array(result.data)
-  return { name: rtcmBasename(path), path, sizeBytes: bytes.byteLength, bytes }
+  const source=await openBinarySource(path)
+  const head=await readBytes(source,0,Math.min(8192,source.size))
+  return {name:rtcmBasename(path),path,sizeBytes:source.size,source,head}
 }
 
 /** 浏览器 File 对象（拖拽 / input[type=file] / Web 构建共用）。 */
 export async function readRtcmFromFile(file: File): Promise<LoadedRtcmBytes> {
-  const buffer = await file.arrayBuffer()
-  const bytes = new Uint8Array(buffer)
+  const source=await openBinarySource(file)
+  const head=await readBytes(source,0,Math.min(8192,source.size))
   const path =
     typeof window !== 'undefined' && window.electronAPI?.getPathForFile
       ? window.electronAPI.getPathForFile(file)
       : undefined
-  return { name: file.name, path: path || undefined, sizeBytes: bytes.byteLength, bytes }
+  return {name:file.name,path:path||undefined,sizeBytes:source.size,source,head}
 }
 
 export function rtcmBasename(path: string): string {

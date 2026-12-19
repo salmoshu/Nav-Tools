@@ -49,9 +49,9 @@ describe('LiDAR 面板注册', () => {
 
   it('preload 暴露 lidar IPC 方法', () => {
     const preload = read('electron/preload/index.ts')
-    expect(preload).toContain(
-      "lidarMcapReadFile: (path: string) => ipcRenderer.invoke('lidar-mcap-read-file', path)",
-    )
+    expect(preload).toContain("'binary-file-info'")
+    expect(preload).toContain("'binary-file-read'")
+    expect(preload).not.toContain("'lidar-mcap-read-file'")
     const main = read('electron/main/index.ts')
     expect(main).toContain('registerLidarIpc()')
   })

@@ -1,17 +1,32 @@
-// MCAP 文件索引与解码：把整个文件读入内存后建立“话题 → 按时间排序的消息”索引。
+// MCAP 索引按需读取文件区间，无索引的分片按块扫描。
 // 设计对齐 E-Wagon-Lidar 的录制形态（ros2 profile / cdr / ros2msg schema、
 // 单调时钟 ns 时间戳、单分片 ≤10MiB）；schema 一律从文件内读取，不硬编码。
 // 支持多分片会话（板端 part_N.mcap 轮转产物一次传入、按 logTime 归并）与
 // 截断/无索引文件的流式回退（崩溃掉电的残缺分片尽量挽回）。
+import {readBytes, BLOCK_BYTES, type BinarySource} from '../file/BinarySource'
 import { MCAP_MAGIC, McapIndexedReader, McapStreamReader, hasMcapPrefix } from '@mcap/core'
 import { parse } from '@foxglove/rosmsg'
 import type { MessageDefinition } from '@foxglove/message-definition'
 import { MessageReader } from '@foxglove/rosmsg2-serialization'
 import type { CurrentMessage, McapFileMeta, McapTopicInfo } from './types'
 
-/** 内存 IReadable 适配器：整个文件已在 Uint8Array 里。 */
+type McapInput=Uint8Array|ArrayBuffer|BinarySource
+interface Part {
+  byteLength:number
+  size():Promise<bigint>
+  read(offset:bigint,size:bigint):Promise<Uint8Array>
+}
+
+function partReader(input:McapInput,valid:()=>boolean):Part{
+  if(ArrayBuffer.isView(input))return new BufferReadable(new Uint8Array(input.buffer,input.byteOffset,input.byteLength))
+  if(!('read' in input))return new BufferReadable(new Uint8Array(input))
+  return {byteLength:input.size,async size(){return BigInt(input.size)},
+    read:(offset,size)=>readBytes(input,Number(offset),Number(size),valid)}
+}
+
 class BufferReadable {
   public constructor(private readonly bytes: Uint8Array) {}
+  get byteLength(){return this.bytes.byteLength}
   public async size(): Promise<bigint> {
     return BigInt(this.bytes.byteLength)
   }
@@ -85,36 +100,39 @@ export class McapDocument {
    * 其余问题进 problems。
    */
   public static async load(
-    data: Uint8Array | ArrayBuffer | readonly (Uint8Array | ArrayBuffer)[],
+    data: McapInput | readonly McapInput[], valid:()=>boolean=()=>true,
   ): Promise<McapDocument> {
     const inputs = Array.isArray(data) ? data : [data]
     if (inputs.length === 0) throw new Error('MCAP 加载失败: 未提供任何文件字节')
-    const parts = inputs.map((input) => (input instanceof Uint8Array ? input : new Uint8Array(input)))
+    const parts = inputs.map((input) => partReader(input,valid))
     const doc = new McapDocument(parts.reduce((sum, part) => sum + part.byteLength, 0))
     const multi = parts.length > 1
     for (let index = 0; index < parts.length; index++) {
+      if(!valid())throw new Error('读取已取消')
       await doc.loadPart(parts[index], multi ? `part_${index}` : '', multi ? index : undefined)
+      if(doc.totalMessages>=MAX_MESSAGES_TOTAL)break
     }
     doc.finalize()
     return doc
   }
 
   /** 加载单个分片：优先索引读取；失败（截断/缺索引）回退流式扫描。 */
-  private async loadPart(bytes: Uint8Array, label: string, partIndex: number | undefined): Promise<void> {
+  private async loadPart(part: Part, label: string, partIndex: number | undefined): Promise<void> {
+    const bytes = await part.read(0n,BigInt(Math.min(MCAP_MAGIC.length,part.byteLength)))
     const magicOk =
       bytes.byteLength >= MCAP_MAGIC.length &&
       hasMcapPrefix(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength))
     if (!magicOk) {
       throw new Error(`${label ? `[${label}] ` : ''}不是有效的 MCAP 文件（缺少 magic 头），无法解析`)
     }
+    let indexed:McapIndexedReader
     try {
-      const indexed = await McapIndexedReader.Initialize({ readable: new BufferReadable(bytes) })
-      await this.ingestIndexed(indexed, label, partIndex)
+      indexed = await McapIndexedReader.Initialize({readable:part})
+    }catch{
+      await this.ingestStream(part,label,partIndex)
       return
-    } catch {
-      // 缺 footer/索引（板端崩溃掉电的残缺分片）：落入流式扫描尽量挽回
     }
-    this.ingestStream(bytes, label, partIndex)
+    await this.ingestIndexed(indexed,label,partIndex)
   }
 
   /** 索引路径：schema 文本 → 消息定义 → 每通道一个 MessageReader，再顺序读全部消息。 */
@@ -180,16 +198,18 @@ export class McapDocument {
   }
 
   /** 流式回退：逐条扫描记录，能读多少算多少；结束时按是否读到 footer 判断完整性。 */
-  private ingestStream(bytes: Uint8Array, label: string, partIndex: number | undefined): void {
+  private async ingestStream(part:Part, label: string, partIndex: number | undefined): Promise<void> {
     const schemasById = new Map<number, { name: string; encoding: string; data: Uint8Array }>()
     const definitionsBySchemaId = new Map<number, MessageDefinition[]>()
     const channelStorage = new Map<number, ChannelStorage>()
     const reader = new McapStreamReader()
-    reader.append(bytes)
     const before = this.totalMessages
     let error: unknown
     let failed = false
     try {
+      for(let offset=0;offset<part.byteLength;offset+=BLOCK_BYTES){
+        const bytes=await part.read(BigInt(offset),BigInt(Math.min(BLOCK_BYTES,part.byteLength-offset)))
+        reader.append(bytes)
       for (let record; (record = reader.nextRecord()); ) {
         switch (record.type) {
           case 'Header':
@@ -230,6 +250,7 @@ export class McapDocument {
             this.metadataList.push(this.metadataEntry(record.name, record.metadata, partIndex))
             break
         }
+      }
       }
     } catch (streamError) {
       failed = true

@@ -1455,7 +1455,7 @@ onUnmounted(() => {
 
 // 监听flowData变化，更新图表
 watch(
-  () => plotData.value.plotTime,
+  [() => plotData.value.plotTime, () => plotData.value.plotTime?.length],
   () => {
     if (plotData.value.plotTime) {
       updateChart()

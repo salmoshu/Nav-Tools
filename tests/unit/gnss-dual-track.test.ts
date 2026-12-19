@@ -53,7 +53,7 @@ describe('dual-track file parsing', () => {
     expect(parsed?.points).toHaveLength(2)
     expect(parsed?.points[0]).toMatchObject({
       timeMs: Date.UTC(2024, 3, 26, 3, 0, 0),
-      height: 60.5,
+      height: 107.4,
       quality: 4,
       speedKmh: 0,
     })

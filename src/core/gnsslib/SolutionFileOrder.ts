@@ -1,20 +1,13 @@
+import { nmeaClockMs, nmeaDateMs } from '../gnss/NmeaFix'
 import { MovingBaseParser } from './MovingBase'
 import { validateNmeaChecksum } from '../data/NmeaStreamParser'
 
 function rmcTimestamp(line: string): number | undefined {
   if (!/^\$..RMC,/.test(line) || !validateNmeaChecksum(line)) return
   const [, clock, , , , , , , , date] = line.split(',')
-  if (!/^\d{6}(?:\.\d+)?$/.test(clock) || !/^\d{6}$/.test(date)) return
-  const year = Number(date.slice(4))
-  return Date.UTC(
-    year + (year >= 80 ? 1900 : 2000),
-    Number(date.slice(2, 4)) - 1,
-    Number(date.slice(0, 2)),
-    Number(clock.slice(0, 2)),
-    Number(clock.slice(2, 4)),
-    0,
-    Math.round(Number(clock.slice(4)) * 1000),
-  )
+  const dayMs = nmeaDateMs(date)
+  const timeMs = nmeaClockMs(clock)
+  if (dayMs !== null && timeMs !== null) return dayMs + timeMs
 }
 
 /**

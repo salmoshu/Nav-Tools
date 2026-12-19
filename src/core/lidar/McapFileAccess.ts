@@ -2,18 +2,18 @@
 // Web 构建下降级为浏览器 File API。两种平台的返回结构一致。
 // 板上录像按 part_N.mcap 轮转（≤10MiB/片），因此所有入口都支持一次带回多分片。
 
+import {openBinarySource,type BinarySource} from '../file/BinarySource'
 export interface LoadedMcapBytes {
   name: string
   path?: string
   sizeBytes: number
-  bytes: Uint8Array
+  source: BinarySource
 }
 
 /** 从本地路径读取（仅 Electron）。 */
 export async function readMcapFromPath(path: string): Promise<LoadedMcapBytes> {
-  const result = await window.electronAPI.lidarMcapReadFile(path)
-  const bytes = new Uint8Array(result.data)
-  return { name: mcapBasename(path), path, sizeBytes: bytes.byteLength, bytes }
+  const source=await openBinarySource(path)
+  return {name:mcapBasename(path),path,sizeBytes:source.size,source}
 }
 
 /** 从多个本地路径读取（仅 Electron），按分片数值序返回。 */
@@ -27,13 +27,12 @@ export async function readMcapFromPaths(paths: string[]): Promise<LoadedMcapByte
 
 /** 浏览器 File 对象（拖拽 / input[type=file] / Web 构建共用）。 */
 export async function readMcapFromFile(file: File): Promise<LoadedMcapBytes> {
-  const buffer = await file.arrayBuffer()
-  const bytes = new Uint8Array(buffer)
+  const source=await openBinarySource(file)
   const path =
     typeof window !== 'undefined' && window.electronAPI?.getPathForFile
       ? window.electronAPI.getPathForFile(file)
       : undefined
-  return { name: file.name, path: path || undefined, sizeBytes: bytes.byteLength, bytes }
+  return {name:file.name,path:path||undefined,sizeBytes:source.size,source}
 }
 
 /**

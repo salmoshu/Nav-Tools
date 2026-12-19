@@ -258,6 +258,8 @@ export default {
       truncated: '消息不完整，只显示可读出的字段。',
       unframed: '这些字节未组成完整的 RTCM3 帧。',
     },
+    inputErrors:'校验失败 {checksum} · 格式错误 {malformed} · 丢弃 {dropped}',
+    historyTruncated:'仅保留近期消息，完整数据请开启原始录制',
     parserBadgeTitle: '数据解析方式请在数据接入中配置',
     filterOn: '启用过滤',
     filterOff: '取消过滤',

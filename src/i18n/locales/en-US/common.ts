@@ -262,6 +262,8 @@ export default {
       truncated: 'Incomplete payload. Only fields that could be read are shown.',
       unframed: 'These bytes do not form a complete RTCM3 frame.',
     },
+    inputErrors:'Checksum errors {checksum} · Malformed {malformed} · Dropped {dropped}',
+    historyTruncated:'Showing recent messages only. Enable raw recording for a complete log.',
     parserBadgeTitle: 'Configure the data parsing method in Data Source',
     filterOn: 'Enable filter',
     filterOff: 'Disable filter',

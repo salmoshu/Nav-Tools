@@ -1,4 +1,4 @@
-const NMEA_SENTENCE = /\$(?:[^*]*)\*[0-9A-F]{2}/gi
+const NMEA_SENTENCE = /\$[^*$\r\n]*\*[0-9A-F]{2}/gi
 
 export function calculateNmeaChecksum(sentence: string): string {
   const end = sentence.indexOf('*') === -1 ? sentence.length : sentence.indexOf('*')
@@ -20,38 +20,35 @@ export class NmeaStreamParser {
 
   public constructor(
     private readonly maxBufferLength = 50_000,
-    private readonly retainedLength = 10_000,
   ) {}
 
+  public dropped = 0
+
   public push(chunk: string): string[] {
-    this.buffer += chunk
-
-    const firstStart = this.buffer.indexOf('$')
-    if (firstStart === -1) {
+    const text = this.buffer + chunk
+    const sentences: string[] = []
+    let end = 0
+    for (const match of text.matchAll(NMEA_SENTENCE)) {
+      const start = match.index!
+      if (start > end && text.indexOf('$',end) < start) this.dropped++
+      if (match[0].length <= this.maxBufferLength) sentences.push(match[0])
+      else this.dropped++
+      end = start + match[0].length
+    }
+    // Only a suffix starting at the most recent '$' can be a partial sentence.
+    const tail = text.slice(end)
+    const start = tail.lastIndexOf('$')
+    if (start > 0 && tail.indexOf('$') < start) this.dropped++
+    this.buffer = start < 0 ? '' : tail.slice(start)
+    if (this.buffer.length > this.maxBufferLength || /[\r\n]/.test(this.buffer)) {
       this.buffer = ''
-      return []
+      this.dropped++
     }
-    if (firstStart > 0) this.buffer = this.buffer.slice(firstStart)
-
-    const matches = Array.from(this.buffer.matchAll(NMEA_SENTENCE))
-    if (matches.length === 0) {
-      const lastStart = this.buffer.lastIndexOf('$')
-      if (lastStart > 0) this.buffer = this.buffer.slice(lastStart)
-      if (this.buffer.length > this.maxBufferLength) {
-        this.buffer = this.buffer.slice(-this.retainedLength)
-      }
-      return []
-    }
-
-    const last = matches[matches.length - 1]
-    this.buffer = this.buffer.slice((last.index ?? 0) + last[0].length)
-    if (this.buffer.length > this.maxBufferLength) {
-      this.buffer = this.buffer.slice(-this.retainedLength)
-    }
-    return matches.map((match) => match[0])
+    return sentences
   }
 
   public clear(): void {
+    this.dropped = 0
     this.buffer = ''
   }
 }

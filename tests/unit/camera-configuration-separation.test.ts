@@ -150,8 +150,8 @@ describe('camera configuration separation', () => {
     const helper = eventsSource.match(/async function sendCameraControlCommand[\s\S]*?\n}/)?.[0]
     expect(helper).toContain('Promise<CameraCommandResult>')
     expect(helper).toContain('return await cameraCommandService.send(request)')
-    expect(eventsSource).toContain(
-      'cameraCalibrationService.manual(() => sendCameraControlCommand(request))',
+    expect(eventsSource).toMatch(
+      /cameraCalibrationService\.manual\(\(\) => \{\s*primary\.require\(event\.sender,\s*'network',\s*active\.connectionId\)\s*return sendCameraControlCommand\(request\)/,
     )
   })
 })

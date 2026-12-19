@@ -64,19 +64,20 @@ serialService.onRawData((data) => forwardPrimaryBytes('serial', data))
 networkService.onRawData((data) => forwardPrimaryBytes('network', data))
 
 async function stopPrimary(session: PrimarySession): Promise<void> {
-  iapUpgradeService.cancel()
+  const upgrading=iapUpgradeService.cancelAndWait()
   const recording = logRecordingService.stop(session.owner.id)
   const stopping = dataInjectionService.stop().catch((error) => console.error('停止注入失败', error))
   if (session.transport === 'serial') {
     await serialService.close({ path: session.path })
   } else {
+    calibrationSession=undefined
     controlResponseFramer?.reset()
     controlResponseFramer = undefined
     if (readbackSniffer) settleReadback(undefined, new Error('控制连接已断开'))
     cameraCalibrationService.stopForControlLinkChange('控制连接已断开，设备参数需人工核实')
     await networkService.close()
   }
-  await Promise.all([stopping,recording])
+  await Promise.all([stopping,recording,upgrading])
   if (!session.owner.isDestroyed()) session.owner.send('data-injection-status', idleInjectionStatus())
 }
 
@@ -122,20 +123,30 @@ export function setCameraStreamServiceRef(ref: { listActive(): Array<{ url: stri
   cameraStreamServiceRef = ref
 }
 
+let calibrationSession:PrimarySession|undefined
+export function bindCameraControl(event:IpcMainInvokeEvent){
+  calibrationSession=requireControlOwner(event)
+}
+export function stopCameraMeasurement(){
+  return measurementChannel.stopAndVerify()
+}
+function calibrationControl(){
+  if(!calibrationSession || calibrationSession!==primary.current)throw new Error('相机控制连接已改变')
+  return calibrationSession
+}
+
 const cameraCalibrationService = new CameraCalibrationService({
   now: () => performance.now(),
-  tcpTarget: () => networkService.getTcpTarget(),
+  tcpTarget: () => calibrationSession && primary.current===calibrationSession ? networkService.getTcpTarget() : undefined,
   writeParams: async (content) => {
+    calibrationControl()
     await sendCameraControlCommand({ subCommand: 'set_params', content, contentFormat: 'text' })
   },
   // 标定开关（2026-10 固件新增）：1 = 串口全量上报跟踪目标，0 = 跟随目标 + ≤1.5 m 非跟随目标；设备重启后默认 0
   writeCalibSwitch: async (enabled) => {
     const value = enabled ? 1 : 0
     // 自动写入也进入相机消息区；设备应答本身不带 1/0，无法从应答还原设置值。
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed() && !window.webContents.isDestroyed())
-        window.webContents.send('camera-calibration-switch-write', value)
-    }
+    calibrationControl().owner.send('camera-calibration-switch-write',value)
     await sendCameraControlCommand({
       subCommand: 'set_calibParam',
       content: String(value),

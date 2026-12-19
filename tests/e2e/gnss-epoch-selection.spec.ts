@@ -171,7 +171,8 @@ for (const source of ['serial', 'network'] as const) {
         off(channel: string, listener: (...args: unknown[]) => void) {
           listeners.get(channel)?.delete(listener)
         },
-        invoke: async (channel: string) => (channel === 'search-serial-ports' ? [] : undefined),
+        invoke: async (channel: string) => channel==='search-serial-ports'?[]:
+          channel==='open-serial-port'||channel==='open-network-connection'?{connectionId:1}:undefined,
         send: () => undefined,
       })
     })

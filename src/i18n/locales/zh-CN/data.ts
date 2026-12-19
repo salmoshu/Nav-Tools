@@ -21,6 +21,7 @@ export default {
   qualityFix: '固定解',
   qualityFloat: '浮点解',
   qualityPpp: 'PPP 解',
+  qualityDr: '航位推算',
   qualityUnknown: '未知',
 
   // useNmea.ts — signal / fix status labels

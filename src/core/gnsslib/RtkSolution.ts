@@ -1,4 +1,6 @@
 import { validateNmeaChecksum } from '../data/NmeaStreamParser'
+import { NmeaCalendar, nmeaClockMs, nmeaDateMs, ggaFix, calendarLabel, nmeaQualityToRtkQuality } from '../gnss/NmeaFix'
+import { WGS84_A, WGS84_E2, llhToEcef } from '../gnss/LocalFrame'
 import { gpsTimeToUtc } from '../gnss/GpsTime'
 import { MovingBaseParser, type MovingBaseEpoch } from './MovingBase'
 
@@ -49,10 +51,7 @@ export interface RtkSolutionParserOptions {
   reference?: RtkSolutionReference
 }
 
-/** Convert the GGA quality indicator to the quality codes used in RTKLIB .pos files. */
-export function nmeaQualityToRtkQuality(quality: number): number {
-  return [0, 5, 4, 6, 1, 2, 7, 0, 0, 0][quality] ?? 0
-}
+export { nmeaQualityToRtkQuality }
 
 interface RtkSolutionParserState {
   format: RtkSolutionFormat
@@ -64,8 +63,6 @@ interface RtkSolutionParserState {
 
 const GPS_EPOCH_MS = Date.UTC(1980, 0, 6)
 const GPS_WEEK_MS = 7 * 86_400_000
-const WGS84_A = 6378137
-const WGS84_E2 = 6.6943799901413165e-3
 
 function finite(value: string | undefined): number | null {
   if (value === undefined || value.trim() === '') return null
@@ -126,20 +123,7 @@ export function ecefToLlh(x: number, y: number, z: number): RtkSolutionReference
   }
 }
 
-function llhToEcef(reference: RtkSolutionReference): [number, number, number] {
-  const latitude = degreesToRadians(reference.latitude)
-  const longitude = degreesToRadians(reference.longitude)
-  const sinLatitude = Math.sin(latitude)
-  const cosLatitude = Math.cos(latitude)
-  const normalRadius = WGS84_A / Math.sqrt(1 - WGS84_E2 * sinLatitude * sinLatitude)
-  return [
-    (normalRadius + reference.height) * cosLatitude * Math.cos(longitude),
-    (normalRadius + reference.height) * cosLatitude * Math.sin(longitude),
-    (normalRadius * (1 - WGS84_E2) + reference.height) * sinLatitude,
-  ]
-}
-
-function enuToLlh(
+export function enuToLlh(
   east: number,
   north: number,
   up: number,
@@ -187,7 +171,10 @@ function normalizeCalendarTime(date: string, time: string): string | null {
   ) {
     return null
   }
-  return `${String(year).padStart(4, '0')}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${second.toFixed(3).padStart(6, '0')}`
+  const start = Date.UTC(year, month - 1, day, hour, minute)
+  const parsed = new Date(start)
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) return null
+  return calendarLabel(start + Math.round(second * 1000), true)
 }
 
 export function towToCalendarTime(week: number, tow: number): string | null {
@@ -463,10 +450,10 @@ export function parseRtkSolutionLine(
 }
 
 export class NmeaRtkSolutionParser {
-  private date = ''
+  private readonly calendar = new NmeaCalendar()
 
   public reset(): void {
-    this.date = ''
+    this.calendar.reset()
   }
 
   public addLine(
@@ -474,30 +461,18 @@ export class NmeaRtkSolutionParser {
   ): { solution: RtkSolution; satelliteCount: number | null } | null {
     if (!/^\$[A-Z]{2}(RMC|GGA),/.test(sentence) || !validateNmeaChecksum(sentence)) return null
     const fields = sentence.split('*')[0].split(',')
+    const timeOfDay = nmeaClockMs(fields[1])
+    if (timeOfDay === null) return null
     if (fields[0].endsWith('RMC')) {
-      const date = fields[9] ?? ''
-      if (/^\d{6}$/.test(date)) {
-        const year = Number(date.slice(4)) < 80 ? '20' : '19'
-        this.date = year + date.slice(4) + '/' + date.slice(2, 4) + '/' + date.slice(0, 2)
-      }
+      const date = nmeaDateMs(fields[9])
+      if (date !== null) this.calendar.advance(timeOfDay,date)
       return null
     }
-    if (!this.date || !fields[2] || !fields[4]) return null
-    const clock = fields[1]
-    const time = normalizeCalendarTime(
-      this.date,
-      clock.slice(0, 2) + ':' + clock.slice(2, 4) + ':' + clock.slice(4),
-    )
-    const latitude = nmeaCoordinate(fields[2], fields[3])
-    const longitude = nmeaCoordinate(fields[4], fields[5])
-    const height = Number(fields[9]) + Number(fields[11] || 0)
-    if (!(
-      time &&
-      Math.abs(latitude) <= 90 &&
-      Math.abs(longitude) <= 180 &&
-      Number.isFinite(height)
-    ))
-      return null
+    const {utcTimeMs} = this.calendar.advance(timeOfDay)
+    const {coords,height,rawQuality} = ggaFix(fields)
+    if (!coords || height === null || utcTimeMs === null) return null
+    const { latitude, longitude } = coords
+    const time = calendarLabel(utcTimeMs,true)
     const satelliteCount = integer(fields[7])
     return {
       satelliteCount,
@@ -507,7 +482,7 @@ export class NmeaRtkSolutionParser {
         latitude,
         longitude,
         height,
-        quality: nmeaQualityToRtkQuality(Number(fields[6])),
+        quality: nmeaQualityToRtkQuality(rawQuality),
         satellites: satelliteCount ?? 0,
         sdn: null,
         sde: null,
@@ -522,10 +497,4 @@ export class NmeaRtkSolutionParser {
       },
     }
   }
-}
-
-function nmeaCoordinate(text: string, direction: string): number {
-  const value = Number(text)
-  const degrees = Math.floor(value / 100) + (value % 100) / 60
-  return direction === 'S' || direction === 'W' ? -degrees : degrees
 }

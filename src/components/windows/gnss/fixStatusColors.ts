@@ -7,11 +7,12 @@ export const FIX_STATUS_COLORS: Readonly<Record<number, string>> = {
   4: '#008000', // Fix 固定解（green）
   5: '#ffa500', // Float 浮点解（orange）
   6: '#800080',
+  9: '#008b8b',
 }
 
 export const DEFAULT_FIX_STATUS_COLOR = '#808080'
 
-export const FIX_STATUS_QUALITIES = [0, 1, 2, 4, 5, 6] as const
+export const FIX_STATUS_QUALITIES = [0, 1, 2, 4, 5, 6, 9] as const
 export type FixStatusQuality = (typeof FIX_STATUS_QUALITIES)[number]
 
 export function normalizeFixStatusQuality(quality: number | null): FixStatusQuality {
@@ -34,6 +35,7 @@ const FIX_STATUS_SHORT_LABELS: Readonly<Record<number, string>> = {
   6: 'PPP',
   7: 'Manual',
   8: 'Simulation',
+  9: 'DR',
 }
 
 export function fixStatusShortLabel(quality: number): string {

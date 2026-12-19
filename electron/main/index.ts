@@ -24,11 +24,15 @@ import {
   eventsMap,
   logRecordingService,
   requireRecordingSource,
+  shutdownPrimary,
+  bindCameraControl,
+  stopCameraMeasurement,
   iapUpgradeService,
   cameraCalibrationService,
   setCameraStreamServiceRef,
   dataInjectionService,
 } from './events'
+import { ShutdownCoordinator } from './services/ShutdownCoordinator'
 import { registerCameraCalibrationIpc } from './cameraCalibrationIpc'
 import { registerCameraScriptIpc } from './cameraScriptIpc'
 import { registerLidarIpc } from './lidarIpc'
@@ -121,8 +125,9 @@ const terminalCredentialService = new TerminalCredentialService(
 configureDialogDirectoryMemory(app.getPath('userData'))
 registerTerminalIpc(terminalService, terminalCredentialService)
 const cameraMeasurementStore = new CameraMeasurementAccessStore(app.getPath('userData'))
-registerCameraCalibrationIpc(cameraCalibrationService, cameraMeasurementStore)
-registerCameraScriptIpc(new CameraScriptInjector(), cameraMeasurementStore)
+const disposeCalibration=registerCameraCalibrationIpc(cameraCalibrationService, cameraMeasurementStore,bindCameraControl)
+const cameraScriptInjector=new CameraScriptInjector()
+registerCameraScriptIpc(cameraScriptInjector, cameraMeasurementStore)
 registerLidarIpc()
 registerGnssRawIpc()
 registerRtkPostIpc()
@@ -389,7 +394,10 @@ ipcMain.handle('log-recording-stop', (event) => logRecordingService.stop(event.s
 // 版本更新:偏好由渲染端持久化并在初始化时传入,状态经 'update-status-changed' 推送
 ipcMain.handle('update-check', () => updateService.checkForUpdates())
 ipcMain.handle('update-download', () => updateService.downloadUpdate())
-ipcMain.handle('update-quit-and-install', () => updateService.quitAndInstall())
+ipcMain.handle('update-quit-and-install', async () => {
+  await shutdown.run()
+  updateService.quitAndInstall()
+})
 ipcMain.handle('clipboard-read-text', () => clipboard.readText())
 ipcMain.handle('clipboard-write-text', (_event, text: string) => clipboard.writeText(text))
 ipcMain.on('update-set-prefs', (_event, prefs) => updateService.applyPrefs(prefs))
@@ -568,15 +576,23 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('before-quit', () => {
-  void dataInjectionService.stop()
-  cameraCalibrationService.close()
-  iapUpgradeService.cancel()
-  void terminalService.closeAll()
-  cameraStreamService.stopAll()
-  void filePlaybackService.stopAll()
-  void logRecordingService.stopAll()
+const shutdown=new ShutdownCoordinator({
+  串口和网络: shutdownPrimary,
+  录制:()=>logRecordingService.stopAll(),
+  注入:()=>dataInjectionService.stop(),
+  固件升级:()=>iapUpgradeService.cancelAndWait(),
+  终端:()=>terminalService.closeAll(),
+  回放:()=>filePlaybackService.stopAll(),
+  文本文件:()=>textFileStreamService.closeAll(),
+  视频:()=>cameraStreamService.stopAll(),
+  相机脚本:()=>cameraScriptInjector.stop(),
+  相机测量:()=>{
+    disposeCalibration()
+    return stopCameraMeasurement()
+  },
+  窗口:()=>{for(const id of resizeIntervals.keys())stopWindowResize(id)},
 })
+app.on('before-quit',(event)=>shutdown.beforeQuit(event,()=>app.quit()))
 
 app.on('activate', () => {
   const allWindows = BrowserWindow.getAllWindows()
@@ -765,13 +781,14 @@ ipcMain.on('close-card-window', (event) => {
   BrowserWindow.fromWebContents(event.sender)?.close()
 })
 
-// 主窗口收到的实时数据广播给所有独立卡片窗口
+// 独立面板只接收所属来源窗口的数据。
 ipcMain.on(
   'broadcast-incoming-data',
-  (_event, data: unknown, observations: unknown, route: unknown) => {
+  (event, data: unknown, observations: unknown, route: unknown) => {
     if (typeof data !== 'string') return
     const messageRoute = route === 'spp' || Array.isArray(route) ? route : undefined
     for (const [windowId, panel] of detachedPanels) {
+      if (panel.originWebContentsId !== event.sender.id) continue
       if (Array.isArray(messageRoute) && panel.windowId !== 'raw-messages') continue
       const target = BrowserWindow.fromId(windowId)
       if (target && !target.isDestroyed()) {

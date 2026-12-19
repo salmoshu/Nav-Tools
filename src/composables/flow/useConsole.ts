@@ -1,5 +1,7 @@
 import { ref, shallowRef, computed } from "vue";
 import type { Ref } from "vue";
+import {TextLines} from '@/core/data/TextLines'
+import {validateNmeaChecksum} from '@/core/data/NmeaStreamParser'
 import { activeDataTransport } from '@/core/device/ActiveDataTransport'
 import { formatMessageContent } from '@/core/data/MessageFormat'
 import { identifyCsvMessageSchema, type CsvMessageSchema } from '@/core/data/MessageViewModel'
@@ -73,7 +75,10 @@ export interface ConsoleState {
   validMsgCount: Ref<number>;
 
   // 方法
-  addMessage: (rawData: string) => void;
+  addMessage: (rawData: string) => void
+  finishMessages: () => void
+  skippedLines: Ref<number>
+  historyTruncated: Ref<boolean>
   addMessages: (rawData: string) => void;
   addRtcmMessages: (records: readonly RtcmConsoleMessage[]) => void;
   beginFileReplayMessages: () => void;
@@ -124,7 +129,9 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
   const validRtcmCount = ref(0);
   const fileTimeline = timeline;
   const hasFileReplayMessages = ref(false);
-  let fileReplayBuffer = '';
+  const fileReplayBuffer = new TextLines(1024*1024)
+  const skippedLines = ref(0)
+  const historyTruncated = ref(false)
   let fileReplayFirstClock: number | null = null;
   let fileReplayPreviousClock: number | null = null;
   let fileReplayDayOffset = 0;
@@ -132,7 +139,11 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
   let fileReplayElapsedResolver: FileReplayElapsedResolver | null = null;
   let fileReplayLineIndex = 0;
   const fileReplayRtkSolutionParser = new RtkSolutionParser();
-  let tempDataString = ''; // 临时存储数据，用于处理不完整的消息
+  const structured = new TextLines()
+  let rawTail = ''
+  let previousType = dataFormat.value
+  let previousFormat = displayFormat.value
+  let rawStarted = 0
   let messageKeySequence = 0;
   let noneFlushTimer: ReturnType<typeof setTimeout> | null = null; // none模式下无换行符时的刷新定时器
   const NONE_FLUSH_DELAY = 300; // ms，无新数据到达后刷新缓冲区
@@ -246,7 +257,10 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
       sourceFormat,
     });
     updateValidCount(message, 1);
-    scheduleFlush();
+    if(!hasFileReplayMessages.value && pendingMessages.length >= maxMessages) {
+      if(flushTimer!==null) clearTimeout(flushTimer)
+      flushPendingMessages()
+    } else scheduleFlush()
   };
 
   const trimMessages = (limit: number) => {
@@ -277,39 +291,10 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
     }
   };
 
-  const calcNmeaChecksum = (sentence: string): string => {
-    let checksum = 0;
-    for (let i = 0; i < sentence.length; i++) {
-      checksum ^= sentence.charCodeAt(i);
-    }
-    // 转换为2位十六进制字符串
-    return checksum.toString(16).toUpperCase().padStart(2, "0");
-  };
-
-  const validateNmeaMessage = (message: string): boolean => {
-    // 基本格式检查
-    if (!message.startsWith("$")) {
-      return false;
-    }
-    
-    const cleanStr = message.trimEnd(); // 移除结尾的换行符以便处理
-    const asteriskIndex = cleanStr.indexOf("*"); // 检查是否包含星号(校验和分隔符)
-    if (asteriskIndex === -1 || asteriskIndex < 6) {
-      return false; // 至少需要$xxxx,格式
-    }
-
-    // 检查校验和是否为2位十六进制字符
-    const checksumPart = cleanStr.substring(asteriskIndex + 1);
-    if (!/^[0-9A-Fa-f]{2}$/.test(checksumPart)) {
-      return false;
-    }
-
-    // 验证校验和
-    const dataPart = cleanStr.substring(1, asteriskIndex); // 不包含$和校验和部分
-    const calculatedChecksum = calcNmeaChecksum(dataPart);
-    return calculatedChecksum === checksumPart.toUpperCase();
-  };
-
+  const validateNmeaMessage = (message:string) => {
+    const line=message.trimEnd()
+    return line.indexOf('*')>=6 && line.indexOf('*')===line.length-3 && validateNmeaChecksum(line)
+  }
   // JSON消息验证
   const validateJsonMessage = (message: string): boolean => {
     try {
@@ -427,130 +412,64 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
     });
   };
 
-  // 核心方法
-  const addMessage = (rawData: string) => {
-    if (isPaused.value) return;
+  function appendLine(raw:string, type:ConsoleMessage['dataType'], sourceFormat: 'hex'|'ascii'){
+    if (!raw || (type!=='none' && !raw.trim())) return
+    const timestamp=generateTimestamp()
+    const isValid = type==='nmea' ? validateNmeaMessage(raw) : type==='json' ? validateJsonMessage(raw)
+      : type==='regex'||type==='csv' ? parseTextRecord(raw,type,regexPattern.value).valid : false
+    appendConsoleMessage({timestamp:type==='nmea'?timestamp:timestamp+' [MSG ⬅️]',raw,dataType:type,isValid,
+      sourceFormat,key:generateKey(timestamp)})
+  }
 
-    // 统一换行符：\r\n -> \n, 单独的 \r -> \n，避免 \r 导致显示异常
-    const normalizedData = rawData.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  function flushRaw(){
+    if (noneFlushTimer!==null) clearTimeout(noneFlushTimer)
+    noneFlushTimer=null
+    if (rawTail) appendLine(rawTail,'none',previousFormat)
+    rawTail=''
+  }
 
-    if (dataFormat.value === 'none') {
-      // Raw 模式：缓冲并按行拆分，避免串口分片导致消息断裂
-      tempDataString += normalizedData;
+  function finishMessages(){
+    flushRaw()
+    structured.finish(line=>appendLine(line,previousType,previousFormat))
+    if(flushTimer!==null) clearTimeout(flushTimer)
+    flushPendingMessages()
+  }
 
-      if (tempDataString.includes('\n')) {
-        // 取消刷新定时器，因为有完整行可以处理
-        if (noneFlushTimer !== null) {
-          clearTimeout(noneFlushTimer);
-          noneFlushTimer = null;
-        }
-
-        const lines = tempDataString.split('\n');
-        // 保留最后一行，因为它可能是不完整的
-        tempDataString = lines[lines.length - 1];
-
-        // 处理所有完整的行（除了最后一行）
-        for (let i = 0; i < lines.length - 1; i++) {
-          const line = lines[i];
-          if (line === '') continue;
-          const timestamp = generateTimestamp();
-          const message: ConsoleMessage = {
-            timestamp: timestamp + ' [MSG ⬅️]',
-            raw: line,
-            dataType: 'none',
-            isValid: false,
-            key: generateKey(timestamp),
-          };
-          appendConsoleMessage(message);
-        }
-        trimMessages(maxMessages);
-      } else {
-        // 无换行符：启动刷新定时器，超时后强制输出缓冲区内容
-        // 防止设备不发换行符时数据永远不显示
-        if (noneFlushTimer !== null) clearTimeout(noneFlushTimer);
-        noneFlushTimer = setTimeout(() => {
-          noneFlushTimer = null;
-          if (tempDataString.length > 0 && dataFormat.value === 'none') {
-            const timestamp = generateTimestamp();
-            const message: ConsoleMessage = {
-              timestamp: timestamp + ' [MSG ⬅️]',
-              raw: tempDataString,
-              dataType: 'none',
-              isValid: false,
-              key: generateKey(timestamp),
-            };
-            appendConsoleMessage(message);
-            tempDataString = '';
-            trimMessages(maxMessages);
-          }
-        }, NONE_FLUSH_DELAY);
-      }
-      return;
+  function addMessage(input:string) {
+    if (isPaused.value || !input) return
+    if(previousType!==dataFormat.value || previousFormat!==displayFormat.value) finishMessages()
+    previousType=dataFormat.value
+    previousFormat=displayFormat.value
+    if (previousType!=='none' && previousFormat!=='hex') {
+      const dropped=structured.dropped
+      structured.push(input,line=>appendLine(line,previousType,previousFormat))
+      skippedLines.value+=structured.dropped-dropped
+      return
     }
-
-    // 结构化模式（nmea/json）：缓冲并按行拆分
-    tempDataString += normalizedData;
-    if (tempDataString.includes('\n')) {
-      const timestamp = generateTimestamp();
-      const lines = tempDataString.split('\n');
-
-      // 保留最后一行，因为它可能是不完整的
-      tempDataString = lines[lines.length - 1];
-
-      // 处理所有完整的行（除了最后一行）
-      for (let i = 0; i < lines.length - 1; i++) {
-        const line = lines[i];
-        if (line.trim() !== '') {
-          let isValid = true;
-
-          if (dataFormat.value === 'nmea') {
-            isValid = validateNmeaMessage(line);
-            const message: ConsoleMessage = {
-              timestamp,
-              raw: line,
-              dataType: 'nmea',
-              isValid,
-              key: generateKey(timestamp),
-            };
-            appendConsoleMessage(message);
-          } else if (dataFormat.value === 'json') {
-            isValid = validateJsonMessage(line);
-            const message: ConsoleMessage = {
-              timestamp: timestamp + ' [MSG ⬅️]',
-              raw: line,
-              dataType: 'json',
-              isValid,
-              key: generateKey(timestamp),
-            };
-            appendConsoleMessage(message);
-          } else if (dataFormat.value === 'regex') {
-            isValid = parseTextRecord(line, 'regex', regexPattern.value).valid;
-            const message: ConsoleMessage = {
-              timestamp: timestamp + ' [MSG ⬅️]',
-              raw: line,
-              dataType: 'regex',
-              isValid,
-              key: generateKey(timestamp),
-            };
-            appendConsoleMessage(message);
-          } else if (dataFormat.value === 'csv') {
-            isValid = parseTextRecord(line, 'csv').valid;
-            const message: ConsoleMessage = {
-              timestamp: timestamp + ' [MSG ⬅️]',
-              raw: line,
-              dataType: 'csv',
-              isValid,
-              key: generateKey(timestamp),
-            };
-            appendConsoleMessage(message);
-          }
-        }
+    // HEX has no delimiters. Its timer must not be postponed by the next packet.
+    const hex=previousFormat==='hex'
+    const block=hex?4096:16384
+    const parts=input.split(/[\r\n]/)
+    for(let i=0;i<parts.length;i++) {
+      const part=parts[i]
+      if (!rawTail) rawStarted=Date.now()
+      let cursor=0
+      while(cursor<part.length) {
+        const take=Math.min(block-rawTail.length,part.length-cursor)
+        rawTail+=part.slice(cursor,cursor+take)
+        cursor+=take
+        if(rawTail.length===block) flushRaw()
       }
-
-      // 限制消息数量，保持内存使用
-      trimMessages(maxMessages);
+      if (i<parts.length-1) flushRaw()
     }
-  };
+    if(!rawTail) return
+    if(noneFlushTimer!==null){
+      if(hex) return
+      clearTimeout(noneFlushTimer)
+    }
+    const delay=hex?50:Math.max(0,Math.min(NONE_FLUSH_DELAY,1000-(Date.now()-rawStarted)))
+    noneFlushTimer=setTimeout(flushRaw,delay)
+  }
 
   // 批量导入文件数据
   const addMessages = (rawData: string) => {
@@ -630,8 +549,8 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
   };
 
   const beginFileReplayMessages = () => {
-    hasFileReplayMessages.value = true;
-    fileReplayBuffer = '';
+    hasFileReplayMessages.value = true
+    fileReplayBuffer.reset()
     fileReplayFirstClock = null;
     fileReplayPreviousClock = null;
     fileReplayDayOffset = 0;
@@ -646,17 +565,13 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
   };
 
   const addFileReplayData = (rawData: string) => {
-    fileReplayBuffer += rawData.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    if (!fileReplayBuffer.includes('\n')) return;
-
-    const lines = fileReplayBuffer.split('\n');
-    fileReplayBuffer = lines.pop() ?? '';
-    for (const line of lines) appendFileReplayLine(line);
-  };
+    const prev=fileReplayBuffer.dropped
+    fileReplayBuffer.push(rawData,appendFileReplayLine)
+    skippedLines.value+=fileReplayBuffer.dropped-prev
+  }
 
   const endFileReplayMessages = () => {
-    if (fileReplayBuffer.trim() !== '') appendFileReplayLine(fileReplayBuffer);
-    fileReplayBuffer = '';
+    fileReplayBuffer.finish(appendFileReplayLine)
     if (flushTimer !== null) clearTimeout(flushTimer);
     flushPendingMessages();
   };
@@ -679,9 +594,12 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
     validRegexCount.value = 0;
     validCsvCount.value = 0;
     validRtcmCount.value = 0;
-    tempDataString = '';
+    rawTail=''
+    structured.reset()
+    skippedLines.value=0
+    historyTruncated.value=false
     hasFileReplayMessages.value = false;
-    fileReplayBuffer = '';
+    fileReplayBuffer.reset()
     fileReplayFirstClock = null;
     fileReplayPreviousClock = null;
     fileReplayDayOffset = 0;
@@ -696,6 +614,7 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
   };
 
   const toggleDisplayFormat = () => {
+    finishMessages()
     displayFormat.value = displayFormat.value === 'ascii' ? 'hex' : 'ascii';
     if (useGlobal) window.ipcRenderer?.send('serial-data-format', displayFormat.value, activeDataTransport.connectionId);
   };
@@ -809,6 +728,9 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
     validMsgCount,
 
     addMessage,
+    finishMessages,
+    skippedLines,
+    historyTruncated,
     addMessages,
     addRtcmMessages,
     beginFileReplayMessages,

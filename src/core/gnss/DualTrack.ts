@@ -1,4 +1,6 @@
-import { validateNmeaChecksum } from '@/core/data/NmeaStreamParser'
+import {createLocalFrame} from './LocalFrame'
+import { MS_PER_DAY, NmeaCalendar, ggaFix, nmeaClockMs, nmeaCoordinates, nmeaDateMs, nmeaNumber, rmcModeToQuality, rtkQualityToGnssQuality } from './NmeaFix'
+import { NmeaStreamParser, validateNmeaChecksum } from '@/core/data/NmeaStreamParser'
 import { detectGnssTextParser, type GnssTextParser } from '@/core/data/GnssTextFormat'
 import { RtkSolutionParser, rtkSolutionUtcTimeMs } from '@/core/gnsslib/RtkSolution'
 
@@ -50,53 +52,59 @@ export interface TrackEpochHistory {
   formatTime(index: number): string
 }
 
+function atTimestamp(history: TrackEpochHistory, timestamp: number): number {
+  let lo = 0, hi = history.length
+  while (lo < hi) {
+    const mid = (lo+hi)>>>1
+    if (history.getTimestamp(mid) < timestamp) lo=mid+1
+    else hi=mid
+  }
+  return lo < history.length && history.getTimestamp(lo) === timestamp ? lo : -1
+}
+
+/** The live map stores complete fixes. Only legacy histories need a timestamp join. */
 export function readPrimaryTrackEpochs(
   mapHistory: TrackEpochHistory,
   positionHistory: TrackEpochHistory,
   statusHistory?: TrackEpochHistory,
+  start = 0,
+  end = mapHistory.length,
 ): TrackEpoch[] {
-  if (statusHistory && positionHistory.length === 0) return []
+  const ownHeight = mapHistory.fields.includes('HEIGHT')
+  if (!ownHeight && statusHistory && positionHistory.length === 0) return []
   const points: TrackEpoch[] = []
-  const hasSolverHeight = positionHistory.fields.includes('HEIGHT')
-  const hasUtcTime = mapHistory.fields.includes('UTC_TIME')
-  for (let index = 0; index < mapHistory.length; index += 1) {
-    const latitude = mapHistory.getValue('LATITUDE', index)
-    const longitude = mapHistory.getValue('LONGITUDE', index)
-    if (
-      latitude === null ||
-      longitude === null ||
-      Math.abs(latitude) > 90 ||
-      Math.abs(longitude) > 180
-    ) {
-      continue
+  const hasUtc = mapHistory.fields.includes('UTC_TIME')
+  let anchor: number | null = null
+  if (hasUtc && mapHistory.length) {
+    const last = mapHistory.length - 1
+    const utc = mapHistory.getValue('UTC_TIME', last)
+    if (utc !== null) anchor = utc - mapHistory.getTimestamp(last)
+  }
+  for (let index = start; index < Math.min(end,mapHistory.length); index++) {
+    const latitude = mapHistory.getValue('LATITUDE',index)
+    const longitude = mapHistory.getValue('LONGITUDE',index)
+    if (latitude === null || longitude === null || Math.abs(latitude)>90 || Math.abs(longitude)>180) continue
+    const timestamp = mapHistory.getTimestamp(index)
+    const utc = hasUtc ? mapHistory.getValue('UTC_TIME',index) : null
+    const quality = mapHistory.getValue('QUALITY',index) ?? 0
+    let height = ownHeight ? mapHistory.getValue('HEIGHT',index) : null
+    let timeMs = utc ?? timestamp + (anchor ?? 0)
+    let label: string | undefined
+    if (!ownHeight) {
+      const source = statusHistory ?? positionHistory
+      const match = atTimestamp(source,timestamp)
+      if (match >= 0) {
+        const field = statusHistory ? 'ALTITUDE' : 'HEIGHT'
+        if (source.fields.includes(field)) height = source.getValue(field,match)
+        const date = source.fields.includes('DATE') ? source.getValue('DATE',match) : null
+        if (utc === null && date !== null) {
+          timeMs = date * MS_PER_DAY + Date.parse(`1970-01-01T${mapHistory.formatTime(index)}Z`)
+          label = timeLabel(timeMs,true,false)
+        }
+      }
     }
-    const statusIndex = statusHistory && index < statusHistory.length ? index : -1
-    const statusDate =
-      statusHistory && statusIndex >= 0 ? statusHistory.getValue('DATE', statusIndex) : null
-    const solverDate =
-      positionHistory.fields.includes('DATE') && index < positionHistory.length
-        ? positionHistory.getValue('DATE', index)
-        : null
-    const date = statusDate ?? solverDate
-    const utcTimeMs = hasUtcTime ? mapHistory.getValue('UTC_TIME', index) : null
-    const clock = mapHistory.formatTime(index)
-    const wallTime = Date.parse(`1970-01-01T${clock}Z`)
-    const timeMs =
-      utcTimeMs ?? (date === null ? mapHistory.getTimestamp(index) : date * MS_PER_DAY + wallTime)
-    points.push({
-      timeMs,
-      timeLabel:
-        utcTimeMs !== null || date !== null ? timeLabel(timeMs, true, utcTimeMs !== null) : clock,
-      latitude,
-      longitude,
-      height:
-        statusHistory && statusIndex >= 0
-          ? statusHistory.getValue('ALTITUDE', statusIndex)
-          : hasSolverHeight
-            ? positionHistory.getValue('HEIGHT', index)
-            : null,
-      quality: mapHistory.getValue('QUALITY', index) ?? 0,
-    })
+    points.push({timeMs,timeLabel:label ?? (utc !== null || anchor !== null ? timeLabel(timeMs,true) : mapHistory.formatTime(index)),
+      latitude,longitude,height,quality})
   }
   return points
 }
@@ -114,65 +122,9 @@ export interface TrackDifferenceStats {
   maxHorizontal: number
 }
 
-const WGS84_A = 6378137
-const WGS84_E2 = 6.6943799901413165e-3
-const MS_PER_DAY = 86_400_000
-
 /** Express a time of day on the day nearest the supplied clock. */
 function dayOffset(timeMs: number, nearTimeMs: number): number {
   return Math.round((nearTimeMs - timeMs) / MS_PER_DAY) * MS_PER_DAY
-}
-
-function finite(value: string | undefined): number | null {
-  if (value === undefined || value.trim() === '') return null
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : null
-}
-
-function coordinate(value: string | undefined, hemisphere: string | undefined): number | null {
-  if (!value || !hemisphere) return null
-  const raw = Number(value)
-  if (!Number.isFinite(raw)) return null
-  const isLatitude = hemisphere === 'N' || hemisphere === 'S'
-  const isLongitude = hemisphere === 'E' || hemisphere === 'W'
-  if (!isLatitude && !isLongitude) return null
-  const degrees = Math.floor(raw / 100)
-  const minutes = raw - degrees * 100
-  if (minutes < 0 || minutes >= 60) return null
-  const sign = hemisphere === 'S' || hemisphere === 'W' ? -1 : 1
-  const result = sign * (degrees + minutes / 60)
-  if (isLatitude && Math.abs(result) > 90) return null
-  if (isLongitude && Math.abs(result) > 180) return null
-  return result
-}
-
-function nmeaTime(value: string | undefined): number | null {
-  const match = value?.match(/^(\d{2})(\d{2})(\d{2}(?:\.\d+)?)$/)
-  if (!match) return null
-  const hour = Number(match[1])
-  const minute = Number(match[2])
-  const second = Number(match[3])
-  if (hour > 23 || minute > 59 || second >= 60) return null
-  return (hour * 3600 + minute * 60 + second) * 1000
-}
-
-function nmeaDate(value: string | undefined): number | null {
-  const match = value?.match(/^(\d{2})(\d{2})(\d{2})$/)
-  if (!match) return null
-  const day = Number(match[1])
-  const month = Number(match[2])
-  const shortYear = Number(match[3])
-  const year = shortYear >= 80 ? 1900 + shortYear : 2000 + shortYear
-  const timestamp = Date.UTC(year, month - 1, day)
-  const date = new Date(timestamp)
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
-    return null
-  }
-  return timestamp
 }
 
 function timeLabel(timeMs: number, dated: boolean, utc = dated): string {
@@ -181,130 +133,47 @@ function timeLabel(timeMs: number, dated: boolean, utc = dated): string {
   return dated ? `${iso.slice(0, 10)} ${clock}${utc ? ' UTC' : ''}` : clock
 }
 
-interface NmeaPosition {
-  timeOfDayMs: number
-  dayMs: number | null
-  latitude: number
-  longitude: number
-  height: number | null
-  quality: number
-  speedKmh: number | null
-  source: 'GGA' | 'RMC'
-}
-
-function nmeaSentences(text: string): string[] {
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => /^\$[A-Z0-9]{2}(?:GGA|RMC),/.test(line) && validateNmeaChecksum(line))
-}
-
-function parseNmeaPosition(sentence: string, rmcDays: Map<number, number>): NmeaPosition | null {
-  const fields = sentence.slice(1, sentence.indexOf('*')).split(',')
-  const type = fields[0]?.slice(-3)
-  const timeOfDayMs = nmeaTime(fields[1])
-  if (timeOfDayMs === null) return null
-
-  if (type === 'GGA') {
-    const quality = finite(fields[6])
-    if (quality === null || !Number.isInteger(quality) || quality <= 0 || quality > 8) {
-      return null
-    }
-    const latitude = coordinate(fields[2], fields[3])
-    const longitude = coordinate(fields[4], fields[5])
-    if (latitude === null || longitude === null || (latitude === 0 && longitude === 0)) return null
-    return {
-      timeOfDayMs,
-      dayMs: rmcDays.get(timeOfDayMs) ?? null,
-      latitude,
-      longitude,
-      height: finite(fields[9]),
-      quality,
-      speedKmh: null,
-      source: 'GGA',
-    }
-  }
-
-  if (type === 'RMC' && fields[2] === 'A') {
-    const latitude = coordinate(fields[3], fields[4])
-    const longitude = coordinate(fields[5], fields[6])
-    const dayMs = nmeaDate(fields[9])
-    if (latitude === null || longitude === null || dayMs === null) return null
-    if (latitude === 0 && longitude === 0) return null
-    const mode = fields[12] ?? ''
-    const quality = mode === 'N' ? 0 : mode === 'R' ? 4 : mode === 'F' ? 5 : mode === 'D' ? 2 : 1
-    if (quality === 0) return null
-    const speedKnots = finite(fields[7])
-    return {
-      timeOfDayMs,
-      dayMs,
-      latitude,
-      longitude,
-      height: null,
-      quality,
-      speedKmh: speedKnots === null ? null : speedKnots * 1.852,
-      source: 'RMC',
-    }
-  }
-  return null
-}
-
 function parseNmeaTrack(text: string): TrackEpoch[] {
-  const sentences = nmeaSentences(text)
-  const rmcDays = new Map<number, number>()
-  for (const sentence of sentences) {
-    if (!sentence.slice(1, 6).endsWith('RMC')) continue
-    const fields = sentence.slice(1, sentence.indexOf('*')).split(',')
-    const timeOfDayMs = nmeaTime(fields[1])
-    const dayMs = nmeaDate(fields[9])
-    if (timeOfDayMs !== null && dayMs !== null) rmcDays.set(timeOfDayMs, dayMs)
-  }
-
-  const points: Array<TrackEpoch & { source: NmeaPosition['source'] }> = []
-  const datedEpoch = rmcDays.entries().next().value
-  const datedTimeMs = datedEpoch ? datedEpoch[0] + datedEpoch[1] : undefined
-  for (const sentence of sentences) {
-    const parsed = parseNmeaPosition(sentence, rmcDays)
-    if (!parsed) continue
-    const previous = points.at(-1)
-    const nearbyTimeMs = previous?.timeMs ?? datedTimeMs ?? parsed.timeOfDayMs
-    const timeMs =
-      parsed.timeOfDayMs + (parsed.dayMs ?? dayOffset(parsed.timeOfDayMs, nearbyTimeMs))
-    if (previous && previous.timeMs === timeMs) {
-      const position = previous.source === 'GGA' ? previous : parsed
-      points[points.length - 1] = {
-        timeMs,
-        timeLabel: timeLabel(timeMs, datedTimeMs !== undefined),
-        latitude: position.latitude,
-        longitude: position.longitude,
-        height: position.height,
-        quality: position.quality,
-        speedKmh: parsed.speedKmh ?? previous.speedKmh ?? null,
-        source: position.source,
+  const calendar = new NmeaCalendar()
+  const points: TrackEpoch[] = []
+  let previousGga = false
+  let dated = false
+  for (const sentence of new NmeaStreamParser().push(text)) {
+    if (!/^\$[A-Z0-9]{2}(GGA|RMC),/.test(sentence) || !validateNmeaChecksum(sentence)) continue
+    const fields = sentence.slice(0,sentence.indexOf('*')).split(',')
+    const clock = nmeaClockMs(fields[1])
+    if (clock === null) continue
+    const isGga = fields[0].endsWith('GGA')
+    const day = isGga ? null : nmeaDateMs(fields[9])
+    const { timeMs } = calendar.advance(clock,day)
+    if (day !== null && !dated) {
+      // An RMC can arrive after one or more GGA packets, including across midnight.
+      if (points.length) {
+        const offset = dayOffset(points[points.length-1].timeMs,timeMs)
+        for (const point of points) {
+          point.timeMs += offset
+          point.timeLabel = timeLabel(point.timeMs,true)
+        }
       }
-      continue
+      dated = true
     }
-    points.push({
-      timeMs,
-      timeLabel: timeLabel(timeMs, datedTimeMs !== undefined),
-      latitude: parsed.latitude,
-      longitude: parsed.longitude,
-      height: parsed.height,
-      quality: parsed.quality,
-      speedKmh: parsed.speedKmh,
-      source: parsed.source,
-    })
+    const fix = isGga ? ggaFix(fields) : null
+    const coords = isGga ? fix?.coords : nmeaCoordinates(fields,3)
+    const quality = fix?.quality ?? rmcModeToQuality(fields[2],fields[12])
+    if (!coords || !quality) continue
+    const speed = isGga ? null : nmeaNumber(fields[7])
+    const speedKmh = speed === null ? null : speed * 1.852
+    const previous = points.at(-1)
+    if (previous && previous.timeMs === timeMs) {
+      if (speedKmh !== null) previous.speedKmh = speedKmh
+      if (previousGga && !isGga) continue
+      Object.assign(previous,coords,{quality,height:fix?.height ?? null})
+    } else {
+      points.push({timeMs,timeLabel:timeLabel(timeMs,dated),...coords,height:fix?.height ?? null,quality,speedKmh})
+    }
+    previousGga = isGga
   }
-  return points.map(({ source: _, ...point }) => point)
-}
-
-function rtkQualityToGnssQuality(quality: number): number {
-  if (quality === 1) return 4
-  if (quality === 2) return 5
-  if (quality === 3 || quality === 4) return 2
-  if (quality === 5 || quality === 7) return 1
-  if (quality === 6) return 6
-  return 0
+  return points
 }
 
 function parseRtkTrack(text: string): TrackEpoch[] {
@@ -312,7 +181,7 @@ function parseRtkTrack(text: string): TrackEpoch[] {
   const points: TrackEpoch[] = []
   for (const line of text.split(/\r?\n/)) {
     const solution = parser.addLine(line)
-    if (!solution || Math.abs(solution.latitude) > 90 || Math.abs(solution.longitude) > 180) {
+    if (!solution || solution.quality === 0 || (!rtkQualityToGnssQuality(solution.quality) && !solution.movingBase) || Math.abs(solution.latitude) > 90 || Math.abs(solution.longitude) > 180) {
       continue
     }
     const timeMs = rtkSolutionUtcTimeMs(solution)
@@ -339,75 +208,30 @@ export function parseTrackFile(text: string): ParsedTrackFile | null {
   }
 }
 
-function toEcef(point: TrackEpoch): [number, number, number] {
-  const latitude = (point.latitude * Math.PI) / 180
-  const longitude = (point.longitude * Math.PI) / 180
-  const sinLatitude = Math.sin(latitude)
-  const cosLatitude = Math.cos(latitude)
-  const radius = WGS84_A / Math.sqrt(1 - WGS84_E2 * sinLatitude * sinLatitude)
-  return [
-    (radius + (point.height ?? 0)) * cosLatitude * Math.cos(longitude),
-    (radius + (point.height ?? 0)) * cosLatitude * Math.sin(longitude),
-    (radius * (1 - WGS84_E2) + (point.height ?? 0)) * sinLatitude,
-  ]
-}
-
-function toEnu(point: TrackEpoch, origin: TrackEpoch): EnuTrackEpoch {
-  const [x, y, z] = toEcef(point)
-  const [x0, y0, z0] = toEcef(origin)
-  const latitude = (origin.latitude * Math.PI) / 180
-  const longitude = (origin.longitude * Math.PI) / 180
-  const sinLatitude = Math.sin(latitude)
-  const cosLatitude = Math.cos(latitude)
-  const sinLongitude = Math.sin(longitude)
-  const cosLongitude = Math.cos(longitude)
-  const dx = x - x0
-  const dy = y - y0
-  const dz = z - z0
-  return {
-    ...point,
-    east: -sinLongitude * dx + cosLongitude * dy,
-    north: -sinLatitude * cosLongitude * dx - sinLatitude * sinLongitude * dy + cosLatitude * dz,
-    up: cosLatitude * cosLongitude * dx + cosLatitude * sinLongitude * dy + sinLatitude * dz,
+export function trackProjector(origin: TrackEpoch) {
+  const frame = createLocalFrame(origin)
+  return (point:TrackEpoch): EnuTrackEpoch => {
+    const [east,north,up] = frame.project(point)
+    return {...point,east,north,up}
   }
 }
 
 function ascending(points: EnuTrackEpoch[]): EnuTrackEpoch[] {
-  return points
-    .map((point, index) => ({ point, index }))
-    .sort((a, b) => a.point.timeMs - b.point.timeMs || a.index - b.index)
-    .map(({ point }) => point)
+  return points.sort((a, b) => a.timeMs - b.timeMs)
 }
 
-/** Use A's first valid position as the common origin, including when B loaded first. */
-export function compareTracks(
-  inputA: readonly TrackEpoch[],
-  inputB: readonly TrackEpoch[],
-  toleranceMs = TRACK_TIME_TOLERANCE_MS,
-  originOverride?: TrackEpoch,
-): TrackComparison | null {
-  const origin = originOverride ?? inputA[0] ?? inputB[0]
-  if (!origin) return null
-  const firstA = inputA[0]
-  const firstB = inputB[0]
-  const referenceOffset =
-    firstA && firstB && (firstA.timeMs < MS_PER_DAY || firstB.timeMs < MS_PER_DAY)
-      ? dayOffset(firstB.timeMs, firstA.timeMs)
-      : 0
-  const trackA = ascending(inputA.map((point) => toEnu(point, origin)))
-  const trackB = ascending(
-    inputB.map((point) => {
-      if (referenceOffset === 0 || !firstA) return toEnu(point, origin)
-      const timeMs = point.timeMs + referenceOffset
-      return toEnu(
-        { ...point, timeMs, timeLabel: timeLabel(timeMs, firstA.timeMs >= MS_PER_DAY) },
-        origin,
-      )
-    }),
-  )
-  const differences: TrackDifference[] = []
-  let indexA = 0
-  let indexB = 0
+function projectReference(firstA: TrackEpoch | undefined, input: readonly TrackEpoch[], project: ReturnType<typeof trackProjector>) {
+  const firstB = input[0]
+  const offset = firstA && firstB && (firstA.timeMs < MS_PER_DAY || firstB.timeMs < MS_PER_DAY)
+    ? dayOffset(firstB.timeMs, firstA.timeMs) : 0
+  return ascending(input.map(point => {
+    if (!offset || !firstA) return project(point)
+    const timeMs = point.timeMs + offset
+    return project({...point,timeMs,timeLabel:timeLabel(timeMs, firstA.timeMs >= MS_PER_DAY)})
+  }))
+}
+
+function appendMatches({trackA,trackB,differences}:TrackComparison, indexA:number, indexB:number, toleranceMs:number) {
   while (indexA < trackA.length && indexB < trackB.length) {
     const a = trackA[indexA]
     const b = trackB[indexB]
@@ -421,38 +245,81 @@ export function compareTracks(
       continue
     }
     differences.push({
-      mainIndex: indexA,
-      referenceIndex: indexB,
-      timeMs: a.timeMs,
-      timeLabel: a.timeLabel,
-      east: a.east - b.east,
-      north: a.north - b.north,
+      mainIndex: indexA, referenceIndex: indexB, timeMs: a.timeMs, timeLabel: a.timeLabel,
+      east: a.east - b.east, north: a.north - b.north,
       up: a.height === null || b.height === null ? null : a.up - b.up,
       quality: Math.max(a.quality, b.quality),
     })
-    indexA += 1
-    indexB += 1
+    indexA++
+    indexB++
   }
-  return { trackA, trackB, differences }
+  return indexB
+}
+
+/** Both inputs are immutable prefixes. Replace the array to reset or correct an epoch.
+ * References are file snapshots and share a single growing ENU projection of the main track. */
+export class TrackComparisonIndex {
+  private source?: readonly TrackEpoch[]
+  private origin?: TrackEpoch
+  private trackA:EnuTrackEpoch[] = []
+  private references = new WeakMap<readonly TrackEpoch[],{trackB:EnuTrackEpoch[], differences:TrackDifference[], a:number, b:number}>()
+  private project?: ReturnType<typeof trackProjector>
+
+  constructor(private readonly toleranceMs = TRACK_TIME_TOLERANCE_MS) {}
+
+  clear() {
+    this.source = undefined
+    this.origin = undefined
+    this.project = undefined
+    this.trackA = []
+    this.references = new WeakMap()
+  }
+
+  compare(inputA:readonly TrackEpoch[], inputB:readonly TrackEpoch[], origin = inputA[0] ?? inputB[0]):TrackComparison|null {
+    if (!origin) return null
+    if (this.source !== inputA || this.origin !== origin || inputA.length < this.trackA.length || !this.project) {
+      this.clear()
+      this.source = inputA
+      this.origin = origin
+      this.project = trackProjector(origin)
+      this.trackA = ascending(inputA.map(this.project))
+    } else if (inputA.length > this.trackA.length) {
+      const tail = inputA.slice(this.trackA.length).map(this.project)
+      if (tail.some((p,i) => p.timeMs < (i ? tail[i-1] : this.trackA.at(-1)!)?.timeMs)) {
+        this.trackA = ascending(this.trackA.concat(tail))
+        this.references = new WeakMap()
+      } else {
+        for(const point of tail) this.trackA.push(point)
+      }
+    }
+    let entry = this.references.get(inputB)
+    if (!entry) {
+      entry = {trackB:projectReference(inputA[0],inputB,this.project),differences:[],a:0,b:0}
+      this.references.set(inputB,entry)
+    }
+    const result = {trackA:this.trackA,trackB:entry.trackB,differences:entry.differences}
+    entry.b = appendMatches(result,entry.a,entry.b,this.toleranceMs)
+    entry.a = this.trackA.length
+    return result
+  }
+}
+
+export function compareTracks(inputA:readonly TrackEpoch[],inputB:readonly TrackEpoch[],toleranceMs=TRACK_TIME_TOLERANCE_MS,originOverride?:TrackEpoch) {
+  return new TrackComparisonIndex(toleranceMs).compare(inputA,inputB,originOverride)
+}
+
+export function projectedSpeed(points:readonly EnuTrackEpoch[],index:number): number|null {
+  const point = points[index]
+  if (point.speedKmh != null && Number.isFinite(point.speedKmh)) return point.speedKmh
+  const previous = points[index-1]
+  if (!previous || previous.timeMs >= point.timeMs) return null
+  return Math.hypot(point.east-previous.east,point.north-previous.north) * 3600 / (point.timeMs-previous.timeMs)
 }
 
 export function trackSpeedKmh(points: readonly TrackEpoch[]): Array<number | null> {
-  const positions = compareTracks(points, [])?.trackA ?? []
-  const speeds: Array<number | null> = Array.from({ length: points.length }, () => null)
-  for (let index = 0; index < points.length; index += 1) {
-    const reported = points[index].speedKmh
-    if (typeof reported === 'number' && Number.isFinite(reported)) {
-      speeds[index] = reported
-      continue
-    }
-    if (index === 0) continue
-    const elapsedSeconds = (points[index].timeMs - points[index - 1].timeMs) / 1000
-    if (elapsedSeconds <= 0) continue
-    const east = positions[index].east - positions[index - 1].east
-    const north = positions[index].north - positions[index - 1].north
-    speeds[index] = (Math.hypot(east, north) / elapsedSeconds) * 3.6
-  }
-  return speeds
+  if (!points.length) return []
+  const positions = points.map(trackProjector(points[0]))
+  return positions.map((_, index)=>projectedSpeed(positions,index))
 }
 
 export function toDeviationPoints(

@@ -1,3 +1,4 @@
+import {createRendererBridge} from './RendererBridge'
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
 import type { CameraStreamConnection } from '../../src/core/camera/CameraStreamProtocol'
 
@@ -65,10 +66,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     autoDownload: boolean
     ignoredVersion?: string
   }) => ipcRenderer.send('update-set-prefs', prefs),
-  lidarMcapReadFile: (path: string) => ipcRenderer.invoke('lidar-mcap-read-file', path),
+  binaryFileInfo: (path:string)=>ipcRenderer.invoke('binary-file-info',path),
+  binaryFileRead: (path:string,offset:number,length:number,lastModified:number)=>
+    ipcRenderer.invoke('binary-file-read',path,offset,length,lastModified),
   lidarMcapListFamily: (path: string) =>
     ipcRenderer.invoke('lidar-mcap-list-family', path) as Promise<string[]>,
-  gnssRawReadFile: (path: string) => ipcRenderer.invoke('gnssraw-read-file', path),
   gnssSppFileInfo: (path: string) => ipcRenderer.invoke('gnss-spp-file-info', path),
   gnssSppFileRead: (path: string, offset: number, length: number) =>
     ipcRenderer.invoke('gnss-spp-file-read', path, offset, length),
@@ -112,39 +114,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       import('../../src/core/handoff/AppHandoff').AppHandoffArtifact
     >,
 })
-const listenerMap = new Map<string, Map<Function, (...args: unknown[]) => void>>()
-
-contextBridge.exposeInMainWorld('ipcRenderer', {
-  on(...args: Parameters<typeof ipcRenderer.on>) {
-    const [channel, listener] = args
-    const wrapped = (event: unknown, ...listenerArgs: unknown[]) =>
-      listener(event as never, ...listenerArgs)
-    const channelListeners = listenerMap.get(channel) ?? new Map()
-    channelListeners.set(listener, wrapped)
-    listenerMap.set(channel, channelListeners)
-    ipcRenderer.on(channel, wrapped)
-  },
-  off(...args: Parameters<typeof ipcRenderer.off>) {
-    const [channel, listener] = args
-    const channelListeners = listenerMap.get(channel)
-    const wrapped = channelListeners?.get(listener)
-    if (wrapped) {
-      ipcRenderer.off(channel, wrapped)
-      channelListeners?.delete(listener)
-    }
-  },
-  send(...args: Parameters<typeof ipcRenderer.send>) {
-    const [channel, ...omit] = args
-    return ipcRenderer.send(channel, ...omit)
-  },
-  invoke(...args: Parameters<typeof ipcRenderer.invoke>) {
-    const [channel, ...omit] = args
-    return ipcRenderer.invoke(channel, ...omit)
-  },
-
-  // You can expose other APTs you need here.
-  // ...
-})
+contextBridge.exposeInMainWorld('ipcRenderer',createRendererBridge(ipcRenderer))
 
 // --------- Preload scripts loading ---------
 function domReady(condition: string[] = ['complete', 'interactive']) {
@@ -152,11 +122,12 @@ function domReady(condition: string[] = ['complete', 'interactive']) {
     if (condition.includes(document.readyState)) {
       resolve(true)
     } else {
-      document.addEventListener('readystatechange', () => {
-        if (condition.includes(document.readyState)) {
-          resolve(true)
-        }
-      })
+      const ready=()=>{
+        if(!condition.includes(document.readyState))return
+        document.removeEventListener('readystatechange',ready)
+        resolve(true)
+      }
+      document.addEventListener('readystatechange',ready)
     }
   })
 }

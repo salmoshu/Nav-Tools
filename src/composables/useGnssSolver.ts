@@ -66,7 +66,7 @@ function createSolver() {
     }
   }
 
-  for (const channel of ['rtkpost-log', 'rtknavi-log']) {
+  for (const channel of ['rtkpost-log', 'rtknavi-log'] as const) {
     window.ipcRenderer?.on(channel, (_event, payload: { runId: string; chunk: string }) => {
       if (payload?.runId === session.runId.value && typeof payload.chunk === 'string')
         session.appendLog(payload.chunk, payload.runId)

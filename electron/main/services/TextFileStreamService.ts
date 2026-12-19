@@ -26,10 +26,21 @@ export interface TextFileStreamChunk {
 
 export class TextFileStreamService {
   private readonly sessions = new Map<string, TextFileSession>()
+  private readonly opening = new Map<string,{ownerId:number,task:Promise<{totalBytes:number}>}>()
+  private readonly closing = new Set<Promise<void>>()
+  private stopped=false
 
-  public async start(ownerId: number, value: unknown): Promise<{ totalBytes: number }> {
-    const request = normalizeRequest(value)
-    const key = sessionKey(ownerId, request.requestId)
+  public async start(ownerId:number,value:unknown):Promise<{totalBytes:number}>{
+    if(this.stopped)throw new Error('应用正在关闭')
+    const request=normalizeRequest(value)
+    const key=sessionKey(ownerId,request.requestId)
+    if(this.opening.has(key))throw new Error('文件正在打开')
+    const task=this.openSession(ownerId,request,key)
+    this.opening.set(key,{ownerId,task})
+    try{return await task}finally{this.opening.delete(key)}
+  }
+
+  private async openSession(ownerId:number,request:TextFileStreamRequest,key:string){
     await this.closeByKey(key)
     const handle = await open(request.path, 'r')
 
@@ -83,11 +94,21 @@ export class TextFileStreamService {
     }
   }
 
-  public close(ownerId: number, requestId: unknown): Promise<void> {
-    return this.closeByKey(sessionKey(ownerId, String(requestId ?? '').trim()))
+  public async close(ownerId: number, requestId: unknown): Promise<void> {
+    const key=sessionKey(ownerId,String(requestId??'').trim())
+    await this.opening.get(key)?.task.catch(()=>undefined)
+    return this.closeByKey(key)
+  }
+
+  public async closeAll(){
+    this.stopped=true
+    await Promise.allSettled([...this.opening.values()].map(entry=>entry.task))
+    await Promise.all([...this.sessions.keys()].map(key=>this.closeByKey(key)))
+    await Promise.allSettled([...this.closing])
   }
 
   public async closeOwner(ownerId: number): Promise<void> {
+    await Promise.allSettled([...this.opening.values()].filter(entry=>entry.ownerId===ownerId).map(entry=>entry.task))
     await Promise.all(
       Array.from(this.sessions.entries())
         .filter(([, session]) => session.ownerId === ownerId)
@@ -110,7 +131,9 @@ export class TextFileStreamService {
     const session = this.sessions.get(key)
     if (!session) return
     this.sessions.delete(key)
-    await session.handle.close().catch(() => undefined)
+    const task=session.handle.close().catch(()=>undefined)
+    this.closing.add(task)
+    try{await task}finally{this.closing.delete(task)}
   }
 }
 

@@ -47,6 +47,7 @@ const cameraStreamError = ref('')
 const retryingConnections = ref<string[]>([])
 const cameraVideoStorage = new CameraVideoStorage(new JsonStorage(localStorage))
 interface MeasurementSnapshot {
+  hasPassword?:boolean
   ssh?: { state: string; host: string; port: number; detail?: string } | null
 }
 const calibrationSsh = ref<MeasurementSnapshot['ssh']>(null)
@@ -57,6 +58,14 @@ const cameraAccess = ref({
   password: '',
   hasPassword: false,
 })
+let savedEndpoint=''
+function endpointKey(value:typeof cameraAccess.value){
+  return JSON.stringify([value.host.trim(),value.port,value.username.trim()])
+}
+watch(()=>endpointKey(cameraAccess.value),(key)=>{
+  cameraAccess.value.password=''
+  cameraAccess.value.hasPassword=key===savedEndpoint
+},{flush:'sync'})
 let cameraAccessLoaded = false
 let cameraAccessLoading: Promise<void> | undefined
 const cameraSshConfigVisible = ref(false)
@@ -146,6 +155,8 @@ async function loadCameraAccess(): Promise<void> {
         password: '',
         hasPassword: access?.hasPassword ?? false,
       }
+      savedEndpoint=access?.hasPassword ? endpointKey(cameraAccess.value) : ''
+      cameraAccess.value.hasPassword=Boolean(savedEndpoint)
       cameraAccessLoaded = true
     })().finally(() => {
       cameraAccessLoading = undefined
@@ -159,9 +170,6 @@ async function configureCameraSsh(): Promise<void> {
   cameraSshPasswordLoading.value = true
   try {
     await loadCameraAccess()
-    if (cameraAccess.value.password || !cameraAccess.value.hasPassword) return
-    const password = await window.ipcRenderer.invoke('camera-calibration-password')
-    if (cameraSshConfigVisible.value) cameraAccess.value.password = password
   } catch (error) {
     cameraSshError.value = error instanceof Error ? error.message : String(error)
   } finally {
@@ -201,7 +209,9 @@ async function startCalibrationObservation(fallbackHost: string): Promise<boolea
       throw new Error(snapshot?.ssh?.detail || t('app.toolbar.appConnSshFailed'))
     }
     applyMeasurementSnapshot(snapshot)
-    cameraAccess.value = { ...access, host, password: '', hasPassword: true }
+    const connected={ ...access, host, password:'', hasPassword:snapshot.hasPassword ?? access.hasPassword }
+    savedEndpoint=connected.hasPassword ? endpointKey(connected) : ''
+    cameraAccess.value = connected
     return true
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)

@@ -67,6 +67,7 @@ const {
 } = useNmea()
 const {
   addRawData: addFlowData,
+  finishRawData: finishFlowData,
   initRawData: initFlowData,
   appendRecord: appendFlowRecord,
   clearRawData: clearFlowData,
@@ -75,6 +76,7 @@ const {
 const {
   addMessages: initFlowConsole,
   addMessage: addFlowConsole,
+  finishMessages:finishFlowConsole,
   addRtcmMessages,
   beginFileReplayMessages,
   addFileReplayData,
@@ -492,6 +494,8 @@ function finishStreamDetection(): void {
     sppStreamDrain = task
   }
   else for (const pending of streamPendingText) routeIncomingData(pending.display, pending.decoded)
+  finishFlowData()
+  finishFlowConsole()
   streamProbe = []
   streamPendingText = []
   streamRtcm = undefined
@@ -799,7 +803,7 @@ serialService.onDisconnected((data) => {
   stopLiveGnssHistory()
   void serialService.listPorts().then((ports) => {
     serialPorts.value = ports
-  })
+  }).catch((error)=>console.warn('刷新串口列表失败',error))
   ElMessage({
     message: t('data.serialDisconnected', { path: data.path }),
     type: 'warning',
@@ -1109,6 +1113,7 @@ async function loadTextTimelineSource(
   readSource: GnssTimelineReader,
   options: {
     projectFlow?: boolean
+    mode?: 'loaded'|'replay'
     readCheckpoints?: () => Promise<readonly FileReplayCheckpoint[] | undefined>
   } = {},
 ): Promise<void> {
@@ -1174,7 +1179,7 @@ async function loadTextTimelineSource(
     if (projectFlow) flowData.value.isBatchData = true
 
     const attached = fileTimeline.attachTimeline(store, {
-      mode: 'replay',
+      mode: options.mode ?? 'replay',
       speed: fileReplaySpeed.value,
       startElapsedMilliseconds: fileStartOffset.value * 1000,
       applyEpoch,
@@ -1197,9 +1202,12 @@ function loadTextTimeline(path: string): Promise<void> | null {
         ? (onChunk, onProgress) => textFileStreamService.read(path, { onChunk, onProgress })
         : null
   if (!readSource) return null
-  const positionBytes = filePositionBytes.value
-  return loadTextTimelineSource(readSource, {
-    readCheckpoints: window.ipcRenderer
+  return loadTextTimelineSource(readSource, {readCheckpoints:checkpointReader(path)})
+}
+
+function checkpointReader(path:string) {
+  const positionBytes=filePositionBytes.value
+  return window.ipcRenderer
       ? async () => {
           try {
             return (await filePlaybackService.readCheckpoints(path, positionBytes)) ?? undefined
@@ -1208,8 +1216,7 @@ function loadTextTimeline(path: string): Promise<void> | null {
             throw error
           }
         }
-      : undefined,
-  })
+      : undefined
 }
 
 /** time-tag 缺失/无效（纯文本文件没有伴生 .tag）时回落到样本时钟回放。 */
@@ -2294,7 +2301,7 @@ export function useDevice() {
         await loadTextTimelineSource(
           (onChunk, onProgress) =>
             textFileStreamService.read(file.path, { onChunk, onProgress }),
-          { projectFlow },
+          { projectFlow,mode:'loaded',readCheckpoints: checkpointReader(file.path) },
         )
       }
       if (generation !== workspaceDataGeneration) return false

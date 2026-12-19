@@ -129,6 +129,8 @@ import { findPositionEpoch } from '@/core/gnss/EpochSelection'
 import { fixStatusColor } from '@/components/windows/gnss/fixStatusColors'
 import { createTrackSimplifier } from '@/core/gnss/TrackSimplification'
 import { sanitizeMapTrackPoints } from '@/core/gnss/MapTileCache'
+import { createLocalFrame } from '@/core/gnss/LocalFrame'
+import { enuToLlh } from '@/core/gnsslib/RtkSolution'
 import { GNSS_MIN_VISIBLE_SPAN_METERS } from '@/core/deviation/DeviationViewport'
 import { t } from '@/i18n'
 
@@ -376,12 +378,10 @@ function emitViewChangeWithState(synchronized: boolean): void {
     (EARTH_CIRCUMFERENCE_METERS * Math.max(0.05, Math.cos((center.lat * Math.PI) / 180))) /
     Math.pow(2, map.getZoom() + 8)
   const view = props.viewSync
-  const anchorLatitudeRadians = view ? (view.anchorLatitude * Math.PI) / 180 : 0
-  const metersPerLongitude = view ? 111320 * Math.max(0.05, Math.cos(anchorLatitudeRadians)) : 1
-  const centerE = view
-    ? view.anchorE + (center.lng - view.anchorLongitude) * metersPerLongitude
-    : undefined
-  const centerN = view ? view.anchorN + (center.lat - view.anchorLatitude) * 110574 : undefined
+  const offset = view ? createLocalFrame({latitude:view.anchorLatitude,longitude:view.anchorLongitude,height:0})
+    .project({latitude:center.lat,longitude:center.lng,height:0}) : undefined
+  const centerE = view && offset ? view.anchorE + offset[0] : undefined
+  const centerN = view && offset ? view.anchorN + offset[1] : undefined
   emit('view-change', {
     spanMeters: Math.max(GNSS_MIN_VISIBLE_SPAN_METERS, metersPerPixel * widthPixels),
     widthPixels,
@@ -408,10 +408,10 @@ function syncViewFromDeviation(): void {
     return
   }
 
-  const anchorLatitudeRadians = (view.anchorLatitude * Math.PI) / 180
-  const metersPerLongitude = 111320 * Math.max(0.05, Math.cos(anchorLatitudeRadians))
-  const centerLatitude = view.anchorLatitude + (view.centerN - view.anchorN) / 110574
-  const centerLongitude = view.anchorLongitude + (view.centerE - view.anchorE) / metersPerLongitude
+  const geodeticCenter = enuToLlh(view.centerE-view.anchorE, view.centerN-view.anchorN,0,
+    {latitude:view.anchorLatitude,longitude:view.anchorLongitude,height:0})
+  if (!geodeticCenter) return
+  const {latitude:centerLatitude,longitude:centerLongitude} = geodeticCenter
   const widthPixels = Math.max(1, view.widthPixels || map.getSize().x)
   const centerLatitudeRadians = (centerLatitude * Math.PI) / 180
   const metersPerPixel = view.spanMeters / widthPixels
@@ -776,7 +776,11 @@ function updateCurrentPosition(forceFollow = false): void {
     latitude = selected.latitude
     quality = attitude.history.value.getValue('QUALITY', current.index) ?? 0
   }
-  if (!map || !positionMarker || !isValidPosition(longitude, latitude)) return
+  if (!map || !positionMarker) return
+  if (!quality || !isValidPosition(longitude, latitude)) {
+    positionMarker.remove()
+    return
+  }
 
   const latlng: L.LatLngExpression = [Number(latitude), Number(longitude)]
   const now = performance.now()

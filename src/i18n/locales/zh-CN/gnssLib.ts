@@ -353,6 +353,7 @@ export default {
     quality4: 'DGPS',
     quality5: '单点解',
     quality6: 'PPP',
+    quality7: '航位推算',
     qualityOther: '无有效解',
   },
 }

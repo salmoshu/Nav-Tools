@@ -16,6 +16,7 @@ describe('GNSS solution status colors', () => {
       4: '#008000',
       5: '#ffa500',
       6: '#800080',
+      9: '#008b8b',
     })
     expect(fixStatusColor(99)).toBe(DEFAULT_FIX_STATUS_COLOR)
     expect(fixStatusColorRgb01(4)).toEqual([0, 128 / 255, 0])

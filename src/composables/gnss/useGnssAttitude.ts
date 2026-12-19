@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef, triggerRef } from 'vue'
 import { NumericEpochStore } from '@/core/gnss/NumericEpochStore'
 import { parseNmeaHeading, type NmeaTrueHeading } from '@/core/data/NmeaHeading'
+import { createLocalFrame } from '@/core/gnss/LocalFrame'
 import { validateNmeaChecksum } from '@/core/data/NmeaStreamParser'
 import { ecefToLlh, type RtkSolution, type RtkSolutionReference } from '@/core/gnsslib/RtkSolution'
 import type { MovingBaseEpoch, Vector3 } from '@/core/gnsslib/MovingBase'
@@ -74,24 +75,8 @@ const mbFields = [
 const nmeaFields = [...common, 'LAT', 'LON', 'ALT']
 const scaled = (x: number | null, scale: number) => (x === null ? null : x * scale)
 
-/** Both trajectories must share a fixed origin. The baseline ENU in a file moves with Base. */
 function localFrame(origin: Vector3, llh: RtkSolutionReference) {
-  const lat = (llh.latitude * Math.PI) / 180,
-    lon = (llh.longitude * Math.PI) / 180
-  const sl = Math.sin(lon),
-    cl = Math.cos(lon),
-    sp = Math.sin(lat),
-    cp = Math.cos(lat)
-  return (point: Vector3): Vector3 => {
-    const x = point[0] - origin[0],
-      y = point[1] - origin[1],
-      z = point[2] - origin[2]
-    return [
-      -sl * x + cl * y,
-      -sp * cl * x - sp * sl * y + cp * z,
-      cp * cl * x + cp * sl * y + sp * z,
-    ]
-  }
+  return createLocalFrame(llh,origin).fromEcef
 }
 
 export function readMovingBase(store: NumericEpochStore, index: number): MovingBaseEpoch {
@@ -158,7 +143,7 @@ export function createGnssAttitude(
   nmeaHistory?: () => {
     counts: NumericEpochStore
     positions: NumericEpochStore
-    heightField: 'ALTITUDE_MSL' | 'HEIGHT'
+    heightField: 'ALTITUDE' | 'HEIGHT'
   },
 ) {
   const source = ref<'mb' | 'nmea' | null>(null)

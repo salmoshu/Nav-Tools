@@ -40,6 +40,7 @@ export class IapUpgradeService {
   private pendingFrame: PendingFrame | undefined
   private fatalError: Error | undefined
   private cancelled = false
+  private task?:Promise<void>
   private unsubscribeData: (() => void) | undefined
   private unsubscribeError: (() => void) | undefined
   private unsubscribeDisconnected: (() => void) | undefined
@@ -67,8 +68,13 @@ export class IapUpgradeService {
       protocolName: request.protocolName,
     }
     this.emitState()
-    void this.run()
+    this.task=this.run()
     return { ...this.snapshot }
+  }
+
+  public async cancelAndWait(){
+    this.cancel()
+    await this.task
   }
 
   public cancel(): void {

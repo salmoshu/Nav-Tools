@@ -365,10 +365,8 @@ test('a recent recording reopens all parts and an edited path uses the new file'
           getWindowState: async () => ({ maximized: false, alwaysOnTop: false }),
           setUpdaterPrefs() {},
           getPathForFile: (file: File) => file.name,
-          lidarMcapReadFile: async (path: string) => {
-            readPaths.push(path)
-            return { data: bytes }
-          },
+          binaryFileInfo: async (path:string)=>{readPaths.push(path);return {size:bytes.length,lastModified:1}},
+          binaryFileRead: async (_path:string,offset:number,length:number)=>new Uint8Array(bytes.slice(offset,offset+length)).buffer,
         },
       })
     },
