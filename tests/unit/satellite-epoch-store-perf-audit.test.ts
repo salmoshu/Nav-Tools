@@ -86,18 +86,21 @@ describe('SatelliteEpochStore 12-hour performance audit', () => {
       chartPreparationSamples[Math.floor(chartPreparationSamples.length / 2)]
     const worstMs = extractionSamples[extractionSamples.length - 1]
     const rangeMaxStarted = performance.now()
-    store.getRangeMax('TOTAL', 0, store.length - 1)
-    const rangeMaxMs = performance.now() - rangeMaxStarted
+    const peak = store.getRangeMax('TOTAL', 0, store.length - 1)
+    const initialRangeMs = performance.now() - rangeMaxStarted
+    const rangeRepeatStarted = performance.now()
+    expect(store.getRangeMax('TOTAL', 0, store.length - 1)).toBe(peak)
+    const rangeMaxMs = performance.now() - rangeRepeatStarted
     // The store allocates 30 bytes per epoch of TypedArray capacity:
     // time(8) + wall time(4) + 6 counts(12) + total(4) + flags(2).
-    const typedArrayBytes = store.capacity * 30
+    const typedArrayBytes = store.capacity * 30 + store.indexBytes
 
     console.info(
       `[nsat-perf-audit] append=${appendMs.toFixed(1)}ms ` +
         `sevenSeriesMedian=${medianMs.toFixed(1)}ms ` +
         `sevenSeriesWorst=${worstMs.toFixed(1)}ms ` +
         `chartPreparationMedian=${chartPreparationMedianMs.toFixed(1)}ms ` +
-        `rangeMax=${rangeMaxMs.toFixed(1)}ms ` +
+        `rangeMaxFirst=${initialRangeMs.toFixed(1)}ms rangeMax=${rangeMaxMs.toFixed(1)}ms ` +
         `typedArrays=${(typedArrayBytes / 1024 / 1024).toFixed(2)}MiB ` +
         `capacity=${store.capacity}`,
     )

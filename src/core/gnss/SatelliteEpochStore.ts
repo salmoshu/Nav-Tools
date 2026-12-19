@@ -3,6 +3,7 @@ import {
   type SatelliteEpochConstellation,
   type SatelliteEpochSample,
 } from './SatelliteEpochAssembler'
+import { EpochSeriesIndex, type NumericSeriesExtraction } from './EpochSeriesIndex'
 
 /**
  * Compact, chunked, append-only epoch store for GNSS satellite-count series.
@@ -102,6 +103,15 @@ export class SatelliteEpochStore {
   private chunks: EpochChunk[] = []
   private _length = 0
   private minInterval = Infinity
+  private readonly series = new Map<Field, EpochSeriesIndex>()
+  private readonly ranges = new Map<Field, EpochSeriesIndex>()
+
+  public get indexBytes(): number {
+    let bytes = 0
+    for (const index of this.series.values()) bytes += index.byteLength
+    for (const index of this.ranges.values()) bytes += index.byteLength
+    return bytes
+  }
 
   public constructor(options: { chunkSize?: number } = {}) {
     this.chunkSize = Math.max(1, Math.floor(options.chunkSize ?? DEFAULT_CHUNK_SIZE))
@@ -188,6 +198,8 @@ export class SatelliteEpochStore {
 
   public clear(): void {
     this.chunks = []
+    this.series.clear()
+    this.ranges.clear()
     this._length = 0
     this.minInterval = Infinity
   }
@@ -262,11 +274,20 @@ export class SatelliteEpochStore {
     return this.chunkOf(index).complete[this.localOf(index)] === 1
   }
 
-  private hasBreakBetween(previous: number, current: number): boolean {
-    for (let index = previous + 1; index <= current; index += 1) {
-      if (this.isGap(index) || !this.isComplete(index)) return true
+  private seriesFor(field: Field, includeIncomplete: boolean): EpochSeriesIndex {
+    const key = normalizeField(field)
+    const cache = includeIncomplete ? this.ranges : this.series
+    let series = cache.get(key)
+    if (!series) {
+      series = includeIncomplete
+        ? new EpochSeriesIndex((index) => this.getValue(index, key))
+        : new EpochSeriesIndex(
+            (index) => (this.isComplete(index) ? this.getValue(index, key) : NaN),
+            (index) => this.isGap(index),
+          )
+      cache.set(key, series)
     }
-    return false
+    return series
   }
 
   /**
@@ -318,142 +339,13 @@ export class SatelliteEpochStore {
     start: number,
     end: number,
     maxPoints: number,
-  ): { points: number[]; segments: number[]; lod: boolean } {
-    const f = normalizeField(field as string)
-    if (this._length === 0 || maxPoints <= 0) {
-      return { points: [], segments: [], lod: false }
-    }
-    const from = Math.max(0, Math.min(start, this._length - 1))
-    const to = Math.max(from, Math.min(end, this._length - 1))
-
-    const completeIndices: number[] = []
-    let needsLod = false
-    for (let i = from; i <= to; i += 1) {
-      if (!this.isComplete(i)) continue
-      completeIndices.push(i)
-      if (completeIndices.length > maxPoints) {
-        needsLod = true
-        break
-      }
-    }
-
-    const selected = needsLod ? this.decimateRange(from, to, f, maxPoints) : completeIndices
-    if (selected.length === 0) {
-      return { points: [], segments: [], lod: false }
-    }
-
-    const points: number[] = []
-    for (const idx of selected) points.push(idx, this.getValue(idx, f))
-
-    const segments: number[] = []
-    let stripStart = 0
-    let stripLen = 1
-    for (let j = 1; j < selected.length; j += 1) {
-      const prev = selected[j - 1]
-      const cur = selected[j]
-      const connected = needsLod
-        ? !this.hasBreakBetween(prev, cur)
-        : cur === prev + 1 && !this.isGap(cur)
-      if (connected) {
-        stripLen += 1
-      } else {
-        segments.push(stripStart, stripLen)
-        stripStart = j
-        stripLen = 1
-      }
-    }
-    segments.push(stripStart, stripLen)
-
-    return { points, segments, lod: needsLod }
+  ): NumericSeriesExtraction {
+    return this.seriesFor(field, false).extract(this._length, start, end, maxPoints)
   }
 
-  /**
-   * Pixel-oriented min/max decimation without allocating an O(epochCount)
-   * temporary array. Each raw-index bucket contributes its two extremes, while
-   * the first and last complete epochs remain explicit.
-   */
-  private decimateRange(from: number, to: number, field: Field, maxPoints: number): number[] {
-    let first = -1
-    let last = -1
-    for (let index = from; index <= to; index += 1) {
-      if (this.isComplete(index)) {
-        first = index
-        break
-      }
-    }
-    for (let index = to; index >= from; index -= 1) {
-      if (this.isComplete(index)) {
-        last = index
-        break
-      }
-    }
-    if (first < 0) return []
-    if (maxPoints === 1 || first === last) return [first]
-    if (maxPoints === 2) return [first, last]
-    if (maxPoints === 3) {
-      const baseline = (this.getValue(first, field) + this.getValue(last, field)) / 2
-      let extreme = first
-      let deviation = -1
-      for (let index = first + 1; index < last; index += 1) {
-        if (!this.isComplete(index)) continue
-        const nextDeviation = Math.abs(this.getValue(index, field) - baseline)
-        if (nextDeviation > deviation) {
-          extreme = index
-          deviation = nextDeviation
-        }
-      }
-      return extreme === first ? [first, last] : [first, extreme, last]
-    }
-
-    const selected = new Set<number>()
-    selected.add(first)
-    selected.add(last)
-
-    const interiorStart = first + 1
-    const interiorEnd = last
-    const interiorLength = Math.max(0, interiorEnd - interiorStart)
-    const bucketCount = Math.max(1, Math.floor((maxPoints - 2) / 2))
-
-    for (let bucket = 0; bucket < bucketCount; bucket += 1) {
-      const start = interiorStart + Math.floor((interiorLength * bucket) / bucketCount)
-      const end = interiorStart + Math.floor((interiorLength * (bucket + 1)) / bucketCount)
-      let minIndex = -1
-      let maxIndex = -1
-      let minValue = Infinity
-      let maxValue = -Infinity
-
-      for (let index = start; index < end; index += 1) {
-        if (!this.isComplete(index)) continue
-        const value = this.getValue(index, field)
-        if (value < minValue) {
-          minValue = value
-          minIndex = index
-        }
-        if (value > maxValue) {
-          maxValue = value
-          maxIndex = index
-        }
-      }
-
-      if (minIndex >= 0) selected.add(minIndex)
-      if (maxIndex >= 0) selected.add(maxIndex)
-    }
-
-    return [...selected].sort((a, b) => a - b)
-  }
-
-  /** Maximum `field` value over [start, end] (all epochs, complete or not). */
+  /** Maximum field value over the inclusive range, including incomplete epochs. */
   public getRangeMax(field: Field, start: number, end: number): number {
-    if (this._length === 0) return 0
-    const f = normalizeField(field as string)
-    const from = Math.max(0, Math.min(start, this._length - 1))
-    const to = Math.max(from, Math.min(end, this._length - 1))
-    let max = -Infinity
-    for (let i = from; i <= to; i += 1) {
-      const v = this.getValue(i, f)
-      if (v > max) max = v
-    }
-    return max === -Infinity ? 0 : max
+    return this.seriesFor(field, true).range(this._length, start, end)?.max ?? 0
   }
 }
 

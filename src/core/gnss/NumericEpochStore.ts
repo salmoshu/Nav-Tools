@@ -6,6 +6,13 @@
  * per epoch, which keeps 12 h × 10 Hz workloads practical.
  */
 
+import {
+  EpochSeriesIndex,
+  type NumericRange,
+  type NumericSeriesExtraction,
+} from './EpochSeriesIndex'
+export type { NumericRange, NumericSeriesExtraction } from './EpochSeriesIndex'
+
 export type NumericEpochValues =
   Readonly<Record<string, number | null | undefined>> | readonly (number | null | undefined)[]
 
@@ -17,19 +24,6 @@ export interface NumericEpochStoreOptions {
 export interface NumericEpochAppendOptions {
   /** Replace the last row when it has exactly the same logical timestamp. */
   replaceLast?: boolean
-}
-
-export interface NumericSeriesExtraction {
-  /** Flat `[epochIndex, value, ...]` pairs. */
-  points: number[]
-  /** Flat `[pointOffset, pointCount, ...]` WebGL line-strip ranges. */
-  segments: number[]
-  lod: boolean
-}
-
-export interface NumericRange {
-  min: number
-  max: number
 }
 
 interface EpochChunk {
@@ -121,6 +115,7 @@ export class NumericEpochStore {
   private readonly chunkSize: number
   private readonly valuePrecision: 'float32' | 'float64'
   private readonly fieldIndices = new Map<string, number>()
+  private readonly series = new Map<number, EpochSeriesIndex>()
   private readonly chunks: EpochChunk[] = []
   private _length = 0
   private _generation = 0
@@ -251,6 +246,7 @@ export class NumericEpochStore {
         const chunk = this.chunkAt(lastIndex)
         const local = this.localAt(lastIndex)
         this.writeValues(chunk, local, values)
+        for (const index of this.series.values()) index.invalidate(lastIndex)
         chunk.wallTimes[local] = parsed.wallTime
         return lastIndex
       }
@@ -280,6 +276,7 @@ export class NumericEpochStore {
 
   public clear(): void {
     this._generation++
+    this.series.clear()
     this.chunks.length = 0
     this._length = 0
     this.minimumInterval = Infinity
@@ -342,157 +339,31 @@ export class NumericEpochStore {
     return this.chunkAt(index).gapBefore[this.localAt(index)] === 1
   }
 
-  private hasBreakBetween(fieldIndex: number, previous: number, current: number): boolean {
-    for (let index = previous + 1; index <= current; index += 1) {
-      if (this.isGap(index) || !Number.isFinite(this.rawValue(fieldIndex, index))) return true
+  private seriesFor(field: string): EpochSeriesIndex {
+    const id = this.fieldIndex(field)
+    let series = this.series.get(id)
+    if (!series) {
+      series = new EpochSeriesIndex(
+        (index) => this.rawValue(id, index),
+        (index) => this.isGap(index),
+      )
+      this.series.set(id, series)
     }
-    return false
+    return series
   }
 
-  /**
-   * Extract a field over the inclusive `[start, end]` range. When required,
-   * each display bucket contributes its min and max so short spikes survive.
-   */
+  /** Extract the inclusive range, retaining min/max samples in each display bucket. */
   public extractSeries(
     field: string,
     start: number,
     end: number,
     maxPoints: number,
   ): NumericSeriesExtraction {
-    const fieldIndex = this.fieldIndex(field)
-    const budget = Math.max(0, Math.floor(maxPoints))
-    if (this._length === 0 || budget === 0) {
-      return { points: [], segments: [], lod: false }
-    }
-
-    const from = Math.max(0, Math.min(Math.floor(start), this._length - 1))
-    const to = Math.max(from, Math.min(Math.floor(end), this._length - 1))
-    let finiteCount = 0
-    for (let index = from; index <= to; index += 1) {
-      if (Number.isFinite(this.rawValue(fieldIndex, index))) finiteCount += 1
-    }
-    if (finiteCount === 0) return { points: [], segments: [], lod: false }
-
-    const lod = finiteCount > budget
-    const selected = lod
-      ? this.decimate(fieldIndex, from, to, budget)
-      : this.collectFiniteIndices(fieldIndex, from, to)
-    const points: number[] = []
-    for (const index of selected) points.push(index, this.rawValue(fieldIndex, index))
-
-    const segments: number[] = []
-    if (selected.length > 0) {
-      let segmentStart = 0
-      let segmentLength = 1
-      for (let point = 1; point < selected.length; point += 1) {
-        const previous = selected[point - 1]
-        const current = selected[point]
-        const connected = lod
-          ? !this.hasBreakBetween(fieldIndex, previous, current)
-          : current === previous + 1 && !this.isGap(current)
-        if (connected) {
-          segmentLength += 1
-        } else {
-          segments.push(segmentStart, segmentLength)
-          segmentStart = point
-          segmentLength = 1
-        }
-      }
-      segments.push(segmentStart, segmentLength)
-    }
-
-    return { points, segments, lod }
+    return this.seriesFor(field).extract(this._length, start, end, maxPoints)
   }
 
-  private collectFiniteIndices(fieldIndex: number, from: number, to: number): number[] {
-    const result: number[] = []
-    for (let index = from; index <= to; index += 1) {
-      if (Number.isFinite(this.rawValue(fieldIndex, index))) result.push(index)
-    }
-    return result
-  }
-
-  private decimate(fieldIndex: number, from: number, to: number, budget: number): number[] {
-    let first = -1
-    let last = -1
-    for (let index = from; index <= to; index += 1) {
-      if (Number.isFinite(this.rawValue(fieldIndex, index))) {
-        first = index
-        break
-      }
-    }
-    for (let index = to; index >= from; index -= 1) {
-      if (Number.isFinite(this.rawValue(fieldIndex, index))) {
-        last = index
-        break
-      }
-    }
-    if (first < 0 || budget <= 0) return []
-    if (budget === 1 || first === last) return [first]
-    if (budget === 2) return [first, last]
-
-    if (budget === 3) {
-      const baseline = (this.rawValue(fieldIndex, first) + this.rawValue(fieldIndex, last)) / 2
-      let extreme = -1
-      let largestDeviation = -1
-      for (let index = first + 1; index < last; index += 1) {
-        const value = this.rawValue(fieldIndex, index)
-        if (!Number.isFinite(value)) continue
-        const deviation = Math.abs(value - baseline)
-        if (deviation > largestDeviation) {
-          extreme = index
-          largestDeviation = deviation
-        }
-      }
-      return extreme < 0 ? [first, last] : [first, extreme, last]
-    }
-
-    const selected = new Set<number>([first, last])
-    const interiorStart = first + 1
-    const interiorLength = Math.max(0, last - interiorStart)
-    const bucketCount = Math.max(1, Math.floor((budget - 2) / 2))
-
-    for (let bucket = 0; bucket < bucketCount; bucket += 1) {
-      const bucketStart = interiorStart + Math.floor((interiorLength * bucket) / bucketCount)
-      const bucketEnd = interiorStart + Math.floor((interiorLength * (bucket + 1)) / bucketCount)
-      let minimum = Infinity
-      let maximum = -Infinity
-      let minimumIndex = -1
-      let maximumIndex = -1
-
-      for (let index = bucketStart; index < bucketEnd; index += 1) {
-        const value = this.rawValue(fieldIndex, index)
-        if (!Number.isFinite(value)) continue
-        if (value < minimum) {
-          minimum = value
-          minimumIndex = index
-        }
-        if (value > maximum) {
-          maximum = value
-          maximumIndex = index
-        }
-      }
-      if (minimumIndex >= 0) selected.add(minimumIndex)
-      if (maximumIndex >= 0) selected.add(maximumIndex)
-    }
-
-    return [...selected].sort((left, right) => left - right)
-  }
-
-  /** Return finite extrema over the inclusive range, or `null` when empty. */
+  /** Return finite extrema over the inclusive range, or null when empty. */
   public getRange(field: string, start: number, end: number): NumericRange | null {
-    const fieldIndex = this.fieldIndex(field)
-    if (this._length === 0) return null
-    const from = Math.max(0, Math.min(Math.floor(start), this._length - 1))
-    const to = Math.max(from, Math.min(Math.floor(end), this._length - 1))
-    let min = Infinity
-    let max = -Infinity
-    for (let index = from; index <= to; index += 1) {
-      const value = this.rawValue(fieldIndex, index)
-      if (!Number.isFinite(value)) continue
-      if (value < min) min = value
-      if (value > max) max = value
-    }
-    return min === Infinity ? null : { min, max }
+    return this.seriesFor(field).range(this._length, start, end)
   }
 }

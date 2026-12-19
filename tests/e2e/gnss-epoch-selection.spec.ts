@@ -253,6 +253,11 @@ for (const source of ['serial', 'network'] as const) {
     await expect(page.locator('.flow-console-virtual .timeline-current')).toContainText(
       'GPGGA,123501.00',
     )
+    // The default satellite count view defers rendering off-screen SNR rows.
+    await expect(page.locator('.snr-value')).toHaveCount(0)
+    await page.locator('.snr-container .view-select').click()
+    await page.getByRole('option', { name: 'Table View', exact: true }).click()
+    await expect(page.locator('.snr-value')).toBeVisible()
     await expect(page.locator('.snr-value')).toHaveText('38')
     await expect(page.locator('.gnss-sky-container svg[baseProfile="full"]')).toContainText('G7')
     await page.locator('.file-timeline .timeline-button').first().click()
