@@ -26,8 +26,7 @@ export class NetworkConnectionService {
   private currentOptions: NetworkConnectionOptions | undefined
   private lastUdpRemote: RemoteInfo | undefined
   private dataFormat: NetworkDataFormat = 'ascii'
-  private decoder=new TextDecoder()
-  private intentionalClose = false
+  private decoder = new TextDecoder()
   private readonly rawDataListeners = new Set<(data: Uint8Array) => void>()
 
   /** 原始字节流订阅:不受控制台 hex/ascii 显示格式切换影响 */
@@ -36,45 +35,58 @@ export class NetworkConnectionService {
     return () => this.rawDataListeners.delete(listener)
   }
 
+  private closing?: Promise<void>
   private connecting = false
   private cancelOpen: ((error: Error) => void) | undefined
 
   public async open(options: NetworkConnectionOptions, callbacks: NetworkCallbacks): Promise<void> {
-    if (this.tcpSocket || this.udpSocket) await this.close()
-    this.decoder=new TextDecoder()
+    if (this.connecting) throw new Error('网络连接正在建立')
+    if (this.closing || this.tcpSocket || this.udpSocket) await this.close()
+    if (this.connecting || this.tcpSocket || this.udpSocket) throw new Error('网络连接已更改')
+    this.lastUdpRemote = undefined
+    this.decoder = new TextDecoder()
     this.currentOptions = { ...options, host: options.host.trim() }
-    this.intentionalClose = false
     this.connecting = true
     const resolvedOptions = this.currentOptions
+    let cancel: typeof this.cancelOpen
     try {
       await new Promise<void>((resolve, reject) => {
-        this.cancelOpen = (error: Error) => reject(error)
+        this.cancelOpen = cancel = reject
         if (resolvedOptions.protocol === 'tcp')
           void this.openTcp(resolvedOptions, callbacks, resolve, reject)
         else void this.openUdp(resolvedOptions, callbacks, resolve, reject)
       })
+    } catch (error) {
+      if (this.currentOptions === resolvedOptions) await this.close()
+      throw error
     } finally {
-      this.connecting = false
-      this.cancelOpen = undefined
+      if (this.cancelOpen === cancel) {
+        this.connecting = false
+        this.cancelOpen = undefined
+      }
     }
   }
 
   /** 终止正在进行的连接尝试: 摧毁底层 socket 并让 open() 以取消错误结束 */
   public cancelPending(): void {
     if (!this.connecting) return
-    this.intentionalClose = true
-    const cancel = this.cancelOpen
-    this.tcpSocket?.destroy()
-    this.udpSocket?.close(() => undefined)
-    cancel?.(new Error('已取消连接'))
-    this.connecting = false
-    this.tcpSocket = undefined
-    this.udpSocket = undefined
-    this.currentOptions = undefined
+    void this.close()
   }
 
-  public async close(): Promise<void> {
-    this.intentionalClose = true
+  public close(): Promise<void> {
+    if (this.closing) return this.closing
+    const closing = this.closeSockets().finally(() => {
+      if (this.closing === closing) this.closing = undefined
+    })
+    this.closing = closing
+    return closing
+  }
+
+  private async closeSockets(): Promise<void> {
+    const cancel = this.cancelOpen
+    this.cancelOpen = undefined
+    this.connecting = false
+    cancel?.(new Error('已取消连接'))
     const tcpSocket = this.tcpSocket
     const udpSocket = this.udpSocket
     this.tcpSocket = undefined
@@ -100,7 +112,9 @@ export class NetworkConnectionService {
   }
 
   public setDataFormat(format: string): void {
-    this.dataFormat = format === 'hex' ? 'hex' : 'ascii'
+    const next = format === 'hex' ? 'hex' : 'ascii'
+    if (next !== this.dataFormat) this.decoder = new TextDecoder()
+    this.dataFormat = next
   }
 
   public getTcpTarget(): { host: string; port: number } | undefined {
@@ -115,7 +129,7 @@ export class NetworkConnectionService {
 
   public async sendTcp(data: Uint8Array): Promise<void> {
     const socket = this.tcpSocket
-    if (!socket || socket.destroyed)
+    if (!socket || socket.destroyed || socket.readyState !== 'open')
       throw new Error('工具栏 TCP 连接不可用，请先在数据接入中建立连接')
 
     await new Promise<void>((resolve, reject) => {
@@ -167,6 +181,7 @@ export class NetworkConnectionService {
     socket.setNoDelay(true)
     socket.setKeepAlive(true, TCP_KEEPALIVE_IDLE_MS)
     socket.once('connect', () => {
+      if (this.tcpSocket !== socket) return
       opened = true
       settle(resolve)
     })
@@ -176,23 +191,19 @@ export class NetworkConnectionService {
       callbacks.onData(this.formatData(chunk))
     })
     socket.on('error', (error) => {
-      if (!settled) {
-        settled = true
-        this.tcpSocket = undefined
-        this.currentOptions = undefined
-        reject(error)
-      }
+      if (this.tcpSocket !== socket) return
+      if (!settled) settle(() => reject(error))
+      socket.destroy()
     })
     socket.once('close', (hadError) => {
-      const intentional = this.intentionalClose
-      this.intentionalClose = false
-      if (this.tcpSocket === socket) this.tcpSocket = undefined
+      if (this.tcpSocket !== socket) return
+      this.tcpSocket = undefined
       if (this.currentOptions === options) this.currentOptions = undefined
       if (!settled) {
         settle(() => reject(new Error('连接已取消')))
         return
       }
-      if (!intentional && opened) {
+      if (opened) {
         callbacks.onDisconnected(options, hadError ? 'TCP 连接异常关闭' : 'TCP 连接已关闭')
       }
     })
@@ -221,37 +232,44 @@ export class NetworkConnectionService {
       callbacks.onData(this.formatData(message))
     })
     socket.once('listening', () => {
+      if (this.udpSocket !== socket) {
+        try {
+          socket.close()
+        } catch {
+          /* Already closed while the bind was pending. */
+        }
+        return
+      }
       opened = true
       settle(resolve)
     })
     socket.on('error', (error) => {
-      if (!settled) {
-        settled = true
-        this.udpSocket = undefined
-        this.currentOptions = undefined
+      if (this.udpSocket !== socket) return
+      if (!settled) settle(() => reject(error))
+      try {
         socket.close()
-        reject(error)
-        return
+      } catch {
+        disconnected()
       }
-      socket.close()
     })
-    socket.once('close', () => {
-      const intentional = this.intentionalClose
-      this.intentionalClose = false
-      if (this.udpSocket === socket) this.udpSocket = undefined
+    const disconnected = () => {
+      if (this.udpSocket !== socket) return
+      this.udpSocket = undefined
+      this.lastUdpRemote = undefined
       if (this.currentOptions === options) this.currentOptions = undefined
       if (!settled) {
         settle(() => reject(new Error('连接已取消')))
         return
       }
-      if (!intentional && opened) callbacks.onDisconnected(options, 'UDP 监听已关闭')
-    })
+      if (opened) callbacks.onDisconnected(options, 'UDP 监听已关闭')
+    }
+    socket.once('close', disconnected)
     socket.bind(options.port, options.host)
   }
 
   private formatData(data: Uint8Array): string {
     return this.dataFormat === 'hex'
       ? Array.from(data, (byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join('')
-      : this.decoder.decode(data,{stream:this.currentOptions?.protocol==='tcp'})
+      : this.decoder.decode(data, { stream: this.currentOptions?.protocol === 'tcp' })
   }
 }

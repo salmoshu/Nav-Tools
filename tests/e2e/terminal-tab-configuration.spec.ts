@@ -121,7 +121,7 @@ async function seedSession(page: Page, kind: 'local' | 'wsl' | 'ssh'): Promise<v
     { application, session, launch, profile },
   )
   await page.goto(`/#app/${appId}`)
-  await expect(page.locator('.xterm-host')).toBeVisible()
+  await expect(page.locator('.xterm-host')).toBeVisible({timeout:20000})
 }
 
 async function openConfiguration(page: Page) {

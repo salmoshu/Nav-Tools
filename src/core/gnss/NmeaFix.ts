@@ -11,7 +11,8 @@ export function nmeaClockMs(value?: string): number | null {
   if (!parts) return null
   const [hour, minute, second] = parts.slice(1).map(Number)
   if (hour > 23 || minute > 59 || second >= 60) return null
-  return Math.round((hour * 3600 + minute * 60 + second) * 1000)
+  // Reserve midnight for a real rollover, including when the receiver prints sub-ms digits.
+  return Math.min(MS_PER_DAY - 1, Math.round((hour * 3600 + minute * 60 + second) * 1000))
 }
 
 export function nmeaDateMs(value?: string): number | null {
@@ -22,8 +23,11 @@ export function nmeaDateMs(value?: string): number | null {
   const year = yy >= 80 ? 1900 + yy : 2000 + yy
   const stamp = Date.UTC(year, month - 1, day)
   const date = new Date(stamp)
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-    ? stamp : null
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+    ? stamp
+    : null
 }
 
 /** An RMC date anchors the stream. GGA clocks can subsequently cross midnight on their own. */
@@ -37,8 +41,13 @@ export class NmeaCalendar {
   }
 
   advance(timeOfDayMs: number, dateMs: number | null = null) {
-    let day = dateMs ?? (this.previous === null ? 0 : Math.floor(this.previous / MS_PER_DAY) * MS_PER_DAY)
-    if (dateMs === null && this.previous !== null && day + timeOfDayMs < this.previous - MS_PER_DAY/2)
+    let day =
+      dateMs ?? (this.previous === null ? 0 : Math.floor(this.previous / MS_PER_DAY) * MS_PER_DAY)
+    if (
+      dateMs === null &&
+      this.previous !== null &&
+      day + timeOfDayMs < this.previous - MS_PER_DAY / 2
+    )
       day += MS_PER_DAY
     if (dateMs !== null) this.dated = true
     this.previous = day + timeOfDayMs
@@ -63,20 +72,26 @@ function coordinate(text: string, direction: string, latitude: boolean): number 
 }
 
 export function nmeaCoordinates(fields: readonly string[], start: number) {
-  const latitude = coordinate(fields[start], fields[start+1], true)
-  const longitude = coordinate(fields[start+2], fields[start+3], false)
+  const latitude = coordinate(fields[start], fields[start + 1], true)
+  const longitude = coordinate(fields[start + 2], fields[start + 3], false)
   if (latitude === null || longitude === null || (latitude === 0 && longitude === 0)) return null
-  return {latitude, longitude}
+  return { latitude, longitude }
 }
 
 export function ggaFix(fields: readonly string[]) {
   const rawQuality = /^[1-8]$/.test(fields[6]) ? Number(fields[6]) : 0
-  const coords = rawQuality ? nmeaCoordinates(fields,2) : null
+  const coords = rawQuality ? nmeaCoordinates(fields, 2) : null
   const altitudeMsl = nmeaNumber(fields[9])
   const separation = fields[11] ? nmeaNumber(fields[11]) : 0
   // Some receivers omit geoid separation. In that case use the reported height consistently.
   const height = altitudeMsl === null || separation === null ? null : altitudeMsl + separation
-  return {coords, rawQuality, quality: coords ? ggaDisplayQuality(rawQuality) : 0, height, altitudeMsl}
+  return {
+    coords,
+    rawQuality,
+    quality: coords ? ggaDisplayQuality(rawQuality) : 0,
+    height,
+    altitudeMsl,
+  }
 }
 
 export function rmcModeToQuality(status: string, mode: string): number {
@@ -87,11 +102,11 @@ export function rmcModeToQuality(status: string, mode: string): number {
 // The shared plot palette reserves 6 for PPP, 7/8 for manual/simulation and 9 for DR.
 // The receiver's original quality field remains available for inspection.
 export function rtkQualityToGnssQuality(quality: number): number {
-  return [0,4,5,2,2,1,6,9][quality] ?? 0
+  return [0, 4, 5, 2, 2, 1, 6, 9][quality] ?? 0
 }
 
 export function nmeaQualityToRtkQuality(quality: number): number {
-  return [0,5,4,6,1,2,7,0,0][quality] ?? 0
+  return [0, 5, 4, 6, 1, 2, 7, 0, 0][quality] ?? 0
 }
 
 export function ggaDisplayQuality(quality: number): number {

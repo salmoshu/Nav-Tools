@@ -96,12 +96,14 @@ describe('GNSS deviation position and speed views', () => {
   })
 
   it('renders bare axis numbers with an rtkplot-style bottom-right scale bar', () => {
+    const axis = readFileSync('src/core/deviation/DeviationAxis.ts','utf8')
+    expect(source).toContain('renderDeviationAxis(')
     // 轴刻度只画数字，单位集中到右下角标尺；轴文字用主文字色不再偏灰
-    expect(source).toContain('formatTickNumber(x, xStep)')
-    expect(source).toContain('formatTickNumber(y, yStep)')
-    expect(source).toContain('formatScaleLabel(step)')
-    expect(source).toContain('ctx.fillStyle = colors.text')
-    expect(source).not.toContain('fillText(formatDistance(x)')
-    expect(source).not.toContain('fillText(formatDistance(y)')
+    expect(axis).toContain('formatTickNumber(x, xStep)')
+    expect(axis).toContain('formatTickNumber(y, yStep)')
+    expect(axis).toContain('formatScaleLabel(step)')
+    expect(axis).toContain('ctx.fillStyle = colors.text')
+    expect(axis).not.toContain('fillText(formatDistance(x)')
+    expect(axis).not.toContain('fillText(formatDistance(y)')
   })
 })

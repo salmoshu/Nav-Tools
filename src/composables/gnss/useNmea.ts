@@ -4,6 +4,7 @@ import { parseGsvFrame,parseGsaFrame,satelliteSystems } from '@/core/gnss/Satell
 import { nmeaSatelliteNumber, SYS } from 'open-gnss-wasm/signals.js'
 import type { SppSatellite } from 'open-gnss-wasm'
 import { useGnssStore } from '@/stores/gnss'
+import {FixSummary} from '@/core/gnss/FixSummary'
 import { createLocalFrame } from '@/core/gnss/LocalFrame'
 import { calendarLabel, ggaFix, NmeaCalendar, nmeaClockMs, nmeaCoordinates, nmeaDateMs, nmeaNumber, rmcModeToQuality, rtkQualityToGnssQuality } from '@/core/gnss/NmeaFix'
 import { NmeaStreamParser, validateNmeaChecksum } from '@/core/data/NmeaStreamParser'
@@ -29,6 +30,7 @@ const MAX_NMEA_DATA = 12 * 3600
 const HISTORY_TRIM_SIZE = 3600
 const SATELLITE_TTL_MS = 3000
 
+let fixes=new FixSummary()
 const nmeaData = shallowRef<NmeaData[]>([])
 const ggaData = shallowRef<GgaData[]>([])
 const deviationPoints = shallowRef<Array<[number, number, number]>>([])
@@ -205,6 +207,7 @@ function endBulkImport(): void {
 }
 
 function addNmeaData(data: NmeaData) {
+  fixes.add(data)
   nmeaData.value.push(data)
   trimHistory(nmeaData.value)
   nmeaDataDirty = true
@@ -494,6 +497,7 @@ function applyTimelineEpoch(index: number): void {
 }
 
 function addGgaData(data: GgaData) {
+  currentGgaData.value=data
   ggaData.value.push(data)
   trimHistory(ggaData.value)
   ggaDataDirty = true
@@ -919,7 +923,6 @@ export function useNmea() {
     }
   }
 
-  // 解析GSV语句
   function appendRtkSolution(solution: RtkSolution): void {
     const gnssStore = useGnssStore()
     const quality = rtkQualityToGnssQuality(solution.quality)
@@ -928,6 +931,7 @@ export function useNmea() {
         !Number.isFinite(solution.latitude) || !Number.isFinite(solution.longitude) ||
         !Number.isFinite(solution.height) || Math.abs(solution.latitude) > 90 ||
         Math.abs(solution.longitude) > 180) {
+      fixes.add()
       gnssStore.resetStatus()
       gnssStore.status.utcTime = solution.time
       gnssStore.status.satsUsed = solution.satellites === null ? '' : String(solution.satellites)
@@ -1084,14 +1088,16 @@ export function useNmea() {
       mode: parts[9]?.split('*')[0] || ''
     }
     
-    const speedKmh = parseFloat(data.speedKmh) || 0
-    gnssStore.status.velocity = speedKmh.toFixed(2)
-    appendSpeedEpoch(latestSpeedEpochTime, speedKmh, latestSpeedQuality, true)
-    appendStatusEpoch(latestSpeedEpochTime)
-    
+    const speedKmh = nmeaNumber(data.speedKmh)
+    if(speedKmh!==null&&data.mode!=='N'){
+      gnssStore.status.velocity = speedKmh.toFixed(2)
+      appendSpeedEpoch(latestSpeedEpochTime, speedKmh, latestSpeedQuality, true)
+      appendStatusEpoch(latestSpeedEpochTime)
+    }
+
     return {
-      speed: speedKmh,
-      course: parseFloat(data.courseTrue) || null,
+      speed: data.mode==='N'?null:speedKmh,
+      course: nmeaNumber(data.courseTrue),
       raw: sentence
     }
   }
@@ -1178,6 +1184,7 @@ export function useNmea() {
       }
 
       if (!newData.quality || newData.latitude === null || newData.longitude === null) {
+        fixes.add()
         currentData.value = newData
         return NmeaType.GGA
       }
@@ -1222,29 +1229,33 @@ export function useNmea() {
     }
   }
 
-  function parseNmea(sentence: string): NmeaType {
-    return runInBatch(() => parseNmeaInternal(sentence))
-  }
-
-  // 批量解析函数
-  function parseNmeaBatch(sentences: string[]): NmeaData[] {
-    // return sentences.map(sentence => parseNmea(sentence.trim()))
-    console.warn('parseNmeaBatch not supported')
-    return new Array<NmeaData>()
-  }
-
-  // 获取统计数据
-  function getStatistics() {
-    const validPositions = nmeaData.value.filter(d => 
-      d.latitude !== null && d.longitude !== null
-    )
-    
-    return {
-      totalRecords: nmeaData.value.length,
-      validPositions: validPositions.length,
-      avgSatellites: validPositions.reduce((sum, d) => sum + (d.satellites || 0), 0) / validPositions.length || 0,
-      avgHdop: validPositions.reduce((sum, d) => sum + (d.hdop || 0), 0) / validPositions.length || 0,
+  function parseSingle(sentence:string,observations?:readonly SppSatellite[]):NmeaType{
+    try{return parseNmeaInternal(sentence,observations)}
+    catch(error){
+      if(!(error instanceof RangeError))throw error
+      parseErrors.value.malformed++
+      return NmeaType.UNKNOWN
     }
+  }
+
+  function parseNmea(sentence:string):NmeaType{
+    return runInBatch(()=>parseSingle(sentence.trim()))
+  }
+
+  /** Accept complete sentences. Return newly emitted, valid positions in input order. */
+  function parseNmeaBatch(sentences:readonly string[]):NmeaData[]{
+    return runInBatch(()=>{
+      const points:NmeaData[]=[]
+      for(const sentence of sentences){
+        if(parseSingle(sentence.trim())===NmeaType.GGA&&currentData.value.status==='A')
+          points.push(currentData.value)
+      }
+      return points
+    })
+  }
+
+  function getStatistics(){
+    return fixes.read()
   }
 
   // 清除数据
@@ -1288,6 +1299,7 @@ export function useNmea() {
     rtkSolutionParser.reset()
     attitude.clear()
     rtkSolutionBuffer.reset()
+    fixes=new FixSummary()
     nmeaData.value = []
     ggaData.value = []
     deviationPoints.value = []
@@ -1362,12 +1374,7 @@ export function useNmea() {
         const type = line.slice(3, 6)
         // The complete SPP epoch supplies these same observations at full precision.
         if (satellites && type === 'GSV') continue
-        try {
-          parseNmeaInternal(line, type === 'GGA' ? observations?.[index++] : undefined)
-        } catch (error) {
-          if (!(error instanceof RangeError)) throw error
-          parseErrors.value.malformed++
-        }
+        parseSingle(line, type === 'GGA' ? observations?.[index++] : undefined)
       }
       parseErrors.value.dropped += streamParser.dropped-dropped
     })
@@ -1389,6 +1396,7 @@ export function useNmea() {
         const gap = rtkSolutionParser.lastGap
         if (!gap) continue
         const { time, movingBase } = gap
+        fixes.add()
         attitude.appendGap(time, movingBase)
         commitSatelliteCountEpoch(time, movingBase.satellites, 'rtklib-pos', 0)
         positionEpochHistory.value.append(time, { QUALITY: 0 })

@@ -775,7 +775,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch, inject, nextTick, type Ref } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import {useDataInputFocus} from '@/composables/useDataInputFocus'
+import {useToolbarDock} from '@/composables/useToolbarDock'
 import { toolBarIcon } from '@/settings/icons'
 import {
   getWindowButtonList,
@@ -1175,189 +1177,8 @@ const emit = defineEmits<{
   positionChange: [position: 'top' | 'right' | 'bottom' | 'left']
 }>()
 
-const isDragging = ref(false)
-const dragOffset = ref({ x: 0, y: 0 })
-const toolbarRect = ref({ x: 0, y: 0 })
-const activeDockZone = ref<'top' | 'right' | 'bottom' | 'left' | null>(null)
-const toolbarSize = 40
-
-const getHeaderHeight = () => {
-  const value = getComputedStyle(document.documentElement).getPropertyValue('--app-header-height')
-  return Number.parseFloat(value) || 0
-}
-
-const toolbarStyle = computed(() => {
-  return {
-    left: `${toolbarRect.value.x}px`,
-    top: `${toolbarRect.value.y}px`,
-  }
-})
-
-// 新增：根据dock-zone类型返回样式
-const getDockZoneStyle = (zone: 'top' | 'right' | 'bottom' | 'left') => {
-  const windowWidth = window.innerWidth
-  const windowHeight = window.innerHeight
-  const headerHeight = getHeaderHeight()
-
-  switch (zone) {
-    case 'top':
-      return {
-        top: `${headerHeight}px`,
-        left: '0px',
-        width: `${windowWidth}px`,
-        height: `${toolbarSize}px`,
-      }
-    case 'right':
-      // 当statusbar在右边时，dock-zone应该避开statusbar
-      // const rightOffset = statusbarPosition?.value === 'right' ? statusbarWidth : 0
-      return {
-        top: `${headerHeight}px`,
-        // left: `${windowWidth - dockWidth - rightOffset}px`,
-        left: `${windowWidth - toolbarSize}px`,
-        width: `${toolbarSize}px`,
-        height: `${windowHeight - headerHeight}px`,
-      }
-    case 'bottom':
-      return {
-        top: `${windowHeight - toolbarSize}px`,
-        left: '0px',
-        width: `${windowWidth}px`,
-        height: `${toolbarSize}px`,
-      }
-    case 'left':
-      // 当statusbar在左边时，dock-zone应该避开statusbar
-      // const leftOffset = statusbarPosition?.value === 'left' ? statusbarWidth : 0
-      return {
-        top: `${headerHeight}px`,
-        // left: `${leftOffset}px`,
-        left: `0px`,
-        width: `${toolbarSize}px`,
-        height: `${windowHeight - headerHeight}px`,
-      }
-    default:
-      return {}
-  }
-}
-
-// 在变量声明区域添加
-const originalState = ref({
-  x: 0,
-  y: 0,
-  position: 'top' as const,
-})
-
-// 修改startDrag函数
-const startDrag = (event: MouseEvent) => {
-  const handle = (event.target as HTMLElement).closest('.toolbar-handle')
-  if (!handle) return
-
-  isDragging.value = true
-  activeDockZone.value = null
-
-  // 保存拖动前的状态
-  originalState.value = {
-    x: toolbarRect.value.x,
-    y: toolbarRect.value.y,
-    position: position.value as typeof originalState.value.position,
-  }
-
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  dragOffset.value = {
-    x: event.clientX - rect.left,
-    y: event.clientY - rect.top,
-  }
-
-  document.addEventListener('mousemove', handleDrag)
-  document.addEventListener('mouseup', stopDrag)
-}
-
-const stopDrag = () => {
-  if (!isDragging.value) return
-
-  isDragging.value = false
-
-  const threshold = 50
-  const windowWidth = window.innerWidth
-  const windowHeight = window.innerHeight
-  const headerHeight = getHeaderHeight()
-  const x = toolbarRect.value.x
-  const y = toolbarRect.value.y
-
-  let shouldSnap = false
-  let finalPosition = position.value
-
-  // 计算最近的边缘
-  const distances = [
-    { zone: 'top' as const, distance: Math.abs(y - headerHeight) },
-    { zone: 'bottom' as const, distance: Math.abs(windowHeight - y - toolbarSize) },
-    { zone: 'left' as const, distance: Math.abs(x) },
-    { zone: 'right' as const, distance: Math.abs(windowWidth - x - toolbarSize) },
-  ]
-
-  let minDistance = Infinity
-  distances.forEach(({ zone, distance }) => {
-    if (distance < threshold && distance < minDistance) {
-      minDistance = distance
-      finalPosition = zone
-      shouldSnap = true
-    }
-  })
-
-  if (shouldSnap) {
-    // 吸附到边缘
-    position.value = finalPosition
-    emit('positionChange', finalPosition)
-    snapToEdge()
-  } else {
-    // 恢复到拖动前的状态
-    toolbarRect.value = {
-      x: originalState.value.x,
-      y: originalState.value.y,
-    }
-    position.value = originalState.value.position
-    emit('positionChange', originalState.value.position)
-  }
-
-  activeDockZone.value = null
-  document.removeEventListener('mousemove', handleDrag)
-  document.removeEventListener('mouseup', stopDrag)
-}
-
-const handleDrag = (event: MouseEvent) => {
-  if (!isDragging.value) return
-
-  const x = event.clientX - dragOffset.value.x
-  const y = event.clientY - dragOffset.value.y
-
-  // 只更新临时位置，不改变实际位置
-  toolbarRect.value = { x, y }
-
-  // 简化的边缘检测，只用于高亮显示
-  const threshold = 50
-  const windowWidth = window.innerWidth
-  const windowHeight = window.innerHeight
-  const headerHeight = getHeaderHeight()
-
-  let nearestZone: 'top' | 'right' | 'bottom' | 'left' | null = null
-  let minDistance = Infinity
-
-  const distances = [
-    { zone: 'top', distance: Math.abs(y - headerHeight) },
-    { zone: 'bottom', distance: Math.abs(windowHeight - y - toolbarSize) },
-    { zone: 'left', distance: Math.abs(x) },
-    { zone: 'right', distance: Math.abs(windowWidth - x - toolbarSize) },
-  ]
-
-  distances.forEach(({ zone, distance }) => {
-    if (distance < threshold && distance < minDistance) {
-      minDistance = distance
-      nearestZone = zone as 'top' | 'right' | 'bottom' | 'left'
-    }
-  })
-
-  activeDockZone.value = nearestZone
-  // 注意：这里不再调用emit('positionChange')和实时更新position
-}
+const {isDragging,toolbarStyle,activeDockZone,getDockZoneStyle,startDrag}=useToolbarDock(position,edge=>emit('positionChange',edge))
+useDataInputFocus(showInputDialog)
 
 const handleAction = (action: string) => {
   emitter.emit(action)
@@ -1367,96 +1188,6 @@ const handleExportConfiguration = () => {
   emitter.emit('export-configuration')
 }
 
-const dataInputNoDragSelector = [
-  '.data-input-overlay',
-  '.data-input-overlay *',
-  '.data-input-dialog',
-  '.data-input-dialog *',
-  '.el-popper',
-  '.el-select-dropdown',
-  '.el-select-dropdown *',
-].join(',')
-
-let dataInputMutationObserver: MutationObserver | undefined
-let lastPointerInput: HTMLInputElement | HTMLTextAreaElement | undefined
-let lastPointerInputUntil = 0
-
-function forceNoDragOnDataInputDialog() {
-  document.body.style.setProperty('-webkit-app-region', 'no-drag', 'important')
-  document.querySelectorAll<HTMLElement>(dataInputNoDragSelector).forEach((element) => {
-    element.style.setProperty('-webkit-app-region', 'no-drag', 'important')
-  })
-  document
-    .querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-      '.data-input-dialog input, .data-input-dialog textarea, .data-input-dialog .el-input__inner',
-    )
-    .forEach((element) => {
-      element.spellcheck = false
-      element.style.setProperty('pointer-events', 'auto', 'important')
-      element.style.setProperty('user-select', 'text', 'important')
-      element.style.setProperty('-webkit-user-select', 'text', 'important')
-    })
-}
-
-function resolveDialogTextInput(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) return undefined
-  if (!target.closest('.data-input-dialog')) return undefined
-  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return target
-
-  return (
-    target
-      .closest('.el-input')
-      ?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea') ?? undefined
-  )
-}
-
-function restorePointerInputFocus() {
-  const input = lastPointerInput
-  if (!input || Date.now() > lastPointerInputUntil || !document.contains(input)) return
-  if (document.activeElement !== input) input.focus({ preventScroll: true })
-}
-
-function handleDataInputPointer(event: Event) {
-  if (!showInputDialog.value) return
-  forceNoDragOnDataInputDialog()
-
-  const input = resolveDialogTextInput(event.target)
-  if (!input) {
-    lastPointerInput = undefined
-    lastPointerInputUntil = 0
-    return
-  }
-
-  lastPointerInput = input
-  lastPointerInputUntil = Date.now() + 300
-  requestAnimationFrame(restorePointerInputFocus)
-  window.setTimeout(restorePointerInputFocus, 0)
-  window.setTimeout(restorePointerInputFocus, 60)
-  window.setTimeout(restorePointerInputFocus, 160)
-}
-
-watch(showInputDialog, async (visible) => {
-  if (!visible) {
-    dataInputMutationObserver?.disconnect()
-    dataInputMutationObserver = undefined
-    lastPointerInput = undefined
-    lastPointerInputUntil = 0
-    return
-  }
-
-  await nextTick()
-  forceNoDragOnDataInputDialog()
-  dataInputMutationObserver?.disconnect()
-  dataInputMutationObserver = new MutationObserver(forceNoDragOnDataInputDialog)
-  dataInputMutationObserver.observe(document.body, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['class', 'style'],
-  })
-})
-
-// 修改handleLayout函数
 const handleLayout = (action: string) => {
   switch (action) {
     case 'save':
@@ -1473,37 +1204,8 @@ const handleLayout = (action: string) => {
   }
 }
 
-// 注入状态栏位置信息
-const statusbarPosition = inject<Ref<'left' | 'right'>>('statusbarPosition')
-const statusbarSize = inject<Ref<{ width: number; height: number }>>('statusbarSize')
-
-const snapToEdge = () => {
-  const windowWidth = window.innerWidth
-  const windowHeight = window.innerHeight
-  const headerHeight = getHeaderHeight()
-
-  switch (position.value) {
-    case 'top':
-      toolbarRect.value = { x: 0, y: headerHeight }
-      break
-    case 'right':
-      // 当ToolBar在右边时，紧贴屏幕右边缘
-      toolbarRect.value = { x: windowWidth - toolbarSize, y: headerHeight }
-      break
-    case 'bottom':
-      toolbarRect.value = { x: 0, y: windowHeight - toolbarSize }
-      break
-    case 'left':
-      // 当ToolBar在左边时，紧贴屏幕左边缘
-      toolbarRect.value = { x: 0, y: headerHeight }
-      break
-  }
-
-  emit('positionChange', position.value)
-}
-
 function handleDeviceEvent(event: KeyboardEvent) {
-  // 处理Ctrl+F快捷键 - 打开搜索框
+  // Ctrl+D 切换连接
   if ((event.ctrlKey || event.metaKey) && event.key === 'd') {
     event.preventDefault()
     event.stopPropagation()
@@ -1527,56 +1229,28 @@ function handleInputEvent(request?: unknown) {
   inputDialog(request)
 }
 
+function handleLayoutChanged(){
+  showSaveButton.value = true
+}
+
 onMounted(() => {
   searchSerialPorts(true)
   emitter.on('input-event', handleInputEvent)
   emitter.on('highlight-parser-format', flashParserConfig)
-  document.addEventListener('pointerdown', handleDataInputPointer, true)
-  document.addEventListener('mousedown', handleDataInputPointer, true)
-  document.addEventListener('click', handleDataInputPointer, true)
-  document.addEventListener('focusout', restorePointerInputFocus, true)
-
-  snapToEdge()
-  window.addEventListener('resize', snapToEdge)
+  emitter.on('layout-changed', handleLayoutChanged)
   window.addEventListener('resize', updateViewportWidth)
   window.addEventListener('keyup', handleDeviceEvent)
   window.addEventListener('keydown', handleInputDialogEscape, { capture: true })
-
-  // 监听状态栏位置变化
-  watch(
-    [statusbarPosition, statusbarSize],
-    () => {
-      snapToEdge()
-    },
-    { immediate: true },
-  )
-
-  // 监听停靠位置变化（如跨重启恢复、重置布局），重新吸附到对应边缘
-  watch(position, () => {
-    snapToEdge()
-  })
-
-  // 添加布局更改监听
-  emitter.on('layout-changed', () => {
-    showSaveButton.value = true
-  })
 })
 
 onUnmounted(() => {
-  dataInputMutationObserver?.disconnect()
-  document.removeEventListener('mousemove', handleDrag)
-  document.removeEventListener('mouseup', stopDrag)
-  document.removeEventListener('pointerdown', handleDataInputPointer, true)
-  document.removeEventListener('mousedown', handleDataInputPointer, true)
-  document.removeEventListener('click', handleDataInputPointer, true)
-  document.removeEventListener('focusout', restorePointerInputFocus, true)
-  window.removeEventListener('resize', snapToEdge)
+  emitter.off('input-event',handleInputEvent)
   window.removeEventListener('resize', updateViewportWidth)
   window.removeEventListener('keyup', handleDeviceEvent)
   window.removeEventListener('keydown', handleInputDialogEscape, { capture: true })
 
   // 移除布局更改监听
-  emitter.off('layout-changed')
+  emitter.off('layout-changed',handleLayoutChanged)
   emitter.off('highlight-parser-format', flashParserConfig)
   if (parserFlashTimer) clearTimeout(parserFlashTimer)
   if (parserFlashResetTimer) clearTimeout(parserFlashResetTimer)

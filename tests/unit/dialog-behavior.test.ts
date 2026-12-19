@@ -47,7 +47,7 @@ describe('dialog interaction policy', () => {
   })
 
   it('disables browser spellchecking in data input fields', () => {
-    const toolbar = readFileSync('src/components/ToolBar.vue', 'utf8')
+    const toolbar = readFileSync('src/composables/useDataInputFocus.ts', 'utf8')
     expect(toolbar).toContain('.data-input-dialog input, .data-input-dialog textarea')
     expect(toolbar).toContain('element.spellcheck = false')
   })

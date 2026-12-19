@@ -10,6 +10,7 @@ import { useFileTimeline, type FileTimelineMode } from '@/composables/useFileTim
 import { useFlow } from '@/composables/flow/useFlow'
 import { useConsole } from '@/composables/flow/useConsole'
 import { useMotorCmd } from '@/composables/motor/useMotorCmd'
+import {StreamFormatProbe} from '@/core/data/StreamFormatProbe'
 import { IncomingDataRouter } from '@/core/data/IncomingDataRouter'
 import { activeDataTransport } from '@/core/device/ActiveDataTransport'
 import { getWindowsByIds } from '@/settings/config'
@@ -372,19 +373,40 @@ function stopLiveGnssHistory(): void {
 
 let streamMixed: MixedGnssParser|undefined
 let mixedStreamRaw=false
-let awaitingSecondProtocol=false
-let streamProbe: Uint8Array[] = []
-let streamProbeLength = 0
-let streamPendingText: Array<{ display: string; decoded: string }> = []
+const streamProbe=new StreamFormatProbe({
+  detect:bytes=>inspectFormat(bytes,'','auto'),
+  acceptsMixed:()=>allowedFormats().includes('nmea-rtcm3'),
+  detected(source,result){
+    detectedFormats[source]=result
+    formatAttempted[source]=true
+  },
+  resolved(source,result,blocks,text){
+    if(globalDevice.value.type!==source)return
+    formatAttempted[source]=true
+    if(result&&!result.disabled&&!result.candidate&&(result.format==='rtcm3'||result.format==='nmea-rtcm3')){
+      if(recordingDraft)recordingDraft.format=result.format
+      streamDecodedText=undefined
+      if(result.format==='nmea-rtcm3'){
+        beginMixedStream(source)
+        for(const block of blocks)appendMixedStream(block)
+      }else{
+        beginRtcmStream(source)
+        for(const block of blocks)appendRtcmStream(block)
+      }
+    }else{
+      beginLiveGnssHistory()
+      if(recordingDraft)recordingDraft.format=activeDataParser.value
+      for(const {display,decoded} of text)routeIncomingData(display,decoded)
+    }
+  },
+})
 let streamDecodedText:string|undefined
 let streamDecoder = new TextDecoder()
 let streamRawSeen = false
-let streamProbeFinished = false
 let streamRtcm: 'raw' | 'spp' | undefined
 let streamRtcmMessages: RtcmMessageStream | undefined
 let sppStream: RtcmSppSession | undefined
 let sppStreamDrain: Promise<void> | undefined
-let streamProbeTimer: ReturnType<typeof setTimeout> | undefined
 
 function consumeSppBatch(session: RtcmSppSession, batch: SppBatch): void {
   if (sppStream !== session) return
@@ -463,22 +485,13 @@ function appendMixedStream(bytes?:Uint8Array){
   }
 }
 
-function clearStreamProbeTimer(): void {
-  if (streamProbeTimer !== undefined) clearTimeout(streamProbeTimer)
-  streamProbeTimer = undefined
-}
 function resetStreamDetection(): void {
-  clearStreamProbeTimer()
+  streamProbe.reset()
   streamMixed=undefined
   mixedStreamRaw=false
-  awaitingSecondProtocol=false
-  streamProbe = []
-  streamProbeLength = 0
-  streamPendingText = []
   streamDecodedText=undefined
   streamDecoder = new TextDecoder()
   streamRawSeen = false
-  streamProbeFinished = false
   const previousSpp = sppStream
   sppStream = undefined
   sppStreamDrain = undefined
@@ -506,20 +519,18 @@ function beginStreamDetection(source: 'serial' | 'network'): void {
   }
   detectedFormats[source] = undefined
   formatAttempted[source] = false
-  if(dataSourceSettings[source].format==='nmea-rtcm3'){
+  if(dataSourceSettings[source].format==='auto'){
+    streamProbe.begin(source)
+  }else if(dataSourceSettings[source].format==='nmea-rtcm3'){
     beginMixedStream(source)
-    streamProbeFinished=true
     formatAttempted[source]=true
   }else if (dataSourceSettings[source].format === 'rtcm3') {
     beginRtcmStream(source)
-    streamProbeFinished = true
     formatAttempted[source] = true
   }
 }
 function finishStreamDetection(): void {
-  clearStreamProbeTimer()
-  const source=globalDevice.value.type
-  if(!streamProbeFinished&&streamProbe.length&&(source==='serial'||source==='network'))resolveProbe(source)
+  streamProbe.finish()
   if(streamMixed){
     appendMixedStream()
     if(mixedStreamRaw)useGnssRaw().stopStream()
@@ -541,84 +552,23 @@ function finishStreamDetection(): void {
       })
     sppStreamDrain = task
   }
-  else for (const pending of streamPendingText) routeIncomingData(pending.display, pending.decoded)
   finishFlowData()
   finishFlowConsole()
-  streamProbe = []
-  streamPendingText = []
   streamRtcm = undefined
-  streamProbeFinished = true
 }
-function resolveProbe(source:'serial'|'network'){
-  if(streamProbeFinished||globalDevice.value.type!==source)return
-  const result=detectedFormats[source]
-  streamProbeFinished=true
-  formatAttempted[source]=true
-  clearStreamProbeTimer()
-  if(result && !result.disabled && (result.format==='rtcm3'||result.format==='nmea-rtcm3')){
-    if(recordingDraft)recordingDraft.format=result.format
-    streamDecodedText=undefined
-    if(result.format==='nmea-rtcm3'){
-      beginMixedStream(source)
-      for(const part of streamProbe)appendMixedStream(part)
-    }else{
-      beginRtcmStream(source)
-      for(const part of streamProbe)appendRtcmStream(part)
-    }
-  }else{
-    beginLiveGnssHistory()
-    if(recordingDraft)recordingDraft.format=activeDataParser.value
-    for (const pending of streamPendingText) routeIncomingData(pending.display, pending.decoded)
-  }
-  streamPendingText=[]
-  streamProbe=[]
-}
-
 function inspectStreamBytes(source: 'serial' | 'network', bytes: Uint8Array): void {
   if (globalDevice.value.type !== source || globalDevice.value.connected !== true || !bytes.length) return
   if (streamMixed) { appendMixedStream(bytes); return }
   if (streamRtcm) { appendRtcmStream(bytes); return }
-  if (streamProbeFinished || dataSourceSettings[source].format !== 'auto') return
-  if (streamProbeTimer === undefined) streamProbeTimer=setTimeout(()=>resolveProbe(source),5000)
-  const previous=streamProbeLength
-  streamProbe.push(bytes.slice())
-  streamProbeLength+=bytes.length
-  const full=streamProbeLength>=64*1024
-  // Avoid repeated rescans on byte-at-a-time transports. Always inspect new lines and the final buffer.
-  if(!full && streamProbeLength>1024 && (previous>>10)===(streamProbeLength>>10) && !bytes.includes(10))return
-  const sample=new Uint8Array(Math.min(64*1024,streamProbeLength))
-  let offset=0
-  for(const part of streamProbe){
-    const length=Math.min(part.length,sample.length-offset)
-    sample.set(part.subarray(0,length),offset)
-    offset+=length
-  }
-  const result=inspectFormat(sample,'','auto')
-  if(result){
-    detectedFormats[source]=result
-    formatAttempted[source]=true
-  }
-  if(!full){
-    if(!result||result.disabled)return
-    // A receiver may deliver its first GGA and first MSM in different serial packets.
-    if(streamRawSeen && (result.format==='nmea'||result.format==='rtcm3') && allowedFormats().includes('nmea-rtcm3')){
-      if(!awaitingSecondProtocol){
-        awaitingSecondProtocol=true
-        clearStreamProbeTimer()
-        streamProbeTimer=setTimeout(()=>resolveProbe(source),1200)
-      }
-      return
-    }
-  }
-  resolveProbe(source)
+  streamProbe.push(bytes,streamRawSeen)
 }
 function receiveStreamText(source: 'serial' | 'network', data: string): void {
   if (globalDevice.value.type !== source || globalDevice.value.connected !== true) return
   const decoded = streamDecodedText ?? data
   streamDecodedText=undefined
   if (streamRtcm||streamMixed) return
-  if (dataSourceSettings[source].format === 'auto' && !streamProbeFinished) {
-    streamPendingText.push({ display: data, decoded })
+  if (!streamProbe.finished) {
+    streamProbe.queue(data,decoded)
     // Browser/test transports can supply text without the native byte channel.
     if (!streamRawSeen) inspectStreamBytes(source, new TextEncoder().encode(data))
     return
@@ -649,7 +599,7 @@ watch(
     if (dataSourceSettings[source].format !== 'auto') return
     const result = detectedFormats[source]
     if (result && !result.candidate && !result.disabled && allowedFormats().includes(result.format)) return
-    if (!streamProbeFinished) return
+    if (!streamProbe.finished) return
     finishStreamDetection()
     beginStreamDetection(source)
   },

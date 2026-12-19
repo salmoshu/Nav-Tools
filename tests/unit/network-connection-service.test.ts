@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import dgram from 'node:dgram'
+import { EventEmitter } from 'node:events'
 import net from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NetworkConnectionService } from '../../electron/main/services/NetworkConnectionService'
@@ -9,9 +10,81 @@ const service = new NetworkConnectionService()
 
 afterEach(async () => {
   await service.close()
+  vi.restoreAllMocks()
 })
 
 describe('NetworkConnectionService', () => {
+  it('ignores late callbacks after a cancelled dial and clears the UTF-8 decoder on format change', async () => {
+    function makeSocket() {
+      const socket = Object.assign(new EventEmitter(), {
+        readyState: 'open',
+        destroyed: false,
+        setNoDelay: vi.fn(),
+        setKeepAlive: vi.fn(),
+        destroy: vi.fn(() => {
+          socket.destroyed = true
+          queueMicrotask(() => socket.emit('close', false))
+        }),
+      })
+      return socket
+    }
+    const first = makeSocket(),
+      second = makeSocket()
+    vi.spyOn(net, 'createConnection')
+      .mockReturnValueOnce(first as unknown as net.Socket)
+      .mockReturnValueOnce(second as unknown as net.Socket)
+    const events = { onData: vi.fn(), onDisconnected: vi.fn() }
+    const cancelled = service.open({ protocol: 'tcp', host: '127.0.0.1', port: 9991 }, events)
+    service.cancelPending()
+    await expect(cancelled).rejects.toThrow(/取消/)
+    await service.close()
+    const endpoint = { protocol: 'tcp' as const, host: '127.0.0.1', port: 9992 }
+    const opened = service.open(endpoint, events)
+    second.emit('connect')
+    await opened
+    first.emit('error', new Error('late cancellation'))
+    first.emit('connect')
+    first.emit('data', Buffer.from('stale'))
+    expect(events.onDisconnected).not.toHaveBeenCalled()
+    expect(events.onData).not.toHaveBeenCalled()
+    expect(service.getConnectionInfo()).toEqual(endpoint)
+    const data = Buffer.from('串')
+    second.emit('data', data.subarray(0, 2))
+    second.emit('data', data.subarray(2))
+    expect(events.onData).toHaveBeenLastCalledWith('串')
+    second.emit('data', data.subarray(0, 1))
+    service.setDataFormat('hex')
+    second.emit('data', Buffer.from([0xf0]))
+    expect(events.onData).toHaveBeenLastCalledWith('F0')
+    service.setDataFormat('ascii')
+    second.emit('data', Buffer.from('ok'))
+    expect(events.onData).toHaveBeenLastCalledWith('ok')
+    second.emit('close', true)
+    expect(events.onDisconnected).toHaveBeenCalledTimes(1)
+    expect(service.getConnectionInfo()).toBeUndefined()
+  })
+
+  it('does not reuse a previous UDP peer and waits for pending close before rebinding', async () => {
+    const port = await findFreeUdpPort()
+    const endpoint = { protocol: 'udp' as const, host: '127.0.0.1', port }
+    const events = { onData: vi.fn(), onDisconnected: vi.fn() }
+    const first = service.open(endpoint, events)
+    service.cancelPending()
+    await expect(first).rejects.toThrow(/取消/)
+    await service.open(endpoint, events)
+    const sender = dgram.createSocket('udp4')
+    try {
+      sender.send(Buffer.from('peer'), port, endpoint.host)
+      await vi.waitFor(() => expect(events.onData).toHaveBeenCalledWith('peer'))
+      await service.close()
+      await service.open(endpoint, events)
+      await expect(service.sendBuffer(Uint8Array.of(1))).rejects.toThrow(/UDP/)
+      expect(events.onDisconnected).not.toHaveBeenCalled()
+    } finally {
+      sender.close()
+    }
+  })
+
   it('receives TCP stream data', async () => {
     const server = net.createServer((socket) => socket.write('tcp-payload'))
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))

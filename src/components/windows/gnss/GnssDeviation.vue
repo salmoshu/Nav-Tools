@@ -412,7 +412,7 @@
               <span>E {{ formatStatMeters(currentStats.rmsE) }}</span>
               <span>N {{ formatStatMeters(currentStats.rmsN) }}</span>
               <span>U {{ formatStatMeters(currentVerticalStats?.rmsU) }}</span>
-              <span>2D {{ formatStatMeters(currentStats.rms2dDoubled) }}</span>
+              <span :title="'HRMS = ' + formatStatMeters(currentStats.rms2dDoubled / 2)">2×H {{ formatStatMeters(currentStats.rms2dDoubled) }}</span>
             </div>
           </div>
         </div>
@@ -647,7 +647,8 @@ import {
   fitDeviationPointsAroundCenter,
   GNSS_MIN_VISIBLE_SPAN_METERS,
 } from '@/core/deviation/DeviationViewport'
-import { EpochStatistics } from '@/core/deviation/EpochStatistics'
+import { formatDistance, formatStatMeters, formatScaleLabel, niceTickStep, renderDeviationAxis } from '@/core/deviation/DeviationAxis'
+import { EpochStatistics, EpochQualityCounts } from '@/core/deviation/EpochStatistics'
 import { MainTrackIndex, createTrackViews, DifferenceMetricIndex } from '@/core/gnss/TrackIndexes'
 import { createLocalFrame } from '@/core/gnss/LocalFrame'
 import { enuToLlh } from '@/core/gnsslib/RtkSolution'
@@ -1858,27 +1859,6 @@ let dragLastClientX = 0
 let dragLastClientY = 0
 let dragHasMoved = false
 
-function formatDistance(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  const numericValue = Number(value)
-  if (Math.abs(numericValue) < 0.01) return `${(numericValue * 100).toFixed(2)} cm`
-  return `${numericValue.toFixed(2)} m`
-}
-
-/** 轴刻度纯数字（rtkplot numText 口径：小数位由刻度步长决定，单位集中到右下角标尺） */
-function formatTickNumber(value: number, step: number): string {
-  const decimals = Math.min(4, Math.max(0, Math.floor(0.9 - Math.log10(step))))
-  return value.toFixed(decimals)
-}
-
-/** rtkplot 口径刻度单位：mm/cm/m/km 择一 */
-function formatScaleLabel(meters: number): string {
-  if (meters < 0.0099) return `${Number((meters * 1000).toPrecision(3))} mm`
-  if (meters < 0.999) return `${(meters * 100).toFixed(0)} cm`
-  if (meters < 999) return `${meters.toFixed(0)} m`
-  return `${(meters / 1000).toFixed(0)} km`
-}
-
 function qualityToRgb(quality: number): [number, number, number] {
   return fixStatusColorRgb01(quality)
 }
@@ -1920,98 +1900,15 @@ function dataToScreenY(y: number): number {
   return axisCssHeight - ((y - yMin) / (yMax - yMin)) * axisCssHeight
 }
 
-function niceTickStep(span: number, targetTicks = 12): number {
-  if (!Number.isFinite(span) || span <= 0) return 1
-  const rough = span / targetTicks
-  const exp = Math.floor(Math.log10(rough))
-  const fraction = rough / Math.pow(10, exp)
-  let step = 10
-  if (fraction <= 2) step = 2
-  else if (fraction <= 5) step = 5
-  return Math.max(GNSS_MIN_VISIBLE_SPAN_METERS, step * Math.pow(10, exp))
-}
-
-function drawAxisLayer(): void {
-  if (!axisCtx || !axisCanvasRef.value) return
-
-  const width = axisCssWidth
-  const height = axisCssHeight
-  const colors = chartTheme.value
-  const ctx = axisCtx
-
-  ctx.save()
-  ctx.setTransform(axisDpr, 0, 0, axisDpr, 0, 0)
-  ctx.clearRect(0, 0, width, height)
-
-  const { xMin, xMax, yMin, yMax } = viewport.value
-  // 两轴共用同一步长：等比例视口下网格为正方形，且比稀疏的 6 格线密一倍
-  const step = niceTickStep(Math.min(xMax - xMin, yMax - yMin))
-  const xStep = step
-  const yStep = step
-
-  const xStart = Math.ceil(xMin / xStep) * xStep
-  const xEnd = Math.floor(xMax / xStep) * xStep
-  const yStart = Math.ceil(yMin / yStep) * yStep
-  const yEnd = Math.floor(yMax / yStep) * yStep
-
-  ctx.strokeStyle = colors.grid
-  ctx.lineWidth = 1
-  ctx.setLineDash([4, 4])
-  ctx.font = '12px sans-serif'
-  // 轴数值用主文字色：textMuted 在浅色主题下偏灰难以辨认
-  ctx.fillStyle = colors.text
-
-  // Vertical grid lines and x-axis labels at the bottom edge.
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'top'
-  for (let x = xStart; x <= xEnd + 1e-9; x += xStep) {
-    const sx = dataToScreenX(x)
-    ctx.beginPath()
-    ctx.moveTo(sx, 0)
-    ctx.lineTo(sx, height)
-    ctx.stroke()
-    ctx.fillText(formatTickNumber(x, xStep), sx, height - 18)
+function drawAxisLayer():void{
+  if(!axisCtx||!axisCanvasRef.value)return
+  const scale=renderDeviationAxis(axisCtx,{
+    width:axisCssWidth,height:axisCssHeight,axisDpr,colors:chartTheme.value,viewport:viewport.value
+  })
+  if(layerMode.value==='grid'&&scale){
+    scaleBarLength.value=scale.barLength
+    scaleLabel.value=scale.label
   }
-
-  // Horizontal grid lines and y-axis labels at the left edge.
-  ctx.textAlign = 'left'
-  ctx.textBaseline = 'middle'
-  for (let y = yStart; y <= yEnd + 1e-9; y += yStep) {
-    const sy = dataToScreenY(y)
-    ctx.beginPath()
-    ctx.moveTo(0, sy)
-    ctx.lineTo(width, sy)
-    ctx.stroke()
-    ctx.fillText(formatTickNumber(y, yStep), 8, sy)
-  }
-
-  // Origin cross lines (solid, slightly thicker).
-  ctx.setLineDash([])
-  ctx.strokeStyle = colors.border
-  ctx.lineWidth = 1.5
-  if (xMin <= 0 && xMax >= 0) {
-    const sx = dataToScreenX(0)
-    ctx.beginPath()
-    ctx.moveTo(sx, 0)
-    ctx.lineTo(sx, height)
-    ctx.stroke()
-  }
-  if (yMin <= 0 && yMax >= 0) {
-    const sy = dataToScreenY(0)
-    ctx.beginPath()
-    ctx.moveTo(0, sy)
-    ctx.lineTo(width, sy)
-    ctx.stroke()
-  }
-
-  // The hidden grid must not overwrite the visible map's scale readout.
-  const barLength = dataToScreenX(step) - dataToScreenX(0)
-  if (layerMode.value === 'grid' && barLength > 0) {
-    scaleBarLength.value = barLength
-    scaleLabel.value = formatScaleLabel(step)
-  }
-
-  ctx.restore()
 }
 
 // Drawing decimation must never change the weight of an epoch.
@@ -2130,7 +2027,7 @@ function antennaTimeLabel(history: NumericEpochStore, index: number) {
       if (utc !== null) return new Date(utc).toISOString().replace('T', ' ').replace('Z', ' UTC')
     }
   }
-  return `GPST ${history.formatTime(index)}`
+  return history.formatTime(index)
 }
 
 const statusBarMessage = computed(() => {
@@ -2207,6 +2104,7 @@ const statusBarMessage = computed(() => {
   const stats = comparing ? qualityTrackStats.value : currentStats.value
   return `[1] ${points[0].timeLabel} - ${points.at(-1)!.timeLabel} : N = ${stats?.count ?? points.length}`
 })
+const satelliteQualityCounts = new EpochQualityCounts()
 const statusBarQualityRows = computed(() => {
   if (comparisonActive.value) {
     const stats = qualityTrackStats.value
@@ -2221,119 +2119,9 @@ const statusBarQualityRows = computed(() => {
     return stats ? qualityRateRows(stats.qualityCounts, stats.count) : []
   }
   const store = satelliteCountEpochHistory.value
-  const counts = new Map<number, number>()
-  for (let index = 0; index < store.length; index += 1) {
-    const quality = store.getValue('QUALITY', index) ?? 0
-    counts.set(quality, (counts.get(quality) ?? 0) + 1)
-  }
+  const counts = satelliteQualityCounts.read(store)
   return qualityRateRows(counts, store.length)
 })
-
-function formatStatMeters(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  const abs = Math.abs(value)
-  if (abs >= 100) return `${value.toFixed(1)} m`
-  if (abs >= 1) return `${value.toFixed(3)} m`
-  return `${value.toFixed(4)} m`
-}
-
-/**
- * rtkplot 风格统计信息层：画在轴层右上角空白处。
- * 内容对齐 rtkplot drawTrackStatistics / updateInfoSolution：
- * 当前解状态（时间线光标或最新点）、点数 N、解质量分布、AVE/STD/RMS(E/N) 与 2D RMS。
- */
-function drawStatsOverlay(): void {
-  if (!axisCtx || !axisCanvasRef.value) return
-  const colors = chartTheme.value
-  const ctx = axisCtx
-  const width = axisCssWidth
-  const height = axisCssHeight
-  if (width <= 0 || height <= 0) return
-
-  const currentPoint = currentPlotPoint()
-  const lines: Array<{ text: string; color?: string; strong?: boolean }> = []
-
-  if (currentPoint) {
-    const [r, g, b] = qualityToRgb(currentPoint[2])
-    lines.push({
-      text: `${t('gnss.deviation.statsCurrent')}: ${numberToQuality(currentPoint[2])}`,
-      color: `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, 1)`,
-      strong: true,
-    })
-  }
-
-  // A normal dashboard card keeps the current fix visible without covering the
-  // track. Full statistics also have to fit the available space after measuring.
-  const compact = width < 620 || height < 340
-  const stats = compact ? null : currentStats.value
-
-  if (stats && !compact) {
-    lines.push({ text: `N = ${stats.count.toLocaleString()}` })
-    for (const [quality, count] of [...stats.qualityCounts.entries()].sort((a, b) => a[0] - b[0])) {
-      const ratio = ((count / stats.count) * 100).toFixed(2)
-      lines.push({ text: `${numberToQuality(quality)} ${count} (${ratio}%)` })
-    }
-    lines.push({
-      text: `AVE = E: ${formatStatMeters(stats.aveE)}, N: ${formatStatMeters(stats.aveN)}`,
-    })
-    lines.push({
-      text: `STD = E: ${formatStatMeters(stats.stdE)}, N: ${formatStatMeters(stats.stdN)}`,
-    })
-    lines.push({
-      text: `RMS = E: ${formatStatMeters(stats.rmsE)}, N: ${formatStatMeters(stats.rmsN)}, 2D: ${formatStatMeters(stats.rms2dDoubled)}`,
-    })
-  }
-
-  if (lines.length === 0) return
-
-  ctx.save()
-  ctx.setTransform(axisDpr, 0, 0, axisDpr, 0, 0)
-  ctx.font = '11px sans-serif'
-  ctx.textAlign = 'right'
-  ctx.textBaseline = 'top'
-
-  const lineHeight = 15
-  const paddingX = 10
-  const paddingY = 8
-  const measuredWidth = () => Math.max(...lines.map((line) => ctx.measureText(line.text).width))
-  let maxLineWidth = measuredWidth()
-  if (
-    lines.length > 1 &&
-    (maxLineWidth + paddingX * 2 > width * 0.6 ||
-      lines.length * lineHeight + paddingY * 2 > height * 0.5)
-  ) {
-    lines.splice(currentPoint ? 1 : 0)
-    if (!lines.length) {
-      ctx.restore()
-      return
-    }
-    maxLineWidth = measuredWidth()
-  }
-  const boxWidth = Math.min(maxLineWidth + paddingX * 2, Math.max(1, width - 16))
-  const boxHeight = lines.length * lineHeight + paddingY * 2
-  const boxX = Math.max(8, width - boxWidth - 10)
-  const boxY = 10
-
-  ctx.fillStyle = colors.surface
-  ctx.strokeStyle = colors.border
-  ctx.lineWidth = 1
-  ctx.beginPath()
-  if (typeof ctx.roundRect === 'function') ctx.roundRect(boxX, boxY, boxWidth, boxHeight, 6)
-  else ctx.rect(boxX, boxY, boxWidth, boxHeight)
-  ctx.fill()
-  ctx.stroke()
-
-  lines.forEach((line, index) => {
-    ctx.fillStyle = line.color ?? colors.text
-    ctx.fillText(
-      line.text,
-      boxX + boxWidth - paddingX,
-      boxY + paddingY + index * lineHeight,
-      Math.max(1, boxWidth - paddingX * 2),
-    )
-  })
-  ctx.restore()
-}
 
 function drawCurrentPosition(): void {
   if (!axisCtx || axisCssWidth <= 0 || axisCssHeight <= 0) return

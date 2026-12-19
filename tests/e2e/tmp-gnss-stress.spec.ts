@@ -1,21 +1,13 @@
 /**
- * 临时性能压测：定位 GNSS 长时间运行卡顿的罪魁窗口。
- *
- * 用法：
- *   pnpm exec playwright test tests/e2e/tmp-gnss-stress.spec.ts
- * 环境变量：
- *   GNSS_SUBSETS=baseline,raw-messages   只跑指定子集（逗号分隔）
- *   GNSS_SPEED=10                        回放加速倍率（1 = 实时 10Hz epoch）
- *   GNSS_MAX_EPOCHS=0                    限制 epoch 数（0 = 全部）
- * 结果写入 tmp/stress-<label>-<speed>x.json
+ * Use deterministic 10 Hz epochs unless an explicit local receiver capture is supplied.
+ * GNSS_SUBSETS=baseline,raw-messages selects individual layouts.
+ * GNSS_MAX_EPOCHS caps a capture, GNSS_SPEED controls time compression.
+ * Attach the measurement summary to the test result even on a failed run.
  */
-import { test } from '@playwright/test'
-import * as fs from 'fs'
-import * as path from 'path'
-
-// 数据样本只存在于特定测试机；缺失时整组跳过，不阻塞全量 e2e
-const DATA_PATH = 'C:/Users/ESSZ/Desktop/gnss-test/rs.txt'
-const HAS_DATA = fs.existsSync(DATA_PATH)
+import { expect, test } from '@playwright/test'
+import * as fs from 'node:fs'
+import { receiverEpochs } from '../fixtures/GnssStream'
+const DATA_PATH = process.env.NAV_TOOLS_STRESS_SAMPLE
 const SPEED = Number(process.env.GNSS_SPEED || 10)
 const MAX_EPOCHS = Number(process.env.GNSS_MAX_EPOCHS || 0)
 
@@ -35,6 +27,12 @@ const enabled = (process.env.GNSS_SUBSETS || Object.keys(SUBSETS).join(',')).spl
 
 // 按 GGA 行切 epoch（每个 epoch 一个 GGA + 其后的 GSA/GSV/RMC/VTG/GST）
 function loadEpochs(): string[] {
+  if (!DATA_PATH) {
+    return Array.from(
+      receiverEpochs(Math.min(200, MAX_EPOCHS || 200)),
+      (lines) => lines.join('\n') + '\n',
+    )
+  }
   const lines = fs.readFileSync(DATA_PATH, 'utf-8').split(/\r?\n/)
   const epochs: string[] = []
   let cur: string[] = []
@@ -50,16 +48,16 @@ function loadEpochs(): string[] {
   return MAX_EPOCHS > 0 ? epochs.slice(0, MAX_EPOCHS) : epochs
 }
 
-const epochs = HAS_DATA ? loadEpochs() : []
+const epochs = loadEpochs()
 const FEED_SECONDS = epochs.length / 10 / SPEED
 
 test.describe('gnss stress', () => {
-  test.skip(!HAS_DATA, 'GNSS 压测数据样本只存在于特定测试机')
   for (const label of Object.keys(SUBSETS)) {
     if (!enabled.includes(label)) continue
     const windowIds = SUBSETS[label]
 
-    test(`subset=${label} speed=${SPEED}x`, async ({ page }) => {
+    test(`subset=${label} speed=${SPEED}x`, async ({ page }, testInfo) => {
+      expect(epochs.length).toBeGreaterThan(0)
       const timeoutMult = Number(process.env.GNSS_TIMEOUT_MULT || 1)
       test.setTimeout((FEED_SECONDS * timeoutMult + 300) * 1000)
 
@@ -72,6 +70,9 @@ test.describe('gnss stress', () => {
         windowIds,
       }
 
+      await page.route('**/*', (route) =>
+        new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort(),
+      )
       await page.addInitScript((app) => {
         localStorage.setItem('nav-tools:custom-applications', JSON.stringify([app]))
         localStorage.setItem('nav-tools:selected-application', app.id)
@@ -206,6 +207,8 @@ test.describe('gnss stress', () => {
 
             return {
               samples,
+              positions: nmea.positionEpochHistory.value.length,
+              statusEpochs: nmea.statusEpochHistory.value.length,
               totalLt: {
                 count: lt.count,
                 totalMs: Math.round(lt.total),
@@ -250,9 +253,15 @@ test.describe('gnss stress', () => {
         totalLt: result.totalLt,
         samples: result.samples,
       }
-      const outPath = path.join('tmp', `stress-${label}-${SPEED}x.json`)
-      fs.mkdirSync('tmp', { recursive: true })
-      fs.writeFileSync(outPath, JSON.stringify(out, null, 1))
+      await testInfo.attach('gnss-stress', {
+        body: JSON.stringify(out),
+        contentType: 'application/json',
+      })
+      if (result.error) throw new Error(result.error)
+      if (!DATA_PATH) {
+        expect(result.positions).toBe(epochs.length)
+        expect(result.statusEpochs).toBe(epochs.length)
+      } else expect(result.statusEpochs).toBeGreaterThan(0)
 
       const s = result.samples
       const head = s.slice(0, 5)
