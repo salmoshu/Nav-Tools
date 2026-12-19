@@ -23,7 +23,11 @@ interface RecordingSession {
   position: number
   tagPosition: number
   queue: Promise<void>
-  closing: boolean
+  positionBytes: 4 | 8
+  pendingBytes: number
+  pendingChunks: number
+  closing?: Promise<void>
+  failure?: Error
 }
 
 export function createRtklibTimeTagHeader(openTimeMs: number): Buffer {
@@ -54,93 +58,113 @@ export function createRtklibTimeTagRecord(
   return record
 }
 
+async function writeAll(handle: FileHandle, data: Buffer, position: number): Promise<void> {
+  let offset = 0
+  while (offset < data.length) {
+    const { bytesWritten } = await handle.write(data, offset, data.length - offset, position + offset)
+    if (!bytesWritten) throw new Error('写入日志时未写入任何数据')
+    offset += bytesWritten
+  }
+}
+
 export class LogRecordingService {
   private readonly sessions = new Map<number, RecordingSession>()
+  private readonly opening = new Map<number, Promise<{ ok: true }>>()
 
-  public async start(
-    ownerId: number,
-    value: unknown,
-    sender: RecordingSender,
-  ): Promise<{ ok: true }> {
+  constructor(private readonly now: () => number = () => performance.now()) {}
+
+  public async start(ownerId: number, value: unknown, sender: RecordingSender, positionBytes: 4 | 8 = 4): Promise<{ok:true}> {
     const filePath = typeof value === 'string' ? value.trim() : ''
     if (!filePath) throw new Error('日志保存路径不能为空')
-    await this.stop(ownerId, false)
+    if (this.opening.has(ownerId) || this.sessions.has(ownerId)) throw new Error('已在录制日志')
+    const pending = this.open(ownerId, filePath, sender, positionBytes === 8 ? 8 : 4)
+    this.opening.set(ownerId, pending)
+    try {
+      return await pending
+    } finally {
+      this.opening.delete(ownerId)
+    }
+  }
 
+  private async open(ownerId:number, filePath:string, sender: RecordingSender, positionBytes:4|8): Promise<{ok:true}> {
     const dataHandle = await open(filePath, 'w')
     let tagHandle: FileHandle | undefined
     try {
       tagHandle = await open(`${filePath}.tag`, 'w')
-      const openedAt = Date.now()
-      const header = createRtklibTimeTagHeader(openedAt)
-      await tagHandle.write(header, 0, header.length, 0)
-
+      const header = createRtklibTimeTagHeader(Date.now())
+      header.write(`TIMETAG RTKLIB Nav-Tools end${positionBytes * 8}`, 0, 'ascii')
+      await writeAll(tagHandle, header, 0)
+      if (sender.isDestroyed()) throw new Error('录制窗口已关闭')
       const session: RecordingSession = {
-        ownerId,
-        path: filePath,
-        dataHandle,
-        tagHandle,
-        sender,
-        openedAt,
-        position: 0,
-        tagPosition: TIME_TAG_RECORDS_OFFSET,
-        queue: Promise.resolve(),
-        closing: false,
+        ownerId, path: filePath, dataHandle, tagHandle, sender, positionBytes,
+        openedAt: this.now(), position: 0, tagPosition: TIME_TAG_RECORDS_OFFSET,
+        queue: Promise.resolve(), pendingBytes: 0, pendingChunks: 0,
       }
       this.sessions.set(ownerId, session)
       this.sendStatus(session, 'recording')
       return { ok: true }
     } catch (error) {
+      this.sessions.delete(ownerId)
       await dataHandle.close().catch(() => undefined)
       await tagHandle?.close().catch(() => undefined)
       throw error
     }
   }
 
-  public write(ownerId: number, value: unknown): void {
+  public write(ownerId: number, value: string | Uint8Array): void {
     const session = this.sessions.get(ownerId)
-    if (!session || session.closing) return
-    const data = Buffer.from(String(value), 'utf8')
-    if (data.length === 0) return
+    if (!session || session.closing || session.failure || !value.length) return
+    const tick = Math.max(0, Math.round(this.now() - session.openedAt))
+    const data = typeof value === 'string' ? Buffer.from(value, 'utf8') : Buffer.from(value)
+    if (session.pendingBytes + data.length > 16 * 1024 * 1024 || session.pendingChunks >= 16384) {
+      // Flush the accepted prefix. Never silently drop frames or exhaust memory on a stalled disk.
+      void this.finish(session, true, new Error('日志写入积压，录制已停止，请检查磁盘'))
+      return
+    }
 
-    session.queue = session.queue
-      .then(async () => {
-        if (this.sessions.get(ownerId) !== session) return
-        await session.dataHandle.write(data, 0, data.length, session.position)
-        session.position += data.length
-
-        const record = createRtklibTimeTagRecord(Date.now() - session.openedAt, session.position)
-        await session.tagHandle.write(record, 0, record.length, session.tagPosition)
+    session.pendingBytes += data.length
+    session.pendingChunks++
+    session.queue = session.queue.then(async () => {
+      if (session.failure) return
+      try {
+        if (tick > 0xffffffff) throw new Error('录制时间超过时间标签可表示的范围')
+        const end = session.position + data.length
+        const record = createRtklibTimeTagRecord(tick, end, session.positionBytes)
+        await writeAll(session.dataHandle, data, session.position)
+        await writeAll(session.tagHandle, record, session.tagPosition)
+        session.position = end
         session.tagPosition += record.length
-      })
-      .catch((error) => this.fail(session, error))
+      } catch (error) {
+        session.failure = error instanceof Error ? error : new Error(String(error))
+        void this.finish(session, true)
+      } finally {
+        session.pendingBytes -= data.length
+        session.pendingChunks--
+      }
+    })
   }
 
   public async stop(ownerId: number, notify = true): Promise<void> {
+    const pending = this.opening.get(ownerId)
+    if (pending) await pending.catch(() => undefined)
     const session = this.sessions.get(ownerId)
-    if (!session) return
-    session.closing = true
-    await session.queue.catch(() => undefined)
-    this.sessions.delete(ownerId)
-    await Promise.all([
-      session.dataHandle.close().catch(() => undefined),
-      session.tagHandle.close().catch(() => undefined),
-    ])
-    if (notify) this.sendStatus(session, 'stopped')
+    if (session) await this.finish(session, notify)
   }
 
   public async stopAll(): Promise<void> {
-    await Promise.all([...this.sessions.keys()].map((ownerId) => this.stop(ownerId, false)))
+    const owners = new Set([...this.opening.keys(), ...this.sessions.keys()])
+    await Promise.all([...owners].map((ownerId) => this.stop(ownerId, false)))
   }
 
-  private fail(session: RecordingSession, error: unknown): void {
-    if (this.sessions.get(session.ownerId) !== session) return
-    session.closing = true
-    this.sessions.delete(session.ownerId)
-    void Promise.all([
-      session.dataHandle.close().catch(() => undefined),
-      session.tagHandle.close().catch(() => undefined),
-    ])
-    this.sendStatus(session, 'error', error instanceof Error ? error.message : String(error))
+  private finish(session: RecordingSession, notify: boolean, failure?: Error): Promise<void> {
+    return session.closing ??= session.queue.then(async () => {
+      const results = await Promise.allSettled([session.dataHandle.close(),session.tagHandle.close()])
+      this.sessions.delete(session.ownerId)
+      const rejected = results.find(result=>result.status==='rejected')
+      const error = session.failure ?? failure ?? (rejected ? new Error(String(rejected.reason)) : undefined)
+      if (error) this.sendStatus(session, 'error', error.message)
+      else if (notify) this.sendStatus(session, 'stopped')
+    })
   }
 
   private sendStatus(

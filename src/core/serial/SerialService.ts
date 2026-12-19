@@ -15,36 +15,45 @@ export interface SerialPortOptions {
   dtr?: boolean
 }
 
+export interface SerialPortEntry {
+  path: string
+  label: string
+}
+
 export interface SerialDisconnectEvent {
   path: string
+  connectionId?: number
 }
 
 export function extractSerialPortPath(label: string): string {
-  const match = label.match(/\b([A-Z]+\d+(?:[A-Z]*\d*)*)\b(?=->|$|\))/i)
-  return match?.[1] ?? ''
+  // Only older persisted settings store a Windows friendly name instead of a path.
+  const path = label.trim()
+  if (path.startsWith('/') || path.startsWith('\\\\')) return path
+  return path.match(/\b(COM\d+)\b(?=->|$|\))/i)?.[1] ?? ''
 }
 
 export class SerialService {
+  private connectionId?: number
+
   public constructor(private readonly ipc: IpcTransport) {}
 
-  public listPorts(): Promise<string[]> {
-    return this.ipc.invoke<string[]>('search-serial-ports')
+  public async listPorts(): Promise<SerialPortEntry[]> {
+    const ports = await this.ipc.invoke<Array<SerialPortEntry | string>>('search-serial-ports')
+    return (ports ?? []).map((port) => typeof port === 'string'
+      ? { path: extractSerialPortPath(port) || port, label: port }
+      : port)
   }
 
-  public open(options: SerialPortOptions): Promise<string> {
-    return this.ipc.invoke<string>('open-serial-port', options)
+  public async open(options: SerialPortOptions, format = 'ascii'): Promise<number> {
+    const result = await this.ipc.invoke<{connectionId: number}>('open-serial-port', options, format)
+    this.connectionId = result.connectionId
+    return this.connectionId
   }
 
-  public close(options: SerialPortOptions): Promise<void> {
-    return this.ipc.invoke<void>('close-serial-port', options)
-  }
-
-  public setDataFormat(format: SerialDataFormat): void {
-    this.ipc.send('serial-data-format', format)
-  }
-
-  public send(data: string, format: SerialDataFormat): void {
-    this.ipc.send(format === 'hex' ? 'send-serial-hex-data' : 'send-serial-ascii-data', data)
+  public async close(options: SerialPortOptions): Promise<void> {
+    const id = this.connectionId
+    await this.ipc.invoke<void>('close-serial-port', options, id)
+    if (this.connectionId === id) this.connectionId = undefined
   }
 
   public onData(listener: (data: string) => void): () => void {
@@ -53,7 +62,9 @@ export class SerialService {
 
   public onDisconnected(listener: (event: SerialDisconnectEvent) => void): () => void {
     return this.ipc.on('serial-disconnected', (_event, payload) => {
-      if (isSerialDisconnectEvent(payload)) listener(payload)
+      if (!isSerialDisconnectEvent(payload) || (payload.connectionId !== undefined && payload.connectionId !== this.connectionId)) return
+      this.connectionId = undefined
+      listener(payload)
     })
   }
 }

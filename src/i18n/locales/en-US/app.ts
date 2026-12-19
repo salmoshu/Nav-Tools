@@ -76,7 +76,7 @@ export default {
     appConnGotoConfig: 'Configure',
     connectCancel: 'Abort current connection',
     fileConnectionDisabled: 'File playback does not use a device connection',
-    recordLog: 'Record Log',
+    recordLog: 'Record raw serial or network bytes',
     stopRecord: 'Stop Recording',
     stopRecordPath: 'Stop Recording: {v}',
     dataInputTitle: 'Data Source',

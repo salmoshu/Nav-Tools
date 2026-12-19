@@ -20,24 +20,21 @@ export interface SerialPortCallbacks {
 export class SerialPortService {
   private currentPort: SerialPort | undefined
   private dataFormat: SerialDataFormat = 'ascii'
-  private intentionalClose = false
+  private closing?: Promise<void>
+  private intentionalClose?: SerialPort
+  private readonly pendingWrites = new Set<(error: Error) => void>()
   private currentOptions: SerialPortOptions | undefined
-  private currentCallbacks: SerialPortCallbacks | undefined
   private readonly rawDataListeners = new Set<(data: Uint8Array) => void>()
   private readonly errorListeners = new Set<(error: Error) => void>()
   private readonly disconnectedListeners = new Set<(path: string) => void>()
 
-  public async listPorts(): Promise<string[]> {
+  public async listPorts(): Promise<Array<{path:string;label:string}>> {
     const ports = await SerialPort.list()
-    return ports.flatMap((port) => (port.friendlyName ? [port.friendlyName] : [port.path]))
+    return ports.map(({ path, friendlyName }) => ({ path, label: friendlyName || path }))
   }
 
   public async open(options: SerialPortOptions, callbacks: SerialPortCallbacks): Promise<string> {
-    if (this.currentPort?.path === options.path && this.currentPort.isOpen) {
-      throw new Error('当前串口已打开')
-    }
-
-    if (this.currentPort?.isOpen) await this.closeCurrentPort()
+    if (this.currentPort || this.closing) throw new Error('当前串口已打开或正在切换')
 
     return new Promise<string>((resolve, reject) => {
       const decoder = new TextDecoder('utf-8')
@@ -51,48 +48,57 @@ export class SerialPortService {
       })
       this.currentPort = port
       this.currentOptions = { ...options }
-      this.currentCallbacks = callbacks
 
       port.once('open', () => {
         void this.applySignalLevels(port, options)
           .then(() => {
+            if (settled || this.currentPort !== port) return
             settled = true
             resolve(`串口${options.path}打开成功`)
           })
           .catch((error: unknown) => {
             settled = true
-            void this.closeCurrentPort().catch(() => undefined)
-            reject(error)
+            void this.closeCurrentPort().then(() => reject(error), reject)
           })
       })
       port.on('data', (chunk: Uint8Array) => {
+        if (this.currentPort !== port || this.closing) return
         for (const listener of this.rawDataListeners) listener(chunk)
         callbacks.onData(
           this.dataFormat === 'hex' ? toHex(chunk) : decoder.decode(chunk, { stream: true }),
         )
       })
-      port.on('error', (error) => {
-        for (const listener of this.errorListeners) listener(error)
-        if (this.currentPort === port) this.currentPort = undefined
+      let disconnected = false
+      const disconnect = (error: Error) => {
+        if (disconnected || this.currentPort !== port) return
+        disconnected = true
+        for (const fail of this.pendingWrites) fail(error)
         if (!settled) {
           settled = true
           reject(error)
         }
-      })
-      port.once('close', () => {
-        const wasIntentional = this.intentionalClose
-        this.intentionalClose = false
-        if (this.currentPort === port) this.currentPort = undefined
-        if (!wasIntentional) {
+        if (this.intentionalClose !== port) {
           callbacks.onDisconnected(options.path)
           for (const listener of this.disconnectedListeners) listener(options.path)
         }
+      }
+      port.on('error', (error) => {
+        if (this.currentPort !== port || disconnected) return
+        for (const listener of this.errorListeners) listener(error)
+        disconnect(error)
+        // Drivers may report error without ever emitting close.
+        void this.closeCurrentPort().catch((failure) => console.error('关闭异常串口失败', failure))
+      })
+      port.once('close', () => {
+        disconnect(new Error('串口已断开'))
+        if (this.currentPort === port) this.currentPort = undefined
       })
     })
   }
 
   public async close(options: Pick<SerialPortOptions, 'path'>): Promise<void> {
-    if (this.currentPort?.path !== options.path || !this.currentPort.isOpen) return
+    if (this.closing) return this.closing
+    if (this.currentPort?.path !== options.path) return
     await this.closeCurrentPort()
   }
 
@@ -108,8 +114,12 @@ export class SerialPortService {
   public async sendBuffer(data: Uint8Array): Promise<void> {
     const port = this.currentPort
     if (!port?.isOpen) throw new Error('串口未打开或不可用')
+    if (this.closing || this.pendingWrites.size >= 16) throw new Error('串口发送繁忙')
     const buffer = Buffer.from(data)
+    let fail!: (error: Error) => void
     await new Promise<void>((resolve, reject) => {
+      fail = reject
+      this.pendingWrites.add(fail)
       // write 的回调只表示数据交给了 OS 缓冲，drain 才会等到数据真正写入设备；
       // 设备掉线/权限错误（如 Windows 上 GetOverlappedResult 失败）会在 drain 阶段抛出
       port.write(buffer, (writeError) => {
@@ -117,9 +127,10 @@ export class SerialPortService {
           reject(writeError)
           return
         }
+        if (port !== this.currentPort || !port.isOpen) return reject(new Error('串口已断开'))
         port.drain((drainError) => (drainError ? reject(drainError) : resolve()))
       })
-    })
+    }).finally(() => this.pendingWrites.delete(fail))
   }
 
   public getConnectionInfo(): SerialPortOptions | undefined {
@@ -135,17 +146,16 @@ export class SerialPortService {
     await new Promise<void>((resolve, reject) => {
       port.update({ baudRate }, (error) => (error ? reject(error) : resolve()))
     })
+    if (this.currentPort !== port) throw new Error('串口已断开')
     if (this.currentOptions) this.currentOptions = { ...this.currentOptions, baudRate }
   }
 
   public async restoreConnection(options: SerialPortOptions): Promise<void> {
-    if (this.currentPort?.isOpen) {
-      await this.updateBaudRate(options.baudRate)
-      await this.applySignalLevels(this.currentPort, options)
-      return
-    }
-    if (!this.currentCallbacks) throw new Error('串口回调已不可用，无法恢复连接')
-    await this.open(options, this.currentCallbacks)
+    const port = this.currentPort
+    if (!port?.isOpen || port.path !== options.path || this.closing) throw new Error('原串口已断开')
+    await this.updateBaudRate(options.baudRate)
+    if (this.currentPort !== port) throw new Error('原串口已断开')
+    await this.applySignalLevels(port, options)
   }
 
   private async applySignalLevels(port: SerialPort, options: SerialPortOptions): Promise<void> {
@@ -154,6 +164,7 @@ export class SerialPortService {
         error ? reject(error) : resolve(),
       )
     })
+    if (this.currentPort !== port) throw new Error('串口已断开')
     this.currentOptions = { ...options }
   }
 
@@ -173,17 +184,22 @@ export class SerialPortService {
   }
 
   private async closeCurrentPort(): Promise<void> {
+    if (this.closing) return this.closing
     const port = this.currentPort
     if (!port?.isOpen) {
       this.currentPort = undefined
       return
     }
-
-    this.intentionalClose = true
-    await new Promise<void>((resolve, reject) => {
+    this.intentionalClose = port
+    this.closing = new Promise<void>((resolve, reject) => {
       port.close((error) => (error ? reject(error) : resolve()))
+    }).then(() => {
+      if (this.currentPort === port) this.currentPort = undefined
+    }).finally(() => {
+      this.intentionalClose = undefined
+      this.closing = undefined
     })
-    if (this.currentPort === port) this.currentPort = undefined
+    return this.closing
   }
 }
 

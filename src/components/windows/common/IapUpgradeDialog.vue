@@ -315,6 +315,7 @@
 </template>
 
 <script setup lang="ts">
+import { activeDataTransport } from '@/core/device/ActiveDataTransport'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ArrowDown, FolderOpened } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
@@ -468,7 +469,7 @@ async function startUpgrade(): Promise<void> {
       fileName: firmwareName.value,
       protocolName: selectedTemplate.value?.name || t('common.iap.customProtocol'),
       config: cloneIapConfig(config),
-    })
+    }, activeDataTransport.connectionId)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
   }
@@ -479,7 +480,7 @@ async function cancelUpgrade(): Promise<void> {
     await ElMessageBox.confirm(t('common.iap.cancelConfirm'), t('common.iap.cancel'), {
       type: 'warning',
     })
-    await window.ipcRenderer.invoke('iap-upgrade-cancel')
+    await window.ipcRenderer.invoke('iap-upgrade-cancel', activeDataTransport.connectionId)
   } catch (error) {
     if (error !== 'cancel' && error !== 'close')
       ElMessage.error(error instanceof Error ? error.message : String(error))
@@ -495,7 +496,7 @@ function beforeClose(done: () => void): void {
     type: 'warning',
   })
     .then(async () => {
-      await window.ipcRenderer.invoke('iap-upgrade-cancel')
+      await window.ipcRenderer.invoke('iap-upgrade-cancel', activeDataTransport.connectionId)
       done()
     })
     .catch(() => undefined)

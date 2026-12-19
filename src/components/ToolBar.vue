@@ -412,7 +412,7 @@
                   popper-class="serial-port-dropdown"
                   @click="searchSerialPorts"
                 >
-                  <el-option v-for="port in serialPorts" :key="port" :label="port" :value="port" />
+                  <el-option v-for="port in serialPorts" :key="port.path" :label="port.label" :value="port.path" />
                 </el-select>
               </div>
               <div class="input-group">

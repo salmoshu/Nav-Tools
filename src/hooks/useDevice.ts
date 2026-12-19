@@ -23,6 +23,7 @@ import { createBrowserIpcTransport } from '@/core/platform/IpcTransport'
 import {
   SerialService,
   extractSerialPortPath,
+  type SerialPortEntry,
   type SerialDataBits,
   type SerialParity,
   type SerialPortOptions,
@@ -225,7 +226,7 @@ const selectedFileCount = computed(() =>
     ? selectedFiles.value.length || selectedPaths.value.length
     : 0,
 )
-const serialPorts = ref<string[]>([])
+const serialPorts = ref<SerialPortEntry[]>([])
 const logRecordingActive = ref(false)
 const logRecordingPath = ref('')
 const recordingHandoff = ref<AppHandoffArtifact | null>(null)
@@ -234,7 +235,7 @@ let recordingDraft:
       path: string
       producerAppId: string
       runId: string
-      format: TextDataParser
+      format: TextDataParser | 'rtcm3'
       regexPattern?: string
     }
   | undefined
@@ -258,7 +259,7 @@ const globalDevice = ref<{
 }>({ connected: null })
 const fileInputLoading = ref(false)
 let workspaceDataGeneration = 0
-let pendingSerialOpen: Promise<string> | undefined
+let pendingSerialOpen: Promise<number> | undefined
 let pendingDeviceClose: Promise<void> | undefined
 let serialOpenAttempt = 0
 
@@ -586,7 +587,7 @@ watch(
   [() => globalDevice.value.type, () => dataSourceSettings.activeSource],
   ([type, source]) => {
     if (type === 'file' || source === 'file')
-      void ipc.invoke('data-injection-clear-target').catch(() => undefined)
+      void ipc.invoke('data-injection-clear-target', activeDataTransport.connectionId).catch(() => undefined)
   },
   { flush: 'sync' },
 )
@@ -689,14 +690,14 @@ function openNetworkDevice(): void {
   // 避免失败时长时间无反应让用户误以为没点上
   globalDevice.value.connecting = true
   networkService
-    .open(options)
-    .then(() => {
+    .open(options, flowDisplayFormat.value)
+    .then((connectionId) => {
       if (attempt !== networkOpenAttempt || globalDevice.value !== device) return
       beginStreamDetection('network')
       beginLiveGnssHistory()
       globalDevice.value.connecting = false
       globalDevice.value.connected = true
-      activeDataTransport.activate('network')
+      activeDataTransport.activate('network', connectionId)
     })
     .catch((error) => {
       if (attempt !== networkOpenAttempt) return
@@ -739,7 +740,6 @@ function routeIncomingData(
       gnssLiveHistory.append(decodedData)
     } else if (gnssLiveHistory.receiving) gnssLiveHistory.discard()
   }
-  logRecordingService.write(data)
   dataRouter.route(data, {
     activeDataModes: gnssLiveHistory.receiving
       ? [...activeDataModes.value, 'gnss']
@@ -873,7 +873,8 @@ logRecordingService.onStatus((status) => {
             path: status.path,
             producerAppId,
             runId: crypto.randomUUID(),
-            format: activeDataParser.value,
+            format: globalDevice.value.type && effectiveFormat(globalDevice.value.type) === 'rtcm3'
+              ? 'rtcm3' : activeDataParser.value,
             ...(activeDataParser.value === 'regex'
               ? { regexPattern: activeRegexPattern.value }
               : {}),
@@ -934,7 +935,7 @@ async function toggleLogRecording(): Promise<void> {
       await logRecordingService.stop()
       return
     }
-    await logRecordingService.start()
+    await logRecordingService.start(activeDataTransport.connectionId, filePositionBytes.value)
   } catch (error) {
     ElMessage({
       message: t('data.logRecordOpFailed', {
@@ -1728,7 +1729,8 @@ export function useDevice() {
 
     if (!friendlyName || !baudRate || !dataBits || !stopBits || !parity) return ''
 
-    const port = extractSerialPortPath(friendlyName)
+    const port = serialPorts.value.find(entry => entry.path === friendlyName)?.path
+      ?? extractSerialPortPath(friendlyName)
     if (!port) return ''
     if (globalDevice.value.type === 'serial' && globalDevice.value.connected === true) {
       const device = globalDevice.value
@@ -2065,16 +2067,16 @@ export function useDevice() {
         if (!options) return
         const attempt = ++serialOpenAttempt
         globalDevice.value.connecting = true
-        const opening = serialService.open(options)
+        const opening = serialService.open(options, flowDisplayFormat.value)
         pendingSerialOpen = opening
         void opening
-          .then(() => {
+          .then((connectionId) => {
             if (attempt !== serialOpenAttempt || globalDevice.value !== device) return
             beginStreamDetection('serial')
             beginLiveGnssHistory()
             globalDevice.value.connecting = false
             globalDevice.value.connected = true
-            activeDataTransport.activate('serial')
+            activeDataTransport.activate('serial', connectionId)
           })
           .catch((error) => {
             if (attempt !== serialOpenAttempt || globalDevice.value !== device) return

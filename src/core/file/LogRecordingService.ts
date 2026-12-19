@@ -14,16 +14,12 @@ export interface LogRecordingStatus {
 export class LogRecordingService {
   public constructor(private readonly ipc: IpcTransport) {}
 
-  public start(): Promise<LogRecordingResult> {
-    return this.ipc.invoke<LogRecordingResult>('log-recording-start')
+  public start(connectionId: number | undefined, positionBytes: 4 | 8): Promise<LogRecordingResult> {
+    return this.ipc.invoke<LogRecordingResult>('log-recording-start', connectionId, positionBytes)
   }
 
   public stop(): Promise<void> {
     return this.ipc.invoke<void>('log-recording-stop')
-  }
-
-  public write(data: string): void {
-    this.ipc.send('log-recording-write', data)
   }
 
   public onStatus(listener: (status: LogRecordingStatus) => void): () => void {

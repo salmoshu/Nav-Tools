@@ -22,6 +22,8 @@ import fs from 'node:fs'
 import ffmpegStatic from 'ffmpeg-static'
 import {
   eventsMap,
+  logRecordingService,
+  requireRecordingSource,
   iapUpgradeService,
   cameraCalibrationService,
   setCameraStreamServiceRef,
@@ -41,7 +43,6 @@ import { CameraScriptInjector } from './services/CameraScriptInjector'
 import { CameraStreamService } from './services/CameraStreamService'
 import { FilePlaybackService } from './services/FilePlaybackService'
 import { TextFileStreamService } from './services/TextFileStreamService'
-import { LogRecordingService } from './services/LogRecordingService'
 import { OfflineTileService } from './services/OfflineTileService'
 import { UpdateService } from './services/UpdateService'
 import { TerminalService } from './services/TerminalService'
@@ -102,7 +103,6 @@ const cameraStreamService = new CameraStreamService(ffmpegExecutable)
 setCameraStreamServiceRef(cameraStreamService)
 const filePlaybackService = new FilePlaybackService()
 const textFileStreamService = new TextFileStreamService()
-const logRecordingService = new LogRecordingService()
 const offlineTileService = new OfflineTileService()
 const updateService = new UpdateService()
 const terminalService = new TerminalService(
@@ -358,10 +358,11 @@ ipcMain.handle('text-file-stream-close', (event, requestId) =>
   textFileStreamService.close(event.sender.id, requestId),
 )
 
-ipcMain.handle('log-recording-start', async (event) => {
+ipcMain.handle('log-recording-start', async (event, connectionId: number, bytes: 4 | 8) => {
+  requireRecordingSource(event, connectionId)
   const targetWindow = BrowserWindow.fromWebContents(event.sender)
   const options = {
-    title: '录制日志',
+    title: '录制接收的原始字节',
     defaultPath: createDefaultLogName(),
     filters: [
       { name: '日志文件', extensions: ['log'] },
@@ -371,6 +372,7 @@ ipcMain.handle('log-recording-start', async (event) => {
   const result = await showScopedSaveDialog(targetWindow, 'data-access-log-recording', options)
   if (result.canceled || !result.filePath) return { started: false }
 
+  requireRecordingSource(event, connectionId)
   if (!logRecordingOwners.has(event.sender.id)) {
     logRecordingOwners.add(event.sender.id)
     event.sender.once('destroyed', () => {
@@ -378,14 +380,11 @@ ipcMain.handle('log-recording-start', async (event) => {
       logRecordingOwners.delete(event.sender.id)
     })
   }
-  await logRecordingService.start(event.sender.id, result.filePath, event.sender)
+  await logRecordingService.start(event.sender.id, result.filePath, event.sender, bytes)
   return { started: true, path: result.filePath }
 })
 
 ipcMain.handle('log-recording-stop', (event) => logRecordingService.stop(event.sender.id))
-ipcMain.on('log-recording-write', (event, data) => {
-  logRecordingService.write(event.sender.id, data)
-})
 
 // 版本更新:偏好由渲染端持久化并在初始化时传入,状态经 'update-status-changed' 推送
 ipcMain.handle('update-check', () => updateService.checkForUpdates())
@@ -832,8 +831,6 @@ ipcMain.handle('search-serial-ports', eventsMap['search-serial-ports'])
 ipcMain.handle('open-serial-port', eventsMap['open-serial-port'])
 ipcMain.handle('close-serial-port', eventsMap['close-serial-port'])
 ipcMain.handle('read-file-event', eventsMap['read-file-event'])
-ipcMain.on('send-serial-hex-data', eventsMap['send-serial-hex-data'])
-ipcMain.on('send-serial-ascii-data', eventsMap['send-serial-ascii-data'])
 ipcMain.on('serial-data-format', eventsMap['serial-data-format'])
 ipcMain.handle('send-data-chunk', eventsMap['send-data-chunk'])
 ipcMain.handle('iap-upgrade-start', eventsMap['iap-upgrade-start'])
@@ -854,7 +851,5 @@ ipcMain.handle('camera-stream-stop-session', (_event, ownerWindowId) => {
   return true
 })
 ipcMain.handle('read-file-utf8', eventsMap['read-file-utf8'])
-ipcMain.on('send-network-hex-data', eventsMap['send-network-hex-data'])
-ipcMain.on('send-network-ascii-data', eventsMap['send-network-ascii-data'])
 ipcMain.handle('camera-command-send', eventsMap['camera-command-send'])
 ipcMain.handle('camera-calibration-read-params', eventsMap['camera-calibration-read-params'])

@@ -74,7 +74,7 @@ export default {
     appConnGotoConfig: '去配置',
     connectCancel: '终止当前连接',
     fileConnectionDisabled: '文件播放无需连接设备',
-    recordLog: '录制日志',
+    recordLog: '录制串口或网络原始字节',
     stopRecord: '停止录制',
     stopRecordPath: '停止录制：{v}',
     dataInputTitle: '数据接入',

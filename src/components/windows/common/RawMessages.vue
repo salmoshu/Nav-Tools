@@ -375,6 +375,9 @@
                   />
                   <span>Hz</span>
                 </div>
+                <small v-if="loopMetrics" class="loop-metrics" role="status">
+                  {{ t('common.rawMessages.loopStats', { ...loopMetrics, hz: loopMetrics.hz.toFixed(1) }) }}
+                </small>
                 <el-button
                   size="small"
                   :type="loopSendActive ? 'danger' : 'primary'"
@@ -420,7 +423,9 @@ import {
   DataAnalysis,
   UploadFilled,
 } from '@element-plus/icons-vue'
-import { SerialLoopSender } from '@/core/serial/SerialLoopSender'
+import { ElMessage } from 'element-plus'
+import { activeDataTransport } from '@/core/device/ActiveDataTransport'
+import { SerialLoopSender, type SendMetrics } from '@/core/serial/SerialLoopSender'
 import { findTimelineMessageIndex, useConsole, type ConsoleMessage } from '@/composables/flow/useConsole'
 import { useFileTimeline } from '@/composables/useFileTimeline'
 import { useMessageSettings } from '@/composables/useMessageSettings'
@@ -573,6 +578,7 @@ const addNewLine = ref(false)
 const loopSendFrequency = ref(1)
 const loopSendActive = ref(false)
 const loopSender = new SerialLoopSender()
+const loopMetrics = shallowRef<SendMetrics>()
 const serialConnected = computed(
   () => globalDevice.value.type === 'serial' && deviceConnected.value,
 )
@@ -586,6 +592,7 @@ const loopFrequencyValid = computed(
 function stopLoopSend(): void {
   loopSender.stop()
   loopSendActive.value = false
+  if (loopMetrics.value) loopMetrics.value = { ...loopMetrics.value, pending: 0 }
 }
 
 function toggleLoopSend(): void {
@@ -594,7 +601,18 @@ function toggleLoopSend(): void {
     return
   }
   if (!serialConnected.value || !inputMessage.value.trim() || !loopFrequencyValid.value) return
-  loopSender.start(loopSendFrequency.value, handleSendMessage)
+  const connectionId = activeDataTransport.connectionId
+  loopSender.start(loopSendFrequency.value, () => {
+    if (activeDataTransport.connectionId !== connectionId || !serialConnected.value)
+      throw new Error(t('common.rawMessages.loopSerialRequired'))
+    return sendMessage(inputMessage.value.trim(), inputFormat.value, addNewLine.value)
+  }, (metrics, error) => {
+    loopMetrics.value = metrics
+    if (metrics.failed) {
+      stopLoopSend()
+      ElMessage.error(error instanceof Error ? error.message : String(error))
+    }
+  })
   loopSendActive.value = loopSender.running
 }
 
@@ -852,16 +870,12 @@ const handleAutoScroll = () => {
 }
 
 // 发送消息
-const handleSendMessage = () => {
-  if (!inputMessage.value.trim() || !deviceConnected.value) {
-    return
-  }
-  
+const handleSendMessage = async () => {
+  if (!inputMessage.value.trim() || !deviceConnected.value || loopSendActive.value) return
   try {
-    // 传递是否添加换行的标志
-    sendMessage(inputMessage.value.trim(), inputFormat.value, addNewLine.value)
+    await sendMessage(inputMessage.value.trim(), inputFormat.value, addNewLine.value)
   } catch (error) {
-    console.error('发送消息失败:', error)
+    ElMessage.error(error instanceof Error ? error.message : String(error))
   }
 }
 

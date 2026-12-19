@@ -20,7 +20,7 @@ for (const pending of [false, true]) {
               await new Promise<void>((resolve) => (releaseOpen = resolve))
             }
             serialOpen = true
-            return 'connected'
+            return {connectionId: 1}
           }
           if (channel === 'close-serial-port') {
             trace.push(`close:${options.path}`)
@@ -127,15 +127,12 @@ test('supports a scrollable port list, 12800 baud, control lines and loop sendin
         }
         if (channel === 'open-serial-port') {
           Reflect.get(window, '__serialOptions').push(options)
-          return 'connected'
+          return {connectionId: 42}
         }
+        if (channel === 'send-data-chunk') Reflect.get(window, '__sent').push(options)
         return undefined
       },
-      send(channel: string, data: unknown) {
-        if (channel.startsWith('send-serial-')) {
-          Reflect.get(window, '__sent').push({ channel, data })
-        }
-      },
+      send() {},
     })
   })
 
@@ -204,7 +201,7 @@ test('supports a scrollable port list, 12800 baud, control lines and loop sendin
   expect(await page.evaluate(() => Reflect.get(window, '__sent').length)).toBe(stoppedCount)
   expect(
     await page.evaluate(() =>
-      Reflect.get(window, '__sent').every((entry) => entry.channel === 'send-serial-ascii-data'),
+      Reflect.get(window, '__sent').every((entry) => entry.connectionId === 42 && entry.transport === 'serial' && entry.format === 'ascii' && entry.data.startsWith('AA')),
     ),
   ).toBe(true)
 

@@ -292,6 +292,7 @@ export default {
     loopSend: '串口循环发送',
     loopFrequency: '发送频率 (Hz)',
     loopStart: '开始循环',
+    loopStats: '成功 {completed} · 失败 {failed} · 待完成 {pending} · {hz} Hz',
     loopStop: '停止循环',
     loopSerialRequired: '连接串口后可循环发送',
     iap: 'IAP',

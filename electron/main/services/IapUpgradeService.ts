@@ -95,6 +95,7 @@ export class IapUpgradeService {
     this.subscribeToSerial(request.config)
     try {
       const firmware = new Uint8Array(await fs.readFile(request.filePath))
+      this.ensureActive()
       const image = createIapImageInfo(firmware.length, request.config.packageSize)
       this.snapshot = {
         ...this.snapshot,

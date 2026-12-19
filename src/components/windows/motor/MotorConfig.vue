@@ -845,22 +845,6 @@ const applyMessageFieldOrder = (order: MotorMessageFieldId[]) => {
   messageFields.sort((left, right) => order.indexOf(left.id) - order.indexOf(right.id))
 }
 
-// IPC事件监听器引用
-const serialSuccessListener = (event: any, result: any) => {
-  console.log('串口数据发送成功:', result.data)
-}
-
-const serialErrorListener = (event: any, error: any) => {
-  console.error('串口数据发送失败:', error.error)
-  ElMessage({
-    message: t('motor.serialSendFailed', { error: error.error }),
-    type: 'error',
-    duration: 2000,
-    placement: 'bottom-right',
-    offset: 50,
-  })
-}
-
 // localStorage键名
 const STORAGE_KEY = 'motor-config'
 
@@ -1213,7 +1197,7 @@ const generateCommandPreview = () => {
 }
 
 // 发送读指令
-const sendReadCommand = (cmd: any) => {
+const sendReadCommand = async (cmd: any) => {
   // 已激活的定时读指令允许在断开后继续操作以停止发送
   const stoppingPeriodic =
     Boolean(cmd.frequency && cmd.frequency > 0) && activeReadCommands.value.has(cmd.name)
@@ -1263,7 +1247,7 @@ const sendReadCommand = (cmd: any) => {
       }
     } else {
       // 单次发送模式
-      console.log(`发送读指令: ${cmd.name}, 报文: ${message}`)
+      await sendMessage(message, 'hex', false)
       ElMessage({
         message: t('motor.readSent', { name: cmd.name }),
         type: 'success',
@@ -1271,7 +1255,6 @@ const sendReadCommand = (cmd: any) => {
         placement: 'bottom-right',
         offset: 50,
       })
-      sendDataToSerial(message)
     }
     
   } catch (error) {
@@ -1286,7 +1269,7 @@ const sendReadCommand = (cmd: any) => {
 }
 
 // 发送写指令
-const sendWriteCommand = (cmd: any) => {
+const sendWriteCommand = async (cmd: any) => {
   if (!deviceConnected.value) {
     ElMessage({
       message: t('motor.serialNotConnected'),
@@ -1302,7 +1285,7 @@ const sendWriteCommand = (cmd: any) => {
     const message = buildWriteCommandMessage(cmd, configForm, messageStructure.value as Array<{id: string, title: string}>)
     
     // 实际发送到串口
-    sendDataToSerial(message)
+    await sendMessage(message, 'hex', false)
     
   } catch (error) {
     ElMessage({
@@ -1514,24 +1497,16 @@ const handleDragEnd = () => {
   document.body.style.userSelect = ''
 }
 
-// 发送数据到串口
-const sendDataToSerial = (data: string) => {
-  // 无连接时不发送；调用方负责提示，定时器重复触发时保持静默
-  if (!deviceConnected.value) return
-  if (window.ipcRenderer) {
-    sendMessage(data, 'hex', false)
-    // window.ipcRenderer.send('send-serial-hex-data', data)
-  } else {
-    console.error('IPC通信不可用')
-    ElMessage({
-      message: t('motor.serialNotInitialized'),
-      type: 'error',
-      duration: 2000,
-      placement: 'bottom-right',
-      offset: 50,
-    })
-  }
+// Only one poll batch may be writing. Drop missed timer ticks while the device is busy.
+let polling = false
+const stopPolling = () => {
+  if (globalTimer.value !== null) clearInterval(globalTimer.value)
+  globalTimer.value = null
+  activeReadCommands.value.clear()
 }
+watch(deviceConnected, connected => {
+  if (!connected) stopPolling()
+}, { flush: 'sync' })
 
 // 更新全局定时器
 const updateGlobalTimer = () => {
@@ -1553,29 +1528,29 @@ const updateGlobalTimer = () => {
   const baseInterval = 1000 / maxFrequency
   
   // 创建新的定时器
-  globalTimer.value = window.setInterval(() => {
-    const currentTime = Date.now()
-    
-    readCommands.value.forEach(command => {
-      if (activeReadCommands.value.has(command.name) && command.frequency && command.frequency > 0) {
-        // 检查是否应该发送这个指令
-        const sendInterval = 1000 / command.frequency
-        if (!command.lastSentTime || 
-            (currentTime - command.lastSentTime) >= sendInterval) {
-          
-          const cmdMessage = buildReadCommandMessage(
-            command,
-            configForm,
-            messageStructure.value,
-          )
-          
-          sendDataToSerial(cmdMessage)
-          
-          command.lastSentTime = currentTime
-        }
+  const timer = window.setInterval(async () => {
+    if (polling || !deviceConnected.value) return
+    polling = true
+    try {
+      for (const command of readCommands.value) {
+        if (globalTimer.value !== timer || !deviceConnected.value) break
+        if (!activeReadCommands.value.has(command.name) || !command.frequency || command.frequency <= 0) continue
+        const now = Date.now()
+        if (command.lastSentTime && now - command.lastSentTime < 1000 / command.frequency) continue
+        const data = buildReadCommandMessage(command, configForm, messageStructure.value)
+        await sendMessage(data, 'hex', false)
+        command.lastSentTime = now
       }
-    })
-  }, Math.min(baseInterval, 100)) // 最大检查间隔100ms
+    } catch (error) {
+      if (globalTimer.value === timer) {
+        stopPolling()
+        ElMessage.error(t('motor.serialSendFailed', { error: error instanceof Error ? error.message : String(error) }))
+      }
+    } finally {
+      polling = false
+    }
+  }, Math.max(1, Math.min(baseInterval, 100)))
+  globalTimer.value = timer
 }
 
 // 重置为默认配置
@@ -1901,32 +1876,11 @@ onMounted(() => {
   messageFieldOrder.value = messageStructure.value.map(field => field.id)
   initializeCommandStatusCache()
 
-  // 监听串口发送结果
-  if (window.ipcRenderer) {
-    window.ipcRenderer.on('serial-send-success', serialSuccessListener)
-    window.ipcRenderer.on('serial-send-error', serialErrorListener)
-  }
-  
   // 初始化指令预览
   generateCommandPreview()
 })
 
-// 组件卸载时清理定时器
-onUnmounted(() => {
-  // 清理全局定时器
-  if (globalTimer.value) {
-    clearInterval(globalTimer.value)
-    globalTimer.value = null
-  }
-  // 清空活跃指令集合
-  activeReadCommands.value.clear()
-  
-  // 清理串口事件监听
-  if (window.ipcRenderer) {
-    window.ipcRenderer.off('serial-send-success', serialSuccessListener)
-    window.ipcRenderer.off('serial-send-error', serialErrorListener)
-  }
-})
+onUnmounted(stopPolling)
 </script>
 
 <style scoped>

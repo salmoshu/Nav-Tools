@@ -63,10 +63,12 @@ describe('FilePlaybackService', () => {
     const request = { path: filePath, filePositionBytes: 8 }
     await writeFile(filePath, 'abcdefghi')
     await expect(service.readCheckpoints(request)).resolves.toBeNull()
+    const external = createRtklibTimeTagHeader(Date.now())
+    external.write('TIMETAG RTKLIB Nav-Bridge', 0, 'ascii')
     await writeFile(
       `${filePath}.tag`,
       Buffer.concat([
-        createRtklibTimeTagHeader(Date.now()),
+        external,
         createRtklibTimeTagRecord(50, 3, 8),
         createRtklibTimeTagRecord(100, 6, 8),
       ]),

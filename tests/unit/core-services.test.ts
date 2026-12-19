@@ -50,14 +50,14 @@ describe('NetworkService', () => {
     expect(validateNetworkOptions(options)).toBeUndefined()
     expect(validateNetworkOptions({ ...options, port: 70000 })).toContain('65535')
     await service.open(options)
-    expect(ipc.invoke).toHaveBeenCalledWith('open-network-connection', options)
+    expect(ipc.invoke).toHaveBeenCalledWith('open-network-connection', options, 'ascii')
   })
 
-  it('selects the send channel for the active transport', () => {
+  it('binds outgoing requests to the active connection', () => {
     const transport = new ActiveDataTransport()
-    expect(transport.sendChannel('ascii')).toBeUndefined()
-    transport.activate('network')
-    expect(transport.sendChannel('hex')).toBe('send-network-hex-data')
+    expect(() => transport.message('AA','hex')).toThrow()
+    transport.activate('network', 17)
+    expect(transport.message('AA', 'hex')).toEqual({transport:'network', connectionId:17, data:'AA',format:'hex'})
     transport.clear('network')
     expect(transport.current).toBeUndefined()
   })

@@ -39,7 +39,7 @@ export class NetworkConnectionService {
   private cancelOpen: ((error: Error) => void) | undefined
 
   public async open(options: NetworkConnectionOptions, callbacks: NetworkCallbacks): Promise<void> {
-    await this.close()
+    if (this.tcpSocket || this.udpSocket) await this.close()
     this.currentOptions = { ...options, host: options.host.trim() }
     this.intentionalClose = false
     this.connecting = true
@@ -169,6 +169,7 @@ export class NetworkConnectionService {
       settle(resolve)
     })
     socket.on('data', (chunk) => {
+      if (this.tcpSocket !== socket) return
       for (const listener of this.rawDataListeners) listener(chunk)
       callbacks.onData(this.formatData(chunk))
     })
@@ -212,6 +213,7 @@ export class NetworkConnectionService {
     this.udpSocket = socket
 
     socket.on('message', (message, remote) => {
+      if (this.udpSocket !== socket) return
       this.lastUdpRemote = remote
       for (const listener of this.rawDataListeners) listener(message)
       callbacks.onData(this.formatData(message))

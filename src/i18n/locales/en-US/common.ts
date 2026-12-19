@@ -296,6 +296,7 @@ export default {
     loopSend: 'Serial loop send',
     loopFrequency: 'Frequency (Hz)',
     loopStart: 'Start loop',
+    loopStats: 'Sent {completed} · Failed {failed} · Pending {pending} · {hz} Hz',
     loopStop: 'Stop loop',
     loopSerialRequired: 'Connect a serial port to use loop send',
     iap: 'IAP',

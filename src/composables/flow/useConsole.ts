@@ -89,7 +89,7 @@ export interface ConsoleState {
   saveToFile: () => void;
   exportMessages: () => void;
   searchMessages: (query: string) => void;
-  sendMessage: (data: string, format: "hex" | "ascii", addNewLine: boolean) => void;
+  sendMessage: (data: string, format: "hex" | "ascii", addNewLine: boolean) => Promise<void>;
 }
 
 // 全局单例实例
@@ -697,7 +697,7 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
 
   const toggleDisplayFormat = () => {
     displayFormat.value = displayFormat.value === 'ascii' ? 'hex' : 'ascii';
-    if (useGlobal) window.ipcRenderer?.send('serial-data-format', displayFormat.value);
+    if (useGlobal) window.ipcRenderer?.send('serial-data-format', displayFormat.value, activeDataTransport.connectionId);
   };
 
   const toggleTimestamp = () => {
@@ -768,66 +768,25 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
     );
   };
 
-  // 发送消息到串口
-  const sendMessage = (data: string, format: "hex" | "ascii", addNewLine: boolean = false) => {
-    if (!window.ipcRenderer) {
-      console.error('IPC通信不可用');
-      return;
-    }
-
-    if (addNewLine) {
-      console.log("换行了")
-    }
-
-    try {
-      let sendData: string;
-      
-      if (format === "hex") {
-        // 验证十六进制格式
-        const cleanedData = data.replace(/\s/g, ''); // 移除所有空格
-        if (!/^[0-9A-Fa-f]*$/.test(cleanedData)) {
-          console.error('无效的十六进制格式');
-          return;
-        }
-        // 确保长度为偶数
-        if (cleanedData.length % 2 !== 0) {
-          console.error('十六进制数据长度必须为偶数');
-          return;
-        }
-        sendData = cleanedData;
-      } else {
-        // ASCII格式，如果需要添加换行符
-        sendData = data;
-        if (addNewLine) {
-          sendData += '\r\n';
-        }
-      }
-
-      const sendChannel = activeDataTransport.sendChannel(format)
-      if (!sendChannel) {
-        console.error('没有可用的数据连接')
-        return
-      }
-      window.ipcRenderer.send(sendChannel, sendData)
-      
-      // 在控制台显示发送的消息
-      const timestamp = generateTimestamp();
-      const message: ConsoleMessage = {
-        timestamp: timestamp + ' [' + (format==='ascii'?'STR':'HEX') + ' ➡️]',
-        raw: data,
-        dataType: 'none',
-        isValid: false,
-        key: generateKey(timestamp),
-        sourceFormat: format,
-      };
-      appendConsoleMessage(message);
-      
-      // 限制消息数量
-      trimMessages(maxMessages);
-    } catch (error) {
-      console.error('发送消息失败:', error);
-    }
-  };
+  // Only report a transmission after the native write (including serial drain) succeeds.
+  const sendMessage = async (data: string, format: 'hex' | 'ascii', addNewLine = false) => {
+    if (!window.ipcRenderer) throw new Error('IPC 通信不可用')
+    const payload = format === 'hex' ? data.replace(/\s/g, '') : data + (addNewLine ? '\r\n' : '')
+    if (format === 'hex' && !/^(?:[0-9a-f]{2})+$/i.test(payload)) throw new Error('无效的十六进制数据')
+    const request = activeDataTransport.message(payload, format)
+    await window.ipcRenderer.invoke('send-data-chunk', request)
+    if (activeDataTransport.connectionId !== request.connectionId) return
+    const timestamp = generateTimestamp()
+    appendConsoleMessage({
+      timestamp: timestamp + ' [' + (format === 'ascii' ? 'STR' : 'HEX') + ' ➡️]',
+      raw: data,
+      dataType: 'none',
+      isValid: false,
+      key: generateKey(timestamp),
+      sourceFormat: format,
+    })
+    trimMessages(maxMessages)
+  }
 
   const instance: ConsoleState = {
     messages,

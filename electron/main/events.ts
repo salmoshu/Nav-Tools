@@ -1,5 +1,9 @@
 import fs from 'node:fs'
-import { BrowserWindow, webContents, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { LogRecordingService } from './services/LogRecordingService'
+import { PrimaryConnection, type PrimarySession, type Transport } from './services/PrimaryConnection'
+import { idleInjectionStatus } from '../../src/core/data/DataInjection'
+import { EMPTY_IAP_SNAPSHOT } from '../../src/core/iap/IapUpgrade'
 import { SerialPortService, type SerialPortOptions } from './services/SerialPortService'
 import { DataInjectionService, type InjectionTarget } from './services/DataInjectionService'
 import type { DataInjectionSettings } from '../../src/core/data/DataInjection'
@@ -26,62 +30,73 @@ import { CameraResponseFramer } from '../../src/core/camera/CameraResponseFramer
 const serialService = new SerialPortService()
 const networkService = new NetworkConnectionService()
 let controlResponseFramer: CameraResponseFramer | undefined
-let primaryTransport: 'serial' | 'network' | undefined
-let primaryOwnerId: number | undefined
-let primaryGeneration = 0
+export const logRecordingService = new LogRecordingService()
+const primary = new PrimaryConnection(stopPrimary, (session) => {
+  if (session.transport === 'network') networkService.cancelPending()
+})
 
 function injectionTarget(): InjectionTarget | undefined {
-  if (primaryTransport === 'serial') {
-    const options = serialService.getConnectionInfo()
-    if (options) return {
-      id: `serial:${primaryGeneration}`, label: options.path, serialPath: options.path,
-      write: (data) => serialService.sendBuffer(data),
-    }
-  }
-  if (primaryTransport === 'network') {
-    const options = networkService.getConnectionInfo()
-    if (options) return {
-      id: `network:${primaryGeneration}`, label: `${options.protocol.toUpperCase()} ${options.host}:${options.port}`,
-      write: (data) => networkService.sendBuffer(data),
-    }
+  const session = primary.current
+  if (!session?.ready || iapUpgradeService.isActive()) return
+  const { owner, transport, connectionId, path } = session
+  return {
+    id: `${transport}:${connectionId}`,
+    label: path,
+    serialPath: transport === 'serial' ? path : undefined,
+    write: async (data) => {
+      primary.require(owner, transport, connectionId)
+      await (transport === 'serial' ? serialService : networkService).sendBuffer(data)
+    },
   }
 }
 
 const dataInjectionService = new DataInjectionService(injectionTarget, (status) => {
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed() && !window.webContents.isDestroyed())
-      window.webContents.send('data-injection-status', status)
-  }
+  primary.current?.owner.send('data-injection-status', status)
 })
-function forwardPrimaryBytes(source: 'serial' | 'network', data: Uint8Array): void {
-  if (primaryTransport !== source) return
+function forwardPrimaryBytes(source: Transport, data: Uint8Array): void {
+  const active = primary.current
+  if (active?.transport !== source) return
+  logRecordingService.write(active.owner.id, data)
   dataInjectionService.receivePrimary(data)
-  const target = primaryOwnerId === undefined ? undefined : webContents.fromId(primaryOwnerId)
-  if (target && !target.isDestroyed()) target.send('source-data-bytes', source, data)
+  active.owner.send('source-data-bytes', source, data)
 }
 serialService.onRawData((data) => forwardPrimaryBytes('serial', data))
 networkService.onRawData((data) => forwardPrimaryBytes('network', data))
 
-async function invalidateInjectionTarget(): Promise<void> {
-  primaryTransport = undefined
-  ++primaryGeneration
-  await dataInjectionService.stop()
+async function stopPrimary(session: PrimarySession): Promise<void> {
+  iapUpgradeService.cancel()
+  const recording = logRecordingService.stop(session.owner.id)
+  const stopping = dataInjectionService.stop().catch((error) => console.error('停止注入失败', error))
+  if (session.transport === 'serial') {
+    await serialService.close({ path: session.path })
+  } else {
+    controlResponseFramer?.reset()
+    controlResponseFramer = undefined
+    if (readbackSniffer) settleReadback(undefined, new Error('控制连接已断开'))
+    cameraCalibrationService.stopForControlLinkChange('控制连接已断开，设备参数需人工核实')
+    await networkService.close()
+  }
+  await Promise.all([stopping,recording])
+  if (!session.owner.isDestroyed()) session.owner.send('data-injection-status', idleInjectionStatus())
 }
 
-const injectionOwners = new Set<number>()
-async function startDataInjection(event: IpcMainInvokeEvent, settings: DataInjectionSettings) {
-  const ownerId = event.sender.id
-  if (primaryOwnerId !== ownerId)
-    throw new Error('Connect Data source A in this window before starting injection')
-  if (!injectionOwners.has(ownerId)) {
-    injectionOwners.add(ownerId)
-    event.sender.once('destroyed', () => {
-      injectionOwners.delete(ownerId)
-      if (primaryOwnerId === ownerId) void invalidateInjectionTarget()
-    })
-  }
+export function requireRecordingSource(event: IpcMainInvokeEvent, connectionId: number): void {
+  const active = primary.current
+  if (!active) throw new Error('请先连接串口或网络设备。文本请从消息面板导出。')
+  primary.require(event.sender, active.transport, connectionId)
+}
+
+export function shutdownPrimary(): Promise<void> {
+  return primary.shutdown()
+}
+
+function startDataInjection(event: IpcMainInvokeEvent, settings: DataInjectionSettings, connectionId: number) {
+  const session = primary.current
+  if (!session) throw new Error('请先在本窗口连接数据源 A')
+  primary.require(event.sender, session.transport, connectionId)
   return dataInjectionService.start(settings)
 }
+
 const cameraCommandService = new CameraCommandService({
   write: (packet) => networkService.sendTcp(packet),
 })
@@ -191,30 +206,35 @@ const iapUpgradeService = new IapUpgradeService(serialService)
 export interface SendDataChunkRequest {
   data: string
   format: 'hex' | 'ascii'
-  transport: 'serial' | 'network'
+  transport: Transport
+  connectionId: number
 }
 
 const eventsMap = {
   'data-injection-mountpoints': (_event: IpcMainInvokeEvent, options: NtripCasterOptions) => fetchNtripMountpoints(options),
   'data-injection-start': startDataInjection,
-  'data-injection-stop': () => dataInjectionService.stop(),
-  'data-injection-status': () => dataInjectionService.getStatus(),
-  'data-injection-clear-target': (event: IpcMainInvokeEvent) => {
-    if (primaryOwnerId === event.sender.id) return invalidateInjectionTarget()
+  'data-injection-stop': (event: IpcMainInvokeEvent, connectionId: number) => {
+    const session = primary.current
+    if (!session) return idleInjectionStatus()
+    primary.require(event.sender, session.transport, connectionId)
+    return dataInjectionService.stop()
+  },
+  'data-injection-status': (event: IpcMainInvokeEvent) =>
+    primary.current?.owner.id === event.sender.id ? dataInjectionService.getStatus() : idleInjectionStatus(),
+  'data-injection-clear-target': (event: IpcMainInvokeEvent, connectionId: number) => {
+    const session = primary.current
+    if (session?.owner.id === event.sender.id && session.connectionId === connectionId)
+      return dataInjectionService.stop()
   },
   'console-to-node': consoleToNode,
   'search-serial-ports': searchSerialPorts,
   'open-serial-port': openSerialPort,
   'close-serial-port': closeSerialPort,
-  'send-serial-hex-data': sendSerialHexData,
-  'send-serial-ascii-data': sendSerialAsciiData,
   'serial-data-format': changeSerialDataFormat,
   'open-network-connection': openNetworkConnection,
   'close-network-connection': closeNetworkConnection,
   'network-connect-cancel': cancelNetworkConnect,
   'camera-stream-sessions': () => cameraStreamServiceRef?.listActive() ?? [],
-  'send-network-hex-data': sendNetworkHexData,
-  'send-network-ascii-data': sendNetworkAsciiData,
   'camera-command-send': sendCameraCommand,
   'camera-calibration-read-params': readCameraParams,
   'send-data-chunk': sendDataChunk,
@@ -234,155 +254,118 @@ function searchSerialPorts() {
   return serialService.listPorts()
 }
 
-async function openSerialPort(event: IpcMainInvokeEvent, options: SerialPortOptions) {
-  await invalidateInjectionTarget()
-  const attempt = primaryGeneration
-  const result = await serialService.open(options, {
-    onData: (data) => event.sender.send('serial-data-to-renderer', data),
-    onDisconnected: (path) => {
-      if (primaryTransport === 'serial') void invalidateInjectionTarget()
-      if (!event.sender.isDestroyed()) event.sender.send('serial-disconnected', { path })
-    },
-  })
-  if (attempt === primaryGeneration) { primaryTransport = 'serial'; primaryOwnerId = event.sender.id }
-  return result
-}
-
-async function closeSerialPort(_event: IpcMainInvokeEvent, options: SerialPortOptions) {
-  if (primaryTransport === 'serial') await invalidateInjectionTarget()
-  return serialService.close(options)
-}
-
-function sendSerialHexData(event: IpcMainEvent, data: string) {
-  void sendSerialData(event, data, 'hex')
-}
-
-function sendSerialAsciiData(event: IpcMainEvent, data: string) {
-  void sendSerialData(event, data, 'ascii')
-}
-
-async function sendSerialData(event: IpcMainEvent, data: string, format: 'hex' | 'ascii') {
-  try {
-    await serialService.send(data, format)
-    event.sender.send('serial-send-success', { data })
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    event.sender.send('serial-send-error', { error: message })
-  }
-}
-
-function changeSerialDataFormat(_event: IpcMainEvent, format: string) {
-  serialService.setDataFormat(format)
-  networkService.setDataFormat(format)
-}
-
-async function openNetworkConnection(event: IpcMainInvokeEvent, options: NetworkConnectionOptions) {
-  const releasing = invalidateInjectionTarget()
-  const attempt = primaryGeneration
-  await releasing
-  if (attempt !== primaryGeneration || event.sender.isDestroyed()) return
-  cameraCalibrationService.stopForControlLinkChange('控制连接正在改变，已停止自动标定（观测保持运行）')
-  const framer = new CameraResponseFramer((text) => {
-    if (!event.sender.isDestroyed()) event.sender.send('network-data-to-renderer', text)
-  })
-  controlResponseFramer?.reset()
-  controlResponseFramer = framer
-  const clearResponseFramer = () => {
-    if (controlResponseFramer !== framer) return
-    framer.reset()
-    controlResponseFramer = undefined
-  }
-  return networkService
-    .open(options, {
-      onData: (data) => framer.push(data),
-      onDisconnected: (connection, reason) => {
-        clearResponseFramer()
-        if (primaryTransport === 'network') void invalidateInjectionTarget()
-        cameraCalibrationService.stopForControlLinkChange('控制连接已断开，设备参数需人工核实')
-        event.sender.send('network-disconnected', { ...connection, reason })
+function openSerialPort(event: IpcMainInvokeEvent, options: SerialPortOptions, format = 'ascii') {
+  return primary.open(event.sender, 'serial', options.path, (session) => {
+    serialService.setDataFormat(format)
+    return serialService.open(options, {
+      onData: (data) => {
+        if (primary.current === session) session.owner.send('serial-data-to-renderer', data)
+      },
+      onDisconnected: (path) => {
+        if (primary.current !== session) return
+        primary.disconnected(session)
+        session.owner.send('serial-disconnected', { path, connectionId: session.connectionId })
       },
     })
-    .then(() => {
-      if (attempt === primaryGeneration && networkService.getConnectionInfo()) {
-        primaryTransport = 'network'
-        primaryOwnerId = event.sender.id
-      }
+  })
+}
+
+async function closeSerialPort(event: IpcMainInvokeEvent, options: SerialPortOptions, connectionId: number) {
+  const session = primary.current
+  if (session?.owner.id === event.sender.id && session.transport === 'serial' &&
+      session.path === options.path && session.connectionId === connectionId) await primary.close(session)
+}
+
+function changeSerialDataFormat(event: IpcMainEvent, format: string, connectionId: number) {
+  const active = primary.current
+  if (active?.owner.id !== event.sender.id || active.connectionId !== connectionId) return
+  if (active.transport === 'serial') serialService.setDataFormat(format)
+  else networkService.setDataFormat(format)
+}
+
+function openNetworkConnection(event: IpcMainInvokeEvent, options: NetworkConnectionOptions, format = 'ascii') {
+  const label = `${options.protocol.toUpperCase()} ${options.host}:${options.port}`
+  return primary.open(event.sender, 'network', label, (session) => {
+    networkService.setDataFormat(format)
+    const framer = new CameraResponseFramer((text) => {
+      if (primary.current === session) session.owner.send('network-data-to-renderer', text)
     })
-    .catch((error: unknown) => {
-      clearResponseFramer()
-      // 用户取消或被新连接顶掉属预期结局, 不作为 handler 异常刷主进程控制台;
-      // 渲染端以尝试序号守卫状态, 不会把这个静默结果当成连接成功
-      const message = error instanceof Error ? error.message : String(error)
-      if (message.includes('已取消连接') || message.includes('连接已取消')) return
-      throw error
+    controlResponseFramer = framer
+    return networkService.open(options, {
+      onData: (data) => framer.push(data),
+      onDisconnected: (connection, reason) => {
+        if (primary.current !== session) return
+        primary.disconnected(session)
+        session.owner.send('network-disconnected', { ...connection, reason, connectionId: session.connectionId })
+      },
     })
+  })
 }
 
-function cancelNetworkConnect() {
-  controlResponseFramer?.reset()
-  controlResponseFramer = undefined
-  void invalidateInjectionTarget()
-  networkService.cancelPending()
+async function cancelNetworkConnect(event: IpcMainInvokeEvent) {
+  const session = primary.current
+  if (session?.transport === 'network' && session.owner.id === event.sender.id && !session.ready)
+    await primary.close(session)
 }
 
-async function closeNetworkConnection() {
-  controlResponseFramer?.reset()
-  controlResponseFramer = undefined
-  if (primaryTransport === 'network') await invalidateInjectionTarget()
-  cameraCalibrationService.stopForControlLinkChange('控制连接已关闭，已停止自动标定（观测保持运行）')
-  return networkService.close()
+async function closeNetworkConnection(event: IpcMainInvokeEvent, connectionId: number) {
+  const session = primary.current
+  if (session?.transport === 'network' && session.owner.id === event.sender.id &&
+      session.connectionId === connectionId) await primary.close(session)
 }
 
-function sendNetworkHexData(event: IpcMainEvent, data: string) {
-  void sendNetworkData(event, data, 'hex')
+export function requireControlOwner(event: IpcMainInvokeEvent): PrimarySession {
+  const active = primary.current
+  if (!active) throw new Error('请在当前窗口连接相机')
+  return primary.require(event.sender, 'network', active.connectionId)
 }
 
-function sendNetworkAsciiData(event: IpcMainEvent, data: string) {
-  void sendNetworkData(event, data, 'ascii')
+function sendCameraCommand(event: IpcMainInvokeEvent, request: CameraCommandRequest) {
+  const active = requireControlOwner(event)
+  return cameraCalibrationService.manual(() => {
+    primary.require(event.sender, 'network', active.connectionId)
+    return sendCameraControlCommand(request)
+  })
 }
 
-async function sendNetworkData(event: IpcMainEvent, data: string, format: 'hex' | 'ascii') {
-  try {
-    await cameraCalibrationService.manual(() => networkService.send(data, format))
-    event.sender.send('network-send-success', { data })
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    event.sender.send('network-send-error', { error: message })
-  }
+function readCameraParams(event: IpcMainInvokeEvent) {
+  const active = requireControlOwner(event)
+  return cameraCalibrationService.manual(() => {
+    primary.require(event.sender, 'network', active.connectionId)
+    return readbackParams()
+  })
 }
 
-function sendCameraCommand(_event: IpcMainInvokeEvent, request: CameraCommandRequest) {
-  return cameraCalibrationService.manual(() => sendCameraControlCommand(request))
-}
-
-/** 渲染端主动 read_params（进入相机参数窗口/数据接入连上时自动读取一次） */
-function readCameraParams() {
-  return cameraCalibrationService.manual(() => readbackParams())
-}
-
-async function sendDataChunk(
-  _event: IpcMainInvokeEvent,
-  request: SendDataChunkRequest,
-): Promise<void> {
-  const { data, format, transport } = request
+async function sendDataChunk(event: IpcMainInvokeEvent, request: SendDataChunkRequest): Promise<void> {
+  const { data, format, transport, connectionId } = request
+  primary.require(event.sender, transport, connectionId)
+  if (typeof data !== 'string' || !data.length || (format !== 'ascii' && format !== 'hex') ||
+      (format === 'hex' && !/^(?:[0-9a-f]{2})+$/i.test(data))) throw new Error('无效的发送数据')
   if (transport === 'network') {
-    await cameraCalibrationService.manual(() => networkService.send(data, format))
-    return
+    await cameraCalibrationService.manual(() => {
+      primary.require(event.sender, transport, connectionId)
+      return networkService.send(data, format)
+    })
+  } else {
+    if (iapUpgradeService.isActive()) throw new Error('固件升级期间串口被占用')
+    await serialService.send(data, format)
   }
-  await serialService.send(data, format)
 }
 
-async function startIapUpgrade(event: IpcMainInvokeEvent, request: IapUpgradeRequest) {
+async function startIapUpgrade(event: IpcMainInvokeEvent, request: IapUpgradeRequest, connectionId: number) {
+  primary.require(event.sender, 'serial', connectionId)
   await dataInjectionService.stop()
+  primary.require(event.sender, 'serial', connectionId)
   return iapUpgradeService.start(event.sender, request)
 }
 
-function cancelIapUpgrade() {
+function cancelIapUpgrade(event: IpcMainInvokeEvent, connectionId: number) {
+  primary.require(event.sender, 'serial', connectionId)
   iapUpgradeService.cancel()
 }
 
-function getIapUpgradeSnapshot() {
-  return iapUpgradeService.getSnapshot()
+function getIapUpgradeSnapshot(event: IpcMainInvokeEvent) {
+  return primary.current?.owner.id === event.sender.id ? iapUpgradeService.getSnapshot() : EMPTY_IAP_SNAPSHOT
 }
 
 function openFileDialog(

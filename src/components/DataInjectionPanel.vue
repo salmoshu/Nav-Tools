@@ -51,9 +51,9 @@
             >
               <el-option
                 v-for="port in ports"
-                :key="port"
-                :label="port"
-                :value="extractSerialPortPath(port) || port"
+                :key="port.path"
+                :label="port.label"
+                :value="port.path"
               />
             </el-select>
             <el-button
@@ -301,7 +301,8 @@ import {
 import { JsonStorage } from '@/core/storage/JsonStorage'
 import type { NtripMountpoint } from '@/core/data/NtripSourceTable'
 import { createBrowserIpcTransport } from '@/core/platform/IpcTransport'
-import { SerialService, extractSerialPortPath } from '@/core/serial/SerialService'
+import { activeDataTransport } from '@/core/device/ActiveDataTransport'
+import { SerialService, type SerialPortEntry } from '@/core/serial/SerialService'
 import { t } from '@/i18n'
 
 defineProps<{ tabPosition: 'top' | 'left' }>()
@@ -311,7 +312,7 @@ const ipc = createBrowserIpcTransport()
 const serial = new SerialService(ipc)
 const desktop = Boolean(window.electronAPI)
 const status = ref<DataInjectionStatus>(idleInjectionStatus())
-const ports = ref<string[]>([])
+const ports = ref<SerialPortEntry[]>([])
 const refreshing = ref(false)
 const starting = ref(false)
 const actionError = ref('')
@@ -415,6 +416,7 @@ async function start() {
     const result = await ipc.invoke<DataInjectionStatus>(
       'data-injection-start',
       JSON.parse(JSON.stringify(settings)),
+      activeDataTransport.connectionId,
     )
     if (attempt === action) status.value = result
   } catch (error) {
@@ -429,7 +431,7 @@ async function stop() {
   starting.value = false
   actionError.value = ''
   try {
-    status.value = await ipc.invoke<DataInjectionStatus>('data-injection-stop')
+    status.value = await ipc.invoke<DataInjectionStatus>('data-injection-stop', activeDataTransport.connectionId)
   } catch (error) {
     actionError.value = errorMessage(error)
   }

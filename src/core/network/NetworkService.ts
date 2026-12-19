@@ -11,6 +11,7 @@ export interface NetworkConnectionOptions {
 
 export interface NetworkDisconnectEvent extends NetworkConnectionOptions {
   reason?: string
+  connectionId?: number
 }
 
 export function validateNetworkOptions(options: NetworkConnectionOptions): string | undefined {
@@ -28,14 +29,20 @@ export function validateNetworkOptions(options: NetworkConnectionOptions): strin
 }
 
 export class NetworkService {
+  private connectionId?: number
+
   public constructor(private readonly ipc: IpcTransport) {}
 
-  public open(options: NetworkConnectionOptions): Promise<void> {
-    return this.ipc.invoke<void>('open-network-connection', options)
+  public async open(options: NetworkConnectionOptions, format = 'ascii'): Promise<number> {
+    const result = await this.ipc.invoke<{connectionId:number}>('open-network-connection', options, format)
+    this.connectionId = result?.connectionId
+    return this.connectionId
   }
 
-  public close(): Promise<void> {
-    return this.ipc.invoke<void>('close-network-connection')
+  public async close(): Promise<void> {
+    const id = this.connectionId
+    await this.ipc.invoke<void>('close-network-connection', id)
+    if (this.connectionId === id) this.connectionId = undefined
   }
 
   /** 终止正在进行的连接尝试(连接中点击开关的语义) */
@@ -49,7 +56,9 @@ export class NetworkService {
 
   public onDisconnected(listener: (event: NetworkDisconnectEvent) => void): () => void {
     return this.ipc.on('network-disconnected', (_event, payload) => {
-      if (isNetworkDisconnectEvent(payload)) listener(payload)
+      if (!isNetworkDisconnectEvent(payload) || (payload.connectionId !== undefined && payload.connectionId !== this.connectionId)) return
+      this.connectionId = undefined
+      listener(payload)
     })
   }
 }
