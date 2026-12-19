@@ -134,6 +134,52 @@ describe('CameraCalibrationService 观测生命周期', () => {
     expect(service.snapshot().validFrames).toBe(1)
   })
 
+  it('关闭观测后迟到的重连回调不能重新开启采样', async () => {
+    const host = new FakeHost()
+    const service = new CameraCalibrationService(host as unknown as CameraCalibrationHost)
+    await service.observe(1, ACCESS)
+    const stop = host.stopMeasurement.bind(host)
+    let resume!: () => void
+    vi.spyOn(host, 'stopMeasurement').mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        resume = resolve
+      })
+      return stop()
+    })
+    const reconnecting = expect(service.reconnect(1, ACCESS)).rejects.toThrow('已取消')
+    service.close(1, true)
+    resume()
+    await reconnecting
+    await flushMicrotasks()
+    expect(host.startCalls).toBe(1)
+    expect(host.channelOpen).toBe(false)
+    expect(service.snapshot().observing).toBe(false)
+  })
+
+  it('旧观测通道延迟拆除时，新窗口等待拆除完成再开启', async () => {
+    const host = new FakeHost()
+    const service = new CameraCalibrationService(host as unknown as CameraCalibrationHost)
+    await service.observe(1, ACCESS)
+    const stop = host.stopMeasurement.bind(host)
+    let resume!: () => void
+    vi.spyOn(host, 'stopMeasurement').mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        resume = resolve
+      })
+      return stop()
+    })
+    service.close(1, true)
+    const next = service.observe(2, ACCESS)
+    await flushMicrotasks()
+    expect(host.startCalls).toBe(1)
+    resume()
+    await next
+    expect(host.startCalls).toBe(2)
+    expect(host.channelOpen).toBe(true)
+    service.close(2, true)
+    await flushMicrotasks()
+  })
+
   it('强制重连终止旧连接尝试并保留共享观测租约', async () => {
     const host = new FakeHost()
     const service = new CameraCalibrationService(host as unknown as CameraCalibrationHost)

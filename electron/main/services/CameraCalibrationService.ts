@@ -48,6 +48,7 @@ export class CameraCalibrationService {
   private observationLeases = 0
   private observationStart: Promise<CameraCalibrationSnapshot> | undefined
   private observationRevision = 0
+  private teardown?: Promise<void>
   private lastFrameAt = -Infinity
   private previewTimer?: ReturnType<typeof setTimeout>
   private totals: NonNullable<CameraCalibrationSnapshot['measurementTotals']> = {}
@@ -125,14 +126,19 @@ export class CameraCalibrationService {
     if (this.owner !== undefined && this.owner !== owner) throw new Error('另一窗口正在观测或标定')
     if (this.writing || this.manualWrites || isCalibrationRunning(this.snapshot().phase))
       throw new Error('请先停止标定并等待发送结束')
-    ++this.observationRevision
+    const revision = ++this.observationRevision
+    this.owner = owner
     const leases = this.observationLeases
     const pending = this.observationStart
     await this.host.stopMeasurement().catch(() => undefined)
     if (pending) await pending.catch(() => undefined)
+    if (revision !== this.observationRevision || this.owner !== owner)
+      throw new Error('观测重连已取消')
     this.state.observing = true
     if (this.state.ssh) this.state.ssh = { ...this.state.ssh, state: 'stopped' }
     await this.observe(owner, access)
+    if (this.owner !== owner || this.observationRevision !== revision + 1)
+      throw new Error('观测重连已取消')
     this.observationLeases = Math.max(1, leases)
     return this.emit()
   }
@@ -141,6 +147,10 @@ export class CameraCalibrationService {
     access: CameraMeasurementAccess,
     revision: number,
   ): Promise<CameraCalibrationSnapshot> {
+    if (this.teardown) {
+      await this.teardown
+      if (revision !== this.observationRevision) return this.emit()
+    }
     this.engine = undefined
     this.finalized = false
     this.finalizing = false
@@ -366,6 +376,7 @@ export class CameraCalibrationService {
       return this.emit()
     }
     this.observationLeases = 0
+    ++this.observationRevision
     this.stop('观测已结束；清理测量通道')
     this.state.observing = false
     this.owner = undefined
@@ -375,8 +386,15 @@ export class CameraCalibrationService {
       this.state.reason = '已结束观测订阅'
     }
     this.emit()
-    if (this.engine && !this.finalized && !this.finalizing) void this.finalizeThenTeardown()
-    else if (!this.finalizing) void this.teardownChannelQuietly()
+    if (!this.finalizing && !this.teardown) {
+      const cleanup =
+        this.engine && !this.finalized ? this.finalizeThenTeardown() : this.teardownChannelQuietly()
+      this.teardown = cleanup
+      const done = () => {
+        if (this.teardown === cleanup) this.teardown = undefined
+      }
+      void cleanup.then(done, done)
+    }
     return this.snapshot()
   }
 

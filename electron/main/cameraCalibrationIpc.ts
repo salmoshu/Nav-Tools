@@ -39,6 +39,16 @@ export function registerCameraCalibrationIpc(
   requireControlOwner: (event: IpcMainInvokeEvent) => unknown,
 ): () => void {
   let owner: WebContents | undefined
+  let revision = 0
+  const onNavigation = ({
+    isMainFrame,
+    isSameDocument,
+  }: {
+    isMainFrame: boolean
+    isSameDocument: boolean
+  }) => {
+    if (isMainFrame && !isSameDocument) release()
+  }
   const checkOwner = (sender: WebContents) => {
     if (owner && owner !== sender) throw new Error('请在启动观测的窗口操作')
   }
@@ -50,12 +60,18 @@ export function registerCameraCalibrationIpc(
   )
   ipcMain.handle('camera-calibration-access', () => accessStore.load())
   function release() {
+    const sender = detach()
+    if (sender) service.close(sender.id, true)
+  }
+  function detach() {
     const sender = owner
     if (!sender) return
     owner = undefined
+    revision++
+    sender.removeListener('did-start-navigation', onNavigation)
     sender.removeListener('destroyed', release)
     sender.removeListener('render-process-gone', release)
-    service.close(sender.id, true)
+    return sender
   }
   for (const action of ['observe', 'reconnect'] as const) {
     ipcMain.handle('camera-calibration-' + action, async (event, request: unknown) => {
@@ -63,21 +79,45 @@ export function registerCameraCalibrationIpc(
       checkOwner(sender)
       requireControlOwner(event)
       const access = resolveCameraAccess(request, accessStore)
+      const previous = service.snapshot()
+      const reuse =
+        action === 'observe' &&
+        previous.observing &&
+        (previous.ssh?.state === 'streaming' || previous.ssh?.state === 'connecting')
+      if (
+        reuse &&
+        (previous.ssh?.host !== access.host ||
+          previous.ssh.port !== access.port ||
+          previous.ssh.username !== access.username)
+      ) {
+        throw new Error('测量通道已连接到其他地址或用户，请明确重连')
+      }
       if (!owner) {
         owner = sender
+        sender.on('did-start-navigation', onNavigation)
         sender.once('destroyed', release)
         sender.once('render-process-gone', release)
       }
+      // Joining an existing observation does not authenticate the newly submitted password.
+      const attempt = reuse ? revision : ++revision
       try {
         const state = await service[action](sender.id, access)
-        if (owner === sender && !sender.isDestroyed() && state.ssh?.state === 'streaming') {
+        if (attempt !== revision || owner !== sender || sender.isDestroyed())
+          throw new Error('测量连接已改变')
+        if (
+          !reuse &&
+          state.ssh?.state === 'streaming' &&
+          state.ssh.host === access.host &&
+          state.ssh.port === access.port &&
+          state.ssh.username === access.username
+        ) {
           const hasPassword = accessStore.save(access)
           return { ...state, hasPassword }
         }
-        if (owner === sender && !state.observing) release()
+        if (!state.observing) detach()
         return state
       } catch (error) {
-        if (owner === sender && !service.snapshot().observing) release()
+        if (attempt === revision && owner === sender && !service.snapshot().observing) detach()
         throw error
       }
     })
@@ -85,6 +125,7 @@ export function registerCameraCalibrationIpc(
   ipcMain.handle(
     'camera-calibration-start',
     async (event, config: CameraCalibrationConfig): Promise<CameraCalibrationStartResult> => {
+      checkOwner(event.sender)
       requireControlOwner(event)
       if (!config || typeof config !== 'object') throw new Error('标定配置无效')
       try {
@@ -104,10 +145,11 @@ export function registerCameraCalibrationIpc(
   ipcMain.handle('camera-calibration-close', (event) => {
     checkOwner(event.sender)
     const state = service.close(event.sender.id)
-    if (!state.observing) release()
+    if (!state.observing) detach()
     return state
   })
   ipcMain.handle('camera-calibration-restore', (event) => {
+    checkOwner(event.sender)
     requireControlOwner(event)
     return service.restore(event.sender.id)
   })
