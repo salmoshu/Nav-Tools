@@ -1,6 +1,7 @@
 import { crc24q } from './Crc24q'
 import { validateNmeaChecksum } from './NmeaStreamParser'
-import { MS_PER_DAY, nmeaClockMs, nmeaDateMs, zdaDateMs, ggaFix } from '../gnss/NmeaFix'
+import { MS_PER_DAY, nmeaClockMs, nmeaDateMs, zdaDateMs } from '../gnss/NmeaFix'
+import { ReceiverFixQuality, emptyReceiverQuality } from '../gnss/ReceiverFixQuality'
 import { binaryBlocks, type BinarySource } from '../file/BinaryBlocks'
 
 export type MixedProtocol = 'nmea' | 'rtcm3'
@@ -24,6 +25,7 @@ const MAX_TYPES = 256
 
 export function emptySummary() {
   return {
+    receiver: emptyReceiverQuality(),
     nmea: 0,
     rtcm3: 0,
     nmeaBytes: 0,
@@ -49,6 +51,7 @@ export type MixedSummary = ReturnType<typeof emptySummary>
  * Only an incomplete candidate is buffered between reads. All offsets refer to original bytes. */
 export class MixedGnssParser {
   readonly summary = emptySummary()
+  private readonly receiver = new ReceiverFixQuality(this.summary.receiver)
   private tail: Uint8Array = new Uint8Array()
   private lastTime: number | null = null
   private lastFixClock: number | null = null
@@ -79,6 +82,10 @@ export class MixedGnssParser {
         s.nmeaBytes += bytes.length
         if (type && /(?:GGA|RMC|GST|ZDA)$/.test(type)) {
           const clock = nmeaClockMs(decoder.decode(bytes.subarray(0, 30)).split(',')[1])
+          if (type.endsWith('GGA')) {
+            const fields = decoder.decode(bytes).split('*')[0].split(',')
+            this.lastFixClock = this.receiver.record(fields, clock) ? clock : null
+          }
           if (clock !== null) {
             s.hasClock = true
             if (this.lastTime !== null) {
@@ -87,10 +94,7 @@ export class MixedGnssParser {
               if (step >= 0) s.durationMs += step
               if (step >= 0) this.lastTime = clock
             } else this.lastTime = clock
-            if (type.endsWith('GGA')) {
-              const fix = ggaFix(decoder.decode(bytes).split('*')[0].split(','))
-              this.lastFixClock = fix.quality ? clock : null
-            } else if (type.endsWith('RMC') || type.endsWith('ZDA')) {
+            if (type.endsWith('RMC') || type.endsWith('ZDA')) {
               const f = decoder.decode(bytes).split('*')[0].split(',')
               // Some receivers report D here. Only use that date with an independent valid GGA at this epoch.
               const trusted = f[2] === 'A' || (f[2] === 'D' && this.lastFixClock === clock)

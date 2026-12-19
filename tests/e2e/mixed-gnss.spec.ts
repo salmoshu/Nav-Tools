@@ -97,6 +97,11 @@ test('GNSS drop links valid receiver fixes to ordered mixed frames and exports b
   const panel = page.getByTestId('mixed-panel')
   await expect(panel.getByTestId('mixed-nmea')).toHaveText('2')
   await expect(panel.getByTestId('mixed-rtcm')).toHaveText('2')
+  const quality = panel.getByTestId('mixed-quality')
+  await quality.locator('summary').click()
+  await expect(quality.getByTestId('mixed-rate')).toHaveText('100.00%')
+  await expect(quality.getByTestId('mixed-satellites')).toHaveText('11 – 11')
+  await quality.locator('summary').click()
   await expect(panel.getByRole('button', { name: 'RINEX' })).toBeDisabled()
   for (const [label, expected] of [
     ['NMEA', Buffer.concat([first, second])],
@@ -182,6 +187,10 @@ if (local)
     const panel = page.getByTestId('mixed-panel')
     await expect(panel.getByTestId('mixed-nmea')).toHaveText('1442')
     await expect(panel.getByTestId('mixed-rtcm')).toHaveText('3647')
+    await panel.getByTestId('mixed-quality').locator('summary').click()
+    await expect(panel.getByTestId('mixed-rate')).toHaveText('100.00%')
+    await expect(panel.getByTestId('mixed-interruptions')).toHaveText('0 / 0')
+    await panel.getByTestId('mixed-quality').locator('summary').click()
     expect(await state(page)).toMatchObject({
       fixes: 721,
       quality: 4,

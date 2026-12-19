@@ -21,6 +21,7 @@ const clockLabels = {
   order: 'data.mixedOrder',
   live: 'data.mixedLive',
 }
+const receiver = computed(() => stats.value?.receiver)
 const issues = computed(
   () =>
     stats.value &&
@@ -82,6 +83,45 @@ async function save(kind: 'nmea' | 'rtcm3' | 'rinex') {
         <dt>{{ t('data.mixedUnknown') }}</dt>
         <dd :class="{ warn: stats.unknownBytes }">{{ stats.unknownBytes }}</dd>
       </dl>
+      <details
+        v-if="receiver && (receiver.valid || receiver.noFix || receiver.invalid)"
+        data-testid="mixed-quality"
+      >
+        <summary>{{ t('data.mixedReceiver') }}</summary>
+        <dl>
+          <dt>{{ t('data.mixedFixRate') }}</dt>
+          <dd data-testid="mixed-rate">
+            {{ receiver.valid ? ((100 * receiver.fixed) / receiver.valid).toFixed(2) + '%' : '—' }}
+          </dd>
+          <dt>{{ t('data.mixedFixedValid') }}</dt>
+          <dd>{{ receiver.fixed }} / {{ receiver.valid }}</dd>
+          <dt>{{ t('data.mixedNoFix') }}</dt>
+          <dd>{{ receiver.noFix }} / {{ receiver.invalid }}</dd>
+          <template v-if="receiver.minSatellites !== null">
+            <dt>{{ t('data.mixedSatellites') }}</dt>
+            <dd data-testid="mixed-satellites">
+              {{ receiver.minSatellites }} – {{ receiver.maxSatellites }}
+            </dd>
+          </template>
+          <dt>{{ t('data.mixedRecovery') }}</dt>
+          <dd data-testid="mixed-interruptions">
+            {{ receiver.interruptions }} / {{ receiver.recoveries }}
+          </dd>
+          <dt>{{ t('data.mixedMaxRecovery') }}</dt>
+          <dd>
+            {{
+              receiver.longestRecoveryMs === null
+                ? '—'
+                : (receiver.longestRecoveryMs / 1000).toFixed(3) + ' s'
+            }}
+          </dd>
+          <template v-if="receiver.outOfOrder">
+            <dt>{{ t('data.mixedSkippedTimes') }}</dt>
+            <dd>{{ receiver.outOfOrder }}</dd>
+          </template>
+        </dl>
+        <p>{{ t('data.mixedQualityNote') }}</p>
+      </details>
       <details v-if="stats.unknownRanges.length">
         <summary>{{ t('data.mixedRange') }}</summary>
         <ul>

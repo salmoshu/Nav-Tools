@@ -38,6 +38,46 @@ function split(input: Uint8Array, cut: number) {
   return { summary: parser.summary, frames }
 }
 describe('binary GNSS framing', () => {
+  it('counts observed GGA fix interruptions, crossing midnight and retaining an open tail', () => {
+    const report = (time: string, quality: number, used: number, lat = '3100.000') => {
+      const body =
+        '$GNGGA,' + time + ',' + lat + ',N,12100.000,E,' + quality + ',' + used + ',0.9,15,M,10,M,,'
+      return text(body + '*' + calculateNmeaChecksum(body) + '\r\n')
+    }
+    const stream = concatenateBytes([
+      report('235955.00', 0, 0),
+      report('235956.00', 5, 9),
+      frame,
+      report('235957.00', 4, 18),
+      report('235958.00', 4, 30, '3160.000'),
+      report('235959.50', 0, 0),
+      frame,
+      report('000000.00', 5, 13),
+      report('000002.00', 4, 21),
+      report('000001.00', 5, 11),
+      report('250000.00', 4, 22),
+      report('000004.00', 5, 16),
+    ])
+    expect(split(stream, 53).summary.receiver).toEqual({
+      valid: 6,
+      fixed: 2,
+      noFix: 2,
+      invalid: 2,
+      interruptions: 2,
+      recoveries: 1,
+      longestRecoveryMs: 2500,
+      minSatellites: 9,
+      maxSatellites: 21,
+      outOfOrder: 1,
+    })
+    expect(split(mixed, 2).summary.receiver).toMatchObject({
+      valid: 2,
+      fixed: 2,
+      interruptions: 0,
+      longestRecoveryMs: null,
+    })
+  })
+
   it('owns the complete RTCM payload, including fake ASCII sentences and line breaks', () => {
     expect(sniffMixedGnss(frame)).toBe(false)
     expect(sniffMixedGnss(mixed)).toBe(true)
