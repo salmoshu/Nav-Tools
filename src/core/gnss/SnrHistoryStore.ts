@@ -63,12 +63,14 @@ export class SnrHistoryStore {
 
   /** Satellite keys with retained samples, sorted by constellation then PRN. */
   public get keys(): string[] {
-    return [...this.seriesByKey.keys()].filter((key) => !this.signalTracks.has(key)).sort((a, b) => {
-      const [constellationA, prnA] = a.split('-')
-      const [constellationB, prnB] = b.split('-')
-      if (constellationA !== constellationB) return constellationA.localeCompare(constellationB)
-      return (parseInt(prnA) || 0) - (parseInt(prnB) || 0)
-    })
+    return [...this.seriesByKey.keys()]
+      .filter((key) => !this.signalTracks.has(key))
+      .sort((a, b) => {
+        const [constellationA, prnA] = a.split('-')
+        const [constellationB, prnB] = b.split('-')
+        if (constellationA !== constellationB) return constellationA.localeCompare(constellationB)
+        return (parseInt(prnA) || 0) - (parseInt(prnB) || 0)
+      })
   }
 
   public has(key: string): boolean {
@@ -88,7 +90,9 @@ export class SnrHistoryStore {
 
   public getSignalTracks(satelliteKey: string): SatelliteSignalSample[] {
     const prefix = `${satelliteKey}/`
-    return [...this.signalTracks].flatMap(([key, signal]) => key.startsWith(prefix) ? [signal] : [])
+    return [...this.signalTracks].flatMap(([key, signal]) =>
+      key.startsWith(prefix) ? [signal] : [],
+    )
   }
 
   /**

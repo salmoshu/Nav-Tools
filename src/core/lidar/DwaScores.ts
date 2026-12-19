@@ -82,7 +82,12 @@ export function parseDwaScores(text: string): DwaScores | undefined {
     early_terminated: bool(raw.early_terminated),
     cache_hits: num(raw.cache_hits, 0),
     plan_ms: num(raw.plan_ms, 0),
-    window: [num(windowRaw[0], 0), num(windowRaw[1], 0), num(windowRaw[2], 0), num(windowRaw[3], 0)],
+    window: [
+      num(windowRaw[0], 0),
+      num(windowRaw[1], 0),
+      num(windowRaw[2], 0),
+      num(windowRaw[3], 0),
+    ],
     cmd: { v: num(cmd.v, 0), w: num(cmd.w, 0) },
     candidates,
   }

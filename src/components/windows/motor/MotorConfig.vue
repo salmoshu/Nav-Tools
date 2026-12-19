@@ -9,7 +9,11 @@
             size="small"
             class="config-btn"
             :disabled="activeReadCommands.size > 0"
-            :title="activeReadCommands.size > 0 ? t('motor.stopPeriodicReadFirst') : t('motor.configureMotorCommand')"
+            :title="
+              activeReadCommands.size > 0
+                ? t('motor.stopPeriodicReadFirst')
+                : t('motor.configureMotorCommand')
+            "
             @click="showConfigDialog"
           >
             <el-icon><Setting /></el-icon>&nbsp;{{ t('motor.configButton') }}
@@ -17,7 +21,7 @@
         </div>
       </div>
     </div>
-    
+
     <div class="config-content">
       <MotorCommandPanel
         v-model:active-tab="activeControlTab"
@@ -85,13 +89,7 @@
               {{ t('motor.exportConfig') }}
             </el-button>
             <span class="config-tool-separator" aria-hidden="true"></span>
-            <el-button
-              type="warning"
-              plain
-              :icon="Refresh"
-              size="default"
-              @click="resetConfig"
-            >
+            <el-button type="warning" plain :icon="Refresh" size="default" @click="resetConfig">
               {{ t('motor.restoreDefault') }}
             </el-button>
           </div>
@@ -100,8 +98,8 @@
         <!-- 指令预览区域 -->
         <div class="command-preview-container">
           <div class="message-preview">
-            <div 
-              v-for="(field, index) in previewMessage" 
+            <div
+              v-for="(field, index) in previewMessage"
               :key="index"
               class="preview-cell"
               :title="field.label + ': ' + field.value"
@@ -119,7 +117,9 @@
           :closable="false"
           show-icon
         >
-          <template #title>{{ t('motor.configIssuesTitle', { n: configurationIssues.length }) }}</template>
+          <template #title>{{
+            t('motor.configIssuesTitle', { n: configurationIssues.length })
+          }}</template>
           <div class="config-validation-list">
             <span v-for="issue in configurationIssues.slice(0, 4)" :key="issue">{{ issue }}</span>
             <span v-if="configurationIssues.length > 4">
@@ -140,13 +140,13 @@
                 {{ t('motor.structureTab') }}
               </span>
             </template>
-            
+
             <!-- 基础配置 - 拖拽式报文结构 -->
             <div class="message-structure-container">
-              <el-text type="info" size="small" style="margin-bottom: 15px; display: block;">
+              <el-text type="info" size="small" style="margin-bottom: 15px; display: block">
                 {{ t('motor.dragHint') }}
               </el-text>
-              
+
               <draggable
                 v-model="messageStructure"
                 item-key="id"
@@ -166,11 +166,11 @@
                 @end="onStructureDragEnd"
               >
                 <template #item="{ element }">
-                <div
-                  :data-field-id="element.id"
-                  class="message-field"
-                  :class="{ 'fixed-field': element.fixed }"
-                >
+                  <div
+                    :data-field-id="element.id"
+                    class="message-field"
+                    :class="{ 'fixed-field': element.fixed }"
+                  >
                     <div class="field-header">
                       <el-icon class="drag-handle"><Rank /></el-icon>
                       <span class="field-title">{{ element.title }}</span>
@@ -179,11 +179,11 @@
                     <div class="field-content">
                       <!-- 报头字段 -->
                       <div v-if="element.id === 'header'" class="field-config">
-                        <el-input 
+                        <el-input
                           :model-value="configForm.header"
                           :placeholder="t('motor.headerPlaceholder')"
                           size="small"
-                          style="width: 110px;"
+                          style="width: 110px"
                           @input="handleHeaderInput"
                         >
                           <template #prefix>
@@ -191,32 +191,41 @@
                           </template>
                         </el-input>
                       </div>
-                      
+
                       <!-- 地址字段 -->
                       <div v-else-if="element.id === 'address'" class="field-config">
-                        <el-switch :model-value="true" size="small" :active-text="t('motor.enabled')" disabled />
-                        <el-select 
-                          v-model="configForm.addressLength" 
+                        <el-switch
+                          :model-value="true"
+                          size="small"
+                          :active-text="t('motor.enabled')"
+                          disabled
+                        />
+                        <el-select
+                          v-model="configForm.addressLength"
                           popper-class="app-dialog-select-popper"
                           :placeholder="t('motor.byteLength')"
                           size="small"
-                          style="width: 80px; margin-left: 8px;"
+                          style="width: 80px; margin-left: 8px"
                           @change="normalizeAllCommands"
                         >
                           <el-option :label="t('motor.oneByte')" :value="1" />
                           <el-option :label="t('motor.twoByte')" :value="2" />
                         </el-select>
                       </div>
-                      
+
                       <!-- 功能码字段 -->
                       <div v-else-if="element.id === 'function'" class="field-config">
-                        <el-switch v-model="configForm.includeFunction" size="small" :active-text="t('motor.enabled')" />
-                        <el-select 
-                          v-model="configForm.functionLength" 
+                        <el-switch
+                          v-model="configForm.includeFunction"
+                          size="small"
+                          :active-text="t('motor.enabled')"
+                        />
+                        <el-select
+                          v-model="configForm.functionLength"
                           popper-class="app-dialog-select-popper"
                           :placeholder="t('motor.byteLength')"
                           size="small"
-                          style="width: 80px; margin-left: 8px;"
+                          style="width: 80px; margin-left: 8px"
                           :disabled="!configForm.includeFunction"
                           @change="normalizeAllCommands"
                         >
@@ -224,7 +233,7 @@
                           <el-option :label="t('motor.twoByte')" :value="2" />
                         </el-select>
                       </div>
-                      
+
                       <!-- 寄存器个数字段 -->
                       <div v-else-if="element.id === 'registerCount'" class="field-config">
                         <el-switch
@@ -233,12 +242,12 @@
                           :active-text="t('motor.enabled')"
                           @change="handleGlobalRegisterCountChange"
                         />
-                        <el-select 
-                          v-model="configForm.registerCountLength" 
+                        <el-select
+                          v-model="configForm.registerCountLength"
                           popper-class="app-dialog-select-popper"
                           :placeholder="t('motor.byteLength')"
                           size="small"
-                          style="width: 80px; margin-left: 8px;"
+                          style="width: 80px; margin-left: 8px"
                           :disabled="!configForm.includeRegisterCount"
                           @change="handleRegisterCountWidthChange"
                         >
@@ -246,46 +255,56 @@
                           <el-option :label="t('motor.twoByte')" :value="2" />
                         </el-select>
                       </div>
-                      
+
                       <!-- 长度字段 -->
                       <div v-else-if="element.id === 'length'" class="field-config">
-                        <el-switch :model-value="true" size="small" :active-text="t('motor.enabled')" disabled />
-                        <el-select 
-                          v-model="configForm.lengthLength" 
+                        <el-switch
+                          :model-value="true"
+                          size="small"
+                          :active-text="t('motor.enabled')"
+                          disabled
+                        />
+                        <el-select
+                          v-model="configForm.lengthLength"
                           popper-class="app-dialog-select-popper"
                           :placeholder="t('motor.byteLength')"
                           size="small"
-                          style="width: 80px; margin-left: 8px;"
+                          style="width: 80px; margin-left: 8px"
                         >
                           <el-option :label="t('motor.oneByte')" :value="1" />
                           <el-option :label="t('motor.twoByte')" :value="2" />
                         </el-select>
                       </div>
-                      
+
                       <!-- 数据字段 -->
                       <div v-else-if="element.id === 'data'" class="field-config">
-                        <el-switch :model-value="true" size="small" :active-text="t('motor.enabled')" disabled />
-                        <el-select 
+                        <el-switch
+                          :model-value="true"
+                          size="small"
+                          :active-text="t('motor.enabled')"
+                          disabled
+                        />
+                        <el-select
                           :model-value="configForm.dataEndianness"
                           popper-class="app-dialog-select-popper"
                           :placeholder="t('motor.endianness')"
                           size="small"
-                          style="width: 80px; margin-left: 8px;"
+                          style="width: 80px; margin-left: 8px"
                           @change="handleDataEndiannessChange"
                         >
                           <el-option :label="t('motor.bigEndian')" value="big" />
                           <el-option :label="t('motor.littleEndian')" value="little" />
                         </el-select>
                       </div>
-                      
+
                       <!-- 校验和字段 -->
                       <div v-else-if="element.id === 'checksum'" class="field-config">
-                        <el-select 
-                          v-model="configForm.checksum.method" 
+                        <el-select
+                          v-model="configForm.checksum.method"
                           popper-class="app-dialog-select-popper"
                           :placeholder="t('motor.checksumMethod')"
                           size="small"
-                          style="width: 90px;"
+                          style="width: 90px"
                         >
                           <el-option :label="t('motor.checksumNone')" value="none" />
                           <el-option :label="t('motor.checksumSum')" value="sum" />
@@ -294,24 +313,27 @@
                           <el-option :label="t('motor.checksumCrc16')" value="crc16" />
                         </el-select>
                         <div v-if="configForm.checksum.method === 'crc16'" class="checksum-params">
-                          <el-select 
-                            v-model="configForm.checksum.endianness" 
+                          <el-select
+                            v-model="configForm.checksum.endianness"
                             popper-class="app-dialog-select-popper"
                             :placeholder="t('motor.endianness')"
                             size="small"
-                            style="width: 80px;"
+                            style="width: 80px"
                           >
                             <el-option :label="t('motor.bigEndian')" value="big" />
                             <el-option :label="t('motor.littleEndian')" value="little" />
                           </el-select>
                         </div>
-                        <div v-if="configForm.checksum.method && configForm.checksum.method !== 'none'" class="checksum-params">
-                          <el-input-number 
-                            v-model="configForm.checksum.start_index" 
-                            :min="0" 
+                        <div
+                          v-if="configForm.checksum.method && configForm.checksum.method !== 'none'"
+                          class="checksum-params"
+                        >
+                          <el-input-number
+                            v-model="configForm.checksum.start_index"
+                            :min="0"
                             size="small"
                             controls-position="right"
-                            style="width: 70px;"
+                            style="width: 70px"
                             :placeholder="t('motor.startIndexPlaceholder')"
                           />
                           <el-tooltip :content="t('motor.checksumStartTooltip')" placement="top">
@@ -320,7 +342,7 @@
                         </div>
                       </div>
                     </div>
-                </div>
+                  </div>
                 </template>
               </draggable>
             </div>
@@ -334,20 +356,26 @@
                 <el-tag size="small" type="info">{{ readCommands.length }}</el-tag>
               </span>
             </template>
-            
+
             <div class="command-header">
               <el-text type="info" size="small">{{ t('motor.readCommandHint') }}</el-text>
-              <el-button type="primary" size="small" :icon="Plus" :disabled="activeReadCommands.size > 0" @click="addMotorCommand('read')">
+              <el-button
+                type="primary"
+                size="small"
+                :icon="Plus"
+                :disabled="activeReadCommands.size > 0"
+                @click="addMotorCommand('read')"
+              >
                 {{ t('motor.addReadCommand') }}
               </el-button>
             </div>
-            
-            <el-table 
-              :data="readCommands" 
-              style="width: 100%" 
-              size="default" 
-              class="command-table" 
-              stripe 
+
+            <el-table
+              :data="readCommands"
+              style="width: 100%"
+              size="default"
+              class="command-table"
+              stripe
               border
             >
               <el-table-column width="50" align="center">
@@ -355,9 +383,9 @@
                   <el-icon><Rank /></el-icon>
                 </template>
                 <template #default="scope">
-                  <el-icon 
-                    class="drag-handle" 
-                    style="cursor: move; color: #909399;"
+                  <el-icon
+                    class="drag-handle"
+                    style="cursor: move; color: #909399"
                     :title="t('motor.dragSort')"
                     @mousedown="(e: MouseEvent) => startDrag(e, 'read', scope.$index)"
                   >
@@ -365,7 +393,12 @@
                   </el-icon>
                 </template>
               </el-table-column>
-              <el-table-column :label="t('motor.colOperation')" width="50" align="center" fixed="right">
+              <el-table-column
+                :label="t('motor.colOperation')"
+                width="50"
+                align="center"
+                fixed="right"
+              >
                 <template #default="scope">
                   <el-button
                     type="danger"
@@ -379,14 +412,24 @@
               </el-table-column>
               <el-table-column prop="name" :label="t('motor.colCommandName')" min-width="120">
                 <template #default="scope">
-                  <el-input v-model="scope.row.name" size="default" :disabled="activeReadCommands.has(scope.row.name)" @blur="normalizeCommand(scope.row, 'read')">
+                  <el-input
+                    v-model="scope.row.name"
+                    size="default"
+                    :disabled="activeReadCommands.has(scope.row.name)"
+                    @blur="normalizeCommand(scope.row, 'read')"
+                  >
                     <template #prefix>
                       <el-icon><Position /></el-icon>
                     </template>
                   </el-input>
                 </template>
               </el-table-column>
-              <el-table-column v-if="configForm.includeFunction" prop="functionCode" :label="t('motor.fieldFunction')" width="110">
+              <el-table-column
+                v-if="configForm.includeFunction"
+                prop="functionCode"
+                :label="t('motor.fieldFunction')"
+                width="110"
+              >
                 <template #default="scope">
                   <el-input
                     :model-value="scope.row.functionCode"
@@ -394,7 +437,9 @@
                     placeholder="00"
                     :maxlength="(configForm.functionLength || 1) * 2"
                     :disabled="activeReadCommands.has(scope.row.name)"
-                    @input="handleCommandHexInput(scope.row, 'functionCode', String($event), 'read')"
+                    @input="
+                      handleCommandHexInput(scope.row, 'functionCode', String($event), 'read')
+                    "
                     @blur="normalizeCommand(scope.row, 'read')"
                   >
                     <template #prepend>0x</template>
@@ -416,24 +461,31 @@
                   </el-input>
                 </template>
               </el-table-column>
-              <el-table-column v-if="configForm.includeRegisterCount" prop="registerCount" :label="t('motor.colRegisterCount')" width="100">
+              <el-table-column
+                v-if="configForm.includeRegisterCount"
+                prop="registerCount"
+                :label="t('motor.colRegisterCount')"
+                width="100"
+              >
                 <template #default="scope">
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <el-checkbox 
-                      v-model="scope.row.includeRegisterCount" 
+                  <div style="display: flex; align-items: center; gap: 4px">
+                    <el-checkbox
+                      v-model="scope.row.includeRegisterCount"
                       class="custom-checkbox"
                       :disabled="activeReadCommands.has(scope.row.name)"
                       @change="handleRegisterCountToggle(scope.row, Boolean($event), 'read')"
                     />
-                    <el-input-number 
+                    <el-input-number
                       :model-value="scope.row.registerCount"
-                      size="default" 
-                      :min="0" 
+                      size="default"
+                      :min="0"
                       :max="registerCountMax"
                       :step="scope.row.dataType === 'float32' ? 2 : 1"
-                      controls-position="right" 
-                      style="width: 100%;"
-                      :disabled="activeReadCommands.has(scope.row.name) || !scope.row.includeRegisterCount"
+                      controls-position="right"
+                      style="width: 100%"
+                      :disabled="
+                        activeReadCommands.has(scope.row.name) || !scope.row.includeRegisterCount
+                      "
                       @change="handleCommandRegisterCount(scope.row, $event, 'read')"
                     />
                   </div>
@@ -441,20 +493,20 @@
               </el-table-column>
               <el-table-column prop="length" :label="t('motor.colByteCount')" width="100">
                 <template #default="scope">
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <el-checkbox 
-                      v-model="scope.row.includeLength" 
+                  <div style="display: flex; align-items: center; gap: 4px">
+                    <el-checkbox
+                      v-model="scope.row.includeLength"
                       class="custom-checkbox"
                       :disabled="activeReadCommands.has(scope.row.name)"
                     />
-                    <el-input-number 
+                    <el-input-number
                       :model-value="scope.row.length"
-                      size="default" 
-                      :min="0" 
-                      :max="32" 
+                      size="default"
+                      :min="0"
+                      :max="32"
                       :step="scope.row.dataType === 'float32' ? 4 : 2"
-                      controls-position="right" 
-                      style="width: 100%;"
+                      controls-position="right"
+                      style="width: 100%"
                       :disabled="activeReadCommands.has(scope.row.name) || !scope.row.includeLength"
                       @change="handleCommandLength(scope.row, $event, 'read')"
                     >
@@ -498,20 +550,20 @@
                 <el-tag size="small" type="info">{{ writeCommands.length }}</el-tag>
               </span>
             </template>
-            
+
             <div class="command-header">
               <el-text type="info" size="small">{{ t('motor.writeCommandHint') }}</el-text>
               <el-button type="primary" size="small" :icon="Plus" @click="addMotorCommand('write')">
                 {{ t('motor.addWriteCommand') }}
               </el-button>
             </div>
-            
-            <el-table 
-              :data="writeCommands" 
-              style="width: 100%" 
-              size="default" 
-              class="command-table" 
-              stripe 
+
+            <el-table
+              :data="writeCommands"
+              style="width: 100%"
+              size="default"
+              class="command-table"
+              stripe
               border
             >
               <el-table-column width="50" align="center">
@@ -519,9 +571,9 @@
                   <el-icon><Rank /></el-icon>
                 </template>
                 <template #default="scope">
-                  <el-icon 
-                    class="drag-handle" 
-                    style="cursor: move; color: #909399;"
+                  <el-icon
+                    class="drag-handle"
+                    style="cursor: move; color: #909399"
                     :title="t('motor.dragSort')"
                     @mousedown="(e: MouseEvent) => startDrag(e, 'write', scope.$index)"
                   >
@@ -529,7 +581,12 @@
                   </el-icon>
                 </template>
               </el-table-column>
-              <el-table-column :label="t('motor.colOperation')" width="50" align="center" fixed="right">
+              <el-table-column
+                :label="t('motor.colOperation')"
+                width="50"
+                align="center"
+                fixed="right"
+              >
                 <template #default="scope">
                   <el-button
                     type="danger"
@@ -542,21 +599,32 @@
               </el-table-column>
               <el-table-column prop="name" :label="t('motor.colCommandName')" min-width="120">
                 <template #default="scope">
-                  <el-input v-model="scope.row.name" size="default" @blur="normalizeCommand(scope.row, 'write')">
+                  <el-input
+                    v-model="scope.row.name"
+                    size="default"
+                    @blur="normalizeCommand(scope.row, 'write')"
+                  >
                     <template #prefix>
                       <el-icon><Edit /></el-icon>
                     </template>
                   </el-input>
                 </template>
               </el-table-column>
-              <el-table-column v-if="configForm.includeFunction" prop="functionCode" :label="t('motor.fieldFunction')" width="110">
+              <el-table-column
+                v-if="configForm.includeFunction"
+                prop="functionCode"
+                :label="t('motor.fieldFunction')"
+                width="110"
+              >
                 <template #default="scope">
                   <el-input
                     :model-value="scope.row.functionCode"
                     size="default"
                     placeholder="00"
                     :maxlength="(configForm.functionLength || 1) * 2"
-                    @input="handleCommandHexInput(scope.row, 'functionCode', String($event), 'write')"
+                    @input="
+                      handleCommandHexInput(scope.row, 'functionCode', String($event), 'write')
+                    "
                     @blur="normalizeCommand(scope.row, 'write')"
                   >
                     <template #prepend>0x</template>
@@ -577,22 +645,27 @@
                   </el-input>
                 </template>
               </el-table-column>
-              <el-table-column v-if="configForm.includeRegisterCount" prop="registerCount" :label="t('motor.colRegisterCount')" width="100">
+              <el-table-column
+                v-if="configForm.includeRegisterCount"
+                prop="registerCount"
+                :label="t('motor.colRegisterCount')"
+                width="100"
+              >
                 <template #default="scope">
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <el-checkbox 
-                      v-model="scope.row.includeRegisterCount" 
+                  <div style="display: flex; align-items: center; gap: 4px">
+                    <el-checkbox
+                      v-model="scope.row.includeRegisterCount"
                       class="custom-checkbox"
                       @change="handleRegisterCountToggle(scope.row, Boolean($event), 'write')"
                     />
-                    <el-input-number 
+                    <el-input-number
                       :model-value="scope.row.registerCount"
-                      size="default" 
-                      :min="0" 
+                      size="default"
+                      :min="0"
                       :max="registerCountMax"
                       :step="scope.row.dataType === 'float32' ? 2 : 1"
-                      controls-position="right" 
-                      style="width: 100%;"
+                      controls-position="right"
+                      style="width: 100%"
                       :disabled="!scope.row.includeRegisterCount"
                       @change="handleCommandRegisterCount(scope.row, $event, 'write')"
                     />
@@ -601,19 +674,16 @@
               </el-table-column>
               <el-table-column prop="length" :label="t('motor.colByteCount')" width="100">
                 <template #default="scope">
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <el-checkbox 
-                      v-model="scope.row.includeLength" 
-                      class="custom-checkbox"
-                    />
-                    <el-input-number 
+                  <div style="display: flex; align-items: center; gap: 4px">
+                    <el-checkbox v-model="scope.row.includeLength" class="custom-checkbox" />
+                    <el-input-number
                       :model-value="scope.row.length"
-                      size="default" 
-                      :min="0" 
-                      :max="32" 
+                      size="default"
+                      :min="0"
+                      :max="32"
                       :step="scope.row.dataType === 'float32' ? 4 : 2"
-                      controls-position="right" 
-                      style="width: 100%;"
+                      controls-position="right"
+                      style="width: 100%"
                       :disabled="!scope.row.includeLength"
                       @change="handleCommandLength(scope.row, $event, 'write')"
                     >
@@ -624,10 +694,10 @@
               </el-table-column>
               <el-table-column prop="data" :label="t('motor.colDataContent')" width="180">
                 <template #default="scope">
-                  <el-input 
+                  <el-input
                     :model-value="scope.row.data"
-                    :disabled="scope.row.length===0"
-                    size="default" 
+                    :disabled="scope.row.length === 0"
+                    size="default"
                     :placeholder="t('motor.dataHexPlaceholder')"
                     :maxlength="scope.row.length * 2"
                     @input="handleWriteDataHexInput(scope.row, String($event))"
@@ -693,21 +763,21 @@ import { useDevice } from '@/hooks/useDevice'
 import draggable from 'vuedraggable'
 import MotorCommandPanel from './MotorCommandPanel.vue'
 import AppDialogTitle from '@/components/AppDialogTitle.vue'
-import { 
-  Setting, 
-  Key, 
-  Download, 
-  Upload, 
-  Plus, 
-  Delete, 
-  Position, 
-  Edit, 
-  DataAnalysis, 
-  Check, 
+import {
+  Setting,
+  Key,
+  Download,
+  Upload,
+  Plus,
+  Delete,
+  Position,
+  Edit,
+  DataAnalysis,
+  Check,
   Close,
   Refresh,
   Rank,
-  InfoFilled
+  InfoFilled,
 } from '@element-plus/icons-vue'
 
 // 使用指令配置钩子
@@ -741,7 +811,7 @@ const {
   buildReadCommandMessage,
   buildWriteCommandMessage,
   // 指令状态缓存初始化函数
-  initializeCommandStatusCache
+  initializeCommandStatusCache,
 } = useMotorCmd()
 const { sendMessage } = useConsole(true)
 const { deviceConnected } = useDevice()
@@ -754,7 +824,7 @@ const uploadRef = ref()
 const decimalInputs = ref<Record<string, string>>({}) // 存储十进制输入值
 
 // 指令预览相关
-const previewMessage = ref<Array<{type: string, label: string, value: string, color: string}>>([])
+const previewMessage = ref<Array<{ type: string; label: string; value: string; color: string }>>([])
 
 interface MessageField {
   id: MotorMessageFieldId
@@ -771,74 +841,74 @@ const messageFields = reactive<MessageField[]>([
     title: t('motor.fieldHeader'),
     tag: t('motor.tagFixed'),
     tagType: 'info' as const,
-    fixed: true
+    fixed: true,
   },
   {
     id: 'address',
     title: t('motor.fieldRegisterAddress'),
     tag: t('motor.tagVariable'),
     tagType: 'success' as const,
-    fixed: false
+    fixed: false,
   },
   {
     id: 'function',
     title: t('motor.fieldFunction'),
     tag: t('motor.tagOptional'),
     tagType: 'warning' as const,
-    fixed: false
+    fixed: false,
   },
   {
     id: 'registerCount',
     title: t('motor.fieldRegisterCount'),
     tag: t('motor.tagOptional'),
     tagType: 'warning' as const,
-    fixed: false
+    fixed: false,
   },
   {
     id: 'length',
     title: t('motor.fieldLength'),
     tag: t('motor.tagVariable'),
     tagType: 'success' as const,
-    fixed: false
+    fixed: false,
   },
   {
     id: 'data',
     title: t('motor.fieldData'),
     tag: t('motor.tagVariable'),
     tagType: 'success' as const,
-    fixed: false
+    fixed: false,
   },
   {
     id: 'checksum',
     title: t('motor.fieldChecksumFull'),
     tag: t('motor.tagFixed'),
     tagType: 'info' as const,
-    fixed: true
-  }
+    fixed: true,
+  },
 ])
 
 // 拖拽排序后的字段列表
 const messageStructure = computed<MessageField[]>({
   get() {
     // 确保报头始终在最前，校验和始终在最后
-    const headerField = messageFields.find(f => f.id === 'header')
-    const checksumField = messageFields.find(f => f.id === 'checksum')
-    
+    const headerField = messageFields.find((f) => f.id === 'header')
+    const checksumField = messageFields.find((f) => f.id === 'checksum')
+
     // 获取所有中间字段（不再过滤功能码字段，让它始终可见）
-    const middleFields = messageFields.filter(f => f.id !== 'header' && f.id !== 'checksum')
-    
+    const middleFields = messageFields.filter((f) => f.id !== 'header' && f.id !== 'checksum')
+
     // 根据用户拖拽排序中间字段
     return [headerField!, ...middleFields, checksumField!]
   },
   set(newValue) {
     // 更新字段顺序（保持报头和校验和的固定位置）
-    const newOrder = newValue.map(field => field?.id)
+    const newOrder = newValue.map((field) => field?.id)
     messageFields.sort((a, b) => {
       const aIndex = newOrder.indexOf(a.id)
       const bIndex = newOrder.indexOf(b.id)
       return aIndex - bIndex
     })
-  }
+  },
 })
 
 const applyMessageFieldOrder = (order: MotorMessageFieldId[]) => {
@@ -884,7 +954,7 @@ const saveConfigToStorage = () => {
     const config = {
       ...currentConfig.value,
       messageStructure: messageStructure.value,
-      hasBeenCustomized: true  // 标记用户已自定义配置
+      hasBeenCustomized: true, // 标记用户已自定义配置
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(config))
     console.log('配置已保存到localStorage')
@@ -898,29 +968,53 @@ const globalTimer = ref<number | null>(null)
 const activeReadCommands = ref<Set<string>>(new Set())
 
 // 草稿变化只刷新预览；只有点击“确定”时才持久化。
-watch(writeCommands, () => {
-  generateCommandPreview()
-}, { deep: true })
+watch(
+  writeCommands,
+  () => {
+    generateCommandPreview()
+  },
+  { deep: true },
+)
 
 // 监听读指令数据变化
-watch(readCommands, () => {
-  generateCommandPreview()
-}, { deep: true })
+watch(
+  readCommands,
+  () => {
+    generateCommandPreview()
+  },
+  { deep: true },
+)
 
 // 监听拖拽结构变化
 watch(
   messageStructure,
-  structure => {
-    messageFieldOrder.value = structure.map(field => field.id)
+  (structure) => {
+    messageFieldOrder.value = structure.map((field) => field.id)
     generateCommandPreview()
   },
   { deep: true },
 )
 
 // 监听配置变化
-watch([() => configForm.header, () => configForm.checksum.method, () => configForm.checksum.start_index, () => configForm.checksum.endianness, () => configForm.addressLength, () => configForm.functionLength, () => configForm.dataEndianness, () => configForm.includeFunction, () => configForm.includeRegisterCount, () => configForm.registerCountLength, () => configForm.lengthLength], () => {
-  generateCommandPreview()
-}, { deep: true })
+watch(
+  [
+    () => configForm.header,
+    () => configForm.checksum.method,
+    () => configForm.checksum.start_index,
+    () => configForm.checksum.endianness,
+    () => configForm.addressLength,
+    () => configForm.functionLength,
+    () => configForm.dataEndianness,
+    () => configForm.includeFunction,
+    () => configForm.includeRegisterCount,
+    () => configForm.registerCountLength,
+    () => configForm.lengthLength,
+  ],
+  () => {
+    generateCommandPreview()
+  },
+  { deep: true },
+)
 
 // 监听标签页切换
 watch(activeTab, () => {
@@ -1011,9 +1105,7 @@ const saveConfig = () => {
   }
 }
 
-const registerCountMax = computed(() =>
-  maxUnsignedValue(configForm.registerCountLength ?? 1),
-)
+const registerCountMax = computed(() => maxUnsignedValue(configForm.registerCountLength ?? 1))
 
 const handleHeaderInput = (value: string) => {
   configForm.header = sanitizeHex(value).slice(0, 32)
@@ -1026,7 +1118,7 @@ const handleCommandHexInput = (
   kind: MotorCommandKind,
 ) => {
   const byteLength =
-    field === 'address' ? configForm.addressLength ?? 1 : configForm.functionLength ?? 1
+    field === 'address' ? (configForm.addressLength ?? 1) : (configForm.functionLength ?? 1)
   command[field] = sanitizeHex(value).slice(0, byteLength * 2)
   if (command[field]?.length === byteLength * 2) normalizeCommand(command, kind)
 }
@@ -1053,32 +1145,24 @@ const handleCommandRegisterCount = (
   initializeDecimalInputs()
 }
 
-const handleCommandDataType = (
-  command: Command,
-  value: MotorDataType,
-  kind: MotorCommandKind,
-) => {
+const handleCommandDataType = (command: Command, value: MotorDataType, kind: MotorCommandKind) => {
   updateCommandDataType(command, value, kind)
   initializeDecimalInputs()
 }
 
-const handleRegisterCountToggle = (
-  command: Command,
-  enabled: boolean,
-  kind: MotorCommandKind,
-) => {
+const handleRegisterCountToggle = (command: Command, enabled: boolean, kind: MotorCommandKind) => {
   command.includeRegisterCount = enabled
   if (enabled) updateCommandLength(command, command.length, kind)
 }
 
 const handleGlobalRegisterCountChange = (enabled: string | number | boolean) => {
   if (!enabled) return
-  readCommands.value.forEach(command => {
+  readCommands.value.forEach((command) => {
     if (command.includeRegisterCount !== false) {
       updateCommandLength(command, command.length, 'read')
     }
   })
-  writeCommands.value.forEach(command => {
+  writeCommands.value.forEach((command) => {
     if (command.includeRegisterCount !== false) {
       updateCommandLength(command, command.length, 'write')
     }
@@ -1100,7 +1184,6 @@ const addMotorCommand = (kind: MotorCommandKind) => {
   addCommand(kind)
   initializeDecimalInputs()
 }
-
 
 const previewLabels: Record<MotorMessageFieldId, string> = {
   header: t('motor.fieldHeader'),
@@ -1139,7 +1222,7 @@ const generateCommandPreview = () => {
     preview.push({ type: field, label: previewLabels[field], value, color: '' })
   }
 
-  messageStructure.value.forEach(field => {
+  messageStructure.value.forEach((field) => {
     switch (field.id) {
       case 'header':
         append(field.id, sanitizeHex(configForm.header))
@@ -1149,10 +1232,7 @@ const generateCommandPreview = () => {
         break
       case 'function':
         if (configForm.includeFunction) {
-          append(
-            field.id,
-            fitHexToBytes(command.functionCode, configForm.functionLength ?? 1),
-          )
+          append(field.id, fitHexToBytes(command.functionCode, configForm.functionLength ?? 1))
         }
         break
       case 'registerCount':
@@ -1168,10 +1248,7 @@ const generateCommandPreview = () => {
         break
       case 'length':
         if (command.includeLength !== false) {
-          append(
-            field.id,
-            fitHexToBytes(command.length.toString(16), configForm.lengthLength ?? 1),
-          )
+          append(field.id, fitHexToBytes(command.length.toString(16), configForm.lengthLength ?? 1))
         }
         break
       case 'data':
@@ -1213,8 +1290,12 @@ const sendReadCommand = async (cmd: any) => {
   }
   try {
     // 使用钩子中的函数构建报文，传入messageStructure以支持动态顺序
-    const message = buildReadCommandMessage(cmd, configForm, messageStructure.value as Array<{id: string, title: string}>)
-    
+    const message = buildReadCommandMessage(
+      cmd,
+      configForm,
+      messageStructure.value as Array<{ id: string; title: string }>,
+    )
+
     // 检查是否有频率设置
     if (cmd.frequency && cmd.frequency > 0) {
       // 定时发送模式
@@ -1228,7 +1309,7 @@ const sendReadCommand = async (cmd: any) => {
           placement: 'bottom-right',
           offset: 50,
         })
-        
+
         // 更新定时器
         updateGlobalTimer()
       } else {
@@ -1241,7 +1322,7 @@ const sendReadCommand = async (cmd: any) => {
           placement: 'bottom-right',
           offset: 50,
         })
-        
+
         // 更新定时器
         updateGlobalTimer()
       }
@@ -1256,7 +1337,6 @@ const sendReadCommand = async (cmd: any) => {
         offset: 50,
       })
     }
-    
   } catch (error) {
     ElMessage({
       message: t('motor.readSendFailed', { name: cmd.name }),
@@ -1282,11 +1362,14 @@ const sendWriteCommand = async (cmd: any) => {
   }
   try {
     // 使用钩子中的函数构建报文，传入messageStructure以支持动态顺序
-    const message = buildWriteCommandMessage(cmd, configForm, messageStructure.value as Array<{id: string, title: string}>)
-    
+    const message = buildWriteCommandMessage(
+      cmd,
+      configForm,
+      messageStructure.value as Array<{ id: string; title: string }>,
+    )
+
     // 实际发送到串口
     await sendMessage(message, 'hex', false)
-    
   } catch (error) {
     ElMessage({
       message: t('motor.writeSendFailed', { name: cmd.name }),
@@ -1298,17 +1381,15 @@ const sendWriteCommand = async (cmd: any) => {
   }
 }
 
-
-
 // 处理配置对话框中的十进制输入
 const handleDecimalInput = (cmd: any, value: string) => {
   if (!value || value.trim() === '') {
     cmd.data = ''
     return
   }
-  
+
   const trimmedValue = value.trim()
-  
+
   // 检查是否为纯数字（十进制）
   if (/^-?\d+$/.test(trimmedValue)) {
     // 是十进制数字，转换为十六进制
@@ -1330,9 +1411,9 @@ const handleSingleDecimalInput = (cmd: any, value: string) => {
   if (!value || value.trim() === '') {
     // 根据数据长度（字节数）设置默认值
     if (cmd.length === 2 || cmd.dataType === 'int16') {
-      cmd.data = '0000'  // 2字节 = 4个十六进制字符
+      cmd.data = '0000' // 2字节 = 4个十六进制字符
     } else if (cmd.length === 4 || cmd.dataType === 'float32') {
-      cmd.data = '00000000'  // 4字节 = 8个十六进制字符
+      cmd.data = '00000000' // 4字节 = 8个十六进制字符
     } else {
       // 其他长度，根据字节数计算十六进制字符数（每字节2个字符）
       const hexChars = cmd.length * 2
@@ -1340,9 +1421,9 @@ const handleSingleDecimalInput = (cmd: any, value: string) => {
     }
     return
   }
-  
+
   const trimmedValue = value.trim()
-  
+
   // 检查是否为有效数字（支持整数和小数）
   if (/^-?(\d+\.?\d*|\.\d+)$/.test(trimmedValue)) {
     // 是有效数字，转换为十六进制
@@ -1362,13 +1443,13 @@ const handleSingleDecimalInput = (cmd: any, value: string) => {
 const updateDataValueWithDecimal = (cmd: any, index: number, value: string) => {
   const dataCount = getDataCount(cmd)
   const dataArray = splitData(cmd.data, dataCount, cmd.dataType)
-  
+
   if (!value || value.trim() === '') {
     // 根据数据类型设置默认值
     dataArray[index] = cmd.dataType === 'float32' ? '00000000' : '0000'
   } else {
     const trimmedValue = value.trim()
-    
+
     // 检查是否为有效数字（支持整数和小数）
     if (/^-?(\d+\.?\d*|\.\d+)$/.test(trimmedValue)) {
       // 是有效数字，转换为十六进制
@@ -1380,7 +1461,7 @@ const updateDataValueWithDecimal = (cmd: any, index: number, value: string) => {
       dataArray[index] = cmd.dataType === 'float32' ? '00000000' : '0000'
     }
   }
-  
+
   // 更新数据
   cmd.data = dataArray.join('')
   // 同步更新decimalInputs，保持输入框显示
@@ -1405,22 +1486,22 @@ const dragState = reactive({
   dragType: null as 'read' | 'write' | null,
   dragIndex: -1,
   showSortTip: false,
-  dragIndicator: null as HTMLElement | null
+  dragIndicator: null as HTMLElement | null,
 })
 
 // 开始拖拽
 const startDrag = (event: MouseEvent, type: 'read' | 'write', index: number) => {
   event.preventDefault()
-  
+
   dragState.isDragging = true
   dragState.dragType = type
   dragState.dragIndex = index
   dragState.showSortTip = true
-  
+
   // 添加全局鼠标事件监听
   document.addEventListener('mousemove', handleDragMove)
   document.addEventListener('mouseup', handleDragEnd)
-  
+
   // 阻止文本选择
   document.body.style.userSelect = 'none'
 }
@@ -1428,31 +1509,31 @@ const startDrag = (event: MouseEvent, type: 'read' | 'write', index: number) => 
 // 处理拖拽移动
 const handleDragMove = (event: MouseEvent) => {
   if (!dragState.isDragging) return
-  
+
   // 清除之前的高亮
-  document.querySelectorAll('.drag-over').forEach(el => {
+  document.querySelectorAll('.drag-over').forEach((el) => {
     el.classList.remove('drag-over')
   })
-  
+
   // 获取鼠标位置下的表格行
   const elementBelow = document.elementFromPoint(event.clientX, event.clientY)
   const trElement = elementBelow?.closest('tr')
-  
+
   if (trElement && !trElement.classList.contains('sortable-ghost')) {
     // 高亮当前悬停的行
     trElement.classList.add('drag-over')
-    
+
     // 计算新的索引位置
     const table = trElement.closest('table')
     const tbody = table?.querySelector('tbody')
     const rows = Array.from(tbody?.querySelectorAll('tr') || [])
     const newIndex = rows.indexOf(trElement)
-    
+
     if (newIndex !== -1 && newIndex !== dragState.dragIndex) {
       // 执行移动
       moveCommand(dragState.dragType!, dragState.dragIndex, newIndex)
       dragState.dragIndex = newIndex
-      
+
       // 添加移动成功的视觉反馈
       trElement.classList.add('sort-success')
       setTimeout(() => {
@@ -1460,7 +1541,7 @@ const handleDragMove = (event: MouseEvent) => {
       }, 300)
     }
   }
-  
+
   // 阻止事件冒泡，防止触发其他元素的事件
   event.stopPropagation()
   event.preventDefault()
@@ -1469,30 +1550,30 @@ const handleDragMove = (event: MouseEvent) => {
 // 结束拖拽
 const handleDragEnd = () => {
   // 移除拖拽时的视觉反馈
-  document.querySelectorAll('.sortable-ghost').forEach(el => {
+  document.querySelectorAll('.sortable-ghost').forEach((el) => {
     el.classList.remove('sortable-ghost')
   })
-  
+
   // 移除高亮效果
-  document.querySelectorAll('.drag-over').forEach(el => {
+  document.querySelectorAll('.drag-over').forEach((el) => {
     el.classList.remove('drag-over')
   })
-  
+
   // 移除表格拖拽样式
-  document.querySelectorAll('.command-table.sorting-active').forEach(el => {
+  document.querySelectorAll('.command-table.sorting-active').forEach((el) => {
     el.classList.remove('sorting-active')
   })
-  
+
   // 重置拖拽状态
   dragState.isDragging = false
   dragState.dragType = null
   dragState.dragIndex = -1
   dragState.showSortTip = false
-  
+
   // 移除全局事件监听
   document.removeEventListener('mousemove', handleDragMove)
   document.removeEventListener('mouseup', handleDragEnd)
-  
+
   // 恢复文本选择
   document.body.style.userSelect = ''
 }
@@ -1504,9 +1585,13 @@ const stopPolling = () => {
   globalTimer.value = null
   activeReadCommands.value.clear()
 }
-watch(deviceConnected, connected => {
-  if (!connected) stopPolling()
-}, { flush: 'sync' })
+watch(
+  deviceConnected,
+  (connected) => {
+    if (!connected) stopPolling()
+  },
+  { flush: 'sync' },
+)
 
 // 更新全局定时器
 const updateGlobalTimer = () => {
@@ -1515,73 +1600,84 @@ const updateGlobalTimer = () => {
     clearInterval(globalTimer.value)
     globalTimer.value = null
   }
-  
+
   // 获取所有活跃指令的频率
   const activeFrequencies = readCommands.value
-    .filter(cmd => activeReadCommands.value.has(cmd.name) && (cmd.frequency && cmd.frequency > 0))
-    .map(cmd => cmd.frequency)
-  
+    .filter((cmd) => activeReadCommands.value.has(cmd.name) && cmd.frequency && cmd.frequency > 0)
+    .map((cmd) => cmd.frequency)
+
   if (activeFrequencies.length === 0) return
-  
+
   // 以最高频率作为调度基准，避免高频命令被低频命令拖慢。
-  const maxFrequency = Math.max(...activeFrequencies.filter(f => f !== null) as number[])
+  const maxFrequency = Math.max(...(activeFrequencies.filter((f) => f !== null) as number[]))
   const baseInterval = 1000 / maxFrequency
-  
+
   // 创建新的定时器
-  const timer = window.setInterval(async () => {
-    if (polling || !deviceConnected.value) return
-    polling = true
-    try {
-      for (const command of readCommands.value) {
-        if (globalTimer.value !== timer || !deviceConnected.value) break
-        if (!activeReadCommands.value.has(command.name) || !command.frequency || command.frequency <= 0) continue
-        const now = Date.now()
-        if (command.lastSentTime && now - command.lastSentTime < 1000 / command.frequency) continue
-        const data = buildReadCommandMessage(command, configForm, messageStructure.value)
-        await sendMessage(data, 'hex', false)
-        command.lastSentTime = now
+  const timer = window.setInterval(
+    async () => {
+      if (polling || !deviceConnected.value) return
+      polling = true
+      try {
+        for (const command of readCommands.value) {
+          if (globalTimer.value !== timer || !deviceConnected.value) break
+          if (
+            !activeReadCommands.value.has(command.name) ||
+            !command.frequency ||
+            command.frequency <= 0
+          )
+            continue
+          const now = Date.now()
+          if (command.lastSentTime && now - command.lastSentTime < 1000 / command.frequency)
+            continue
+          const data = buildReadCommandMessage(command, configForm, messageStructure.value)
+          await sendMessage(data, 'hex', false)
+          command.lastSentTime = now
+        }
+      } catch (error) {
+        if (globalTimer.value === timer) {
+          stopPolling()
+          ElMessage.error(
+            t('motor.serialSendFailed', {
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          )
+        }
+      } finally {
+        polling = false
       }
-    } catch (error) {
-      if (globalTimer.value === timer) {
-        stopPolling()
-        ElMessage.error(t('motor.serialSendFailed', { error: error instanceof Error ? error.message : String(error) }))
-      }
-    } finally {
-      polling = false
-    }
-  }, Math.max(1, Math.min(baseInterval, 100)))
+    },
+    Math.max(1, Math.min(baseInterval, 100)),
+  )
   globalTimer.value = timer
 }
 
 // 重置为默认配置
 const resetConfig = () => {
-  ElMessageBox.confirm(
-    t('motor.restoreDefaultConfirm'),
-    t('motor.restoreDefaultTitle'),
-    {
-      confirmButtonText: t('motor.confirm'),
-      confirmButtonClass: 'el-button--warning',
-      cancelButtonText: t('motor.cancel'),
-      type: 'warning',
-      customClass: 'app-message-box',
-      closeOnClickModal: true,
-      closeOnPressEscape: true,
-    }
-  ).then(() => {
-    resetConfiguration()
-    applyMessageFieldOrder(messageFieldOrder.value)
-    initializeDecimalInputs()
-    generateCommandPreview()
-    ElMessage({
-      message: t('motor.restoredDefault'),
-      type: 'success',
-      duration: 1000,
-      placement: 'bottom-right',
-      offset: 50,
-    })
-  }).catch(() => {
-    // 用户取消重置
+  ElMessageBox.confirm(t('motor.restoreDefaultConfirm'), t('motor.restoreDefaultTitle'), {
+    confirmButtonText: t('motor.confirm'),
+    confirmButtonClass: 'el-button--warning',
+    cancelButtonText: t('motor.cancel'),
+    type: 'warning',
+    customClass: 'app-message-box',
+    closeOnClickModal: true,
+    closeOnPressEscape: true,
   })
+    .then(() => {
+      resetConfiguration()
+      applyMessageFieldOrder(messageFieldOrder.value)
+      initializeDecimalInputs()
+      generateCommandPreview()
+      ElMessage({
+        message: t('motor.restoredDefault'),
+        type: 'success',
+        duration: 1000,
+        placement: 'bottom-right',
+        offset: 50,
+      })
+    })
+    .catch(() => {
+      // 用户取消重置
+    })
 }
 
 // 载入配置数据
@@ -1591,7 +1687,7 @@ const loadConfig = (config: any) => {
     if (!config.header || !config.format || !config.checksum) {
       throw new Error('配置格式不完整')
     }
-    
+
     const byteWidth = (value: unknown) => (Number(value) === 2 ? 2 : 1)
     const checksumMethods = ['none', 'sum', 'xor', 'crc8', 'crc16'] as const
     const checksumMethod = checksumMethods.includes(config.checksum.method)
@@ -1615,7 +1711,7 @@ const loadConfig = (config: any) => {
     configForm.includeRegisterCount = config.includeRegisterCount !== false
     configForm.registerCountLength = byteWidth(config.registerCountLength)
     configForm.lengthLength = byteWidth(config.lengthLength)
-    
+
     // 载入拖拽顺序配置
     if (config.messageStructure && Array.isArray(config.messageStructure)) {
       const validIds = new Set<MotorMessageFieldId>(DEFAULT_MOTOR_MESSAGE_FIELD_ORDER)
@@ -1625,11 +1721,9 @@ const loadConfig = (config: any) => {
       const completedOrder = [
         ...new Set([
           'header' as MotorMessageFieldId,
-          ...savedOrder.filter(
-            (id: MotorMessageFieldId) => id !== 'header' && id !== 'checksum',
-          ),
+          ...savedOrder.filter((id: MotorMessageFieldId) => id !== 'header' && id !== 'checksum'),
           ...DEFAULT_MOTOR_MESSAGE_FIELD_ORDER.filter(
-            id => id !== 'header' && id !== 'checksum' && !savedOrder.includes(id),
+            (id) => id !== 'header' && id !== 'checksum' && !savedOrder.includes(id),
           ),
           'checksum' as MotorMessageFieldId,
         ]),
@@ -1640,13 +1734,18 @@ const loadConfig = (config: any) => {
       applyMessageFieldOrder(DEFAULT_MOTOR_MESSAGE_FIELD_ORDER)
       messageFieldOrder.value = [...DEFAULT_MOTOR_MESSAGE_FIELD_ORDER]
     }
-    
+
     // 清空现有命令
     readCommands.value = []
     writeCommands.value = []
-    
+
     // 处理新格式（有独立的readCommands和writeCommands数组）
-    if (config.readCommands && Array.isArray(config.readCommands) && config.writeCommands && Array.isArray(config.writeCommands)) {
+    if (
+      config.readCommands &&
+      Array.isArray(config.readCommands) &&
+      config.writeCommands &&
+      Array.isArray(config.writeCommands)
+    ) {
       // 新格式处理
       readCommands.value = config.readCommands.map((cmd: any) => ({
         name: String(cmd.name || 'UNKNOWN_CMD'),
@@ -1661,7 +1760,7 @@ const loadConfig = (config: any) => {
         frequency: Number(cmd.frequency) > 0 ? Number(cmd.frequency) : null,
         lastSentTime: 0,
       }))
-      
+
       writeCommands.value = config.writeCommands.map((cmd: any) => ({
         name: String(cmd.name || 'UNKNOWN_CMD'),
         address: sanitizeHex(cmd.address || '00'),
@@ -1678,52 +1777,73 @@ const loadConfig = (config: any) => {
       Object.entries(config.command).forEach(([name, cmd]: [string, any]) => {
         if (parseInt(cmd.length) === 0) {
           // 读命令（长度为0）
-        readCommands.value.push({
-          name,
-          address: cmd.address || '00',
-          data: cmd.data || '0000',
-          length: cmd.dataType === 'float32' ? 4 : 2,
-          dataType: cmd.dataType === 'float32' ? 'float32' : 'int16',
-          functionCode: cmd.functionCode || '03',
-          registerCount: parseInt(cmd.registerCount, 10) || 1,
-          includeRegisterCount: true,
-          includeLength: true,
-          frequency: cmd.frequency || null,
-          lastSentTime: 0
-        })
-      } else {
-        // 写命令（长度大于0）
-        writeCommands.value.push({
-          name,
-          address: cmd.address || '00',
-          data: cmd.data || '0000',
-          length: parseInt(cmd.length) || 2,
-          dataType: cmd.dataType || 'int16',
-          functionCode: cmd.functionCode || '06',
-          registerCount: parseInt(cmd.registerCount, 10) || 1,
-          includeRegisterCount: true,
-          includeLength: true
-        })
+          readCommands.value.push({
+            name,
+            address: cmd.address || '00',
+            data: cmd.data || '0000',
+            length: cmd.dataType === 'float32' ? 4 : 2,
+            dataType: cmd.dataType === 'float32' ? 'float32' : 'int16',
+            functionCode: cmd.functionCode || '03',
+            registerCount: parseInt(cmd.registerCount, 10) || 1,
+            includeRegisterCount: true,
+            includeLength: true,
+            frequency: cmd.frequency || null,
+            lastSentTime: 0,
+          })
+        } else {
+          // 写命令（长度大于0）
+          writeCommands.value.push({
+            name,
+            address: cmd.address || '00',
+            data: cmd.data || '0000',
+            length: parseInt(cmd.length) || 2,
+            dataType: cmd.dataType || 'int16',
+            functionCode: cmd.functionCode || '06',
+            registerCount: parseInt(cmd.registerCount, 10) || 1,
+            includeRegisterCount: true,
+            includeLength: true,
+          })
         }
       })
     }
-    
+
     // 如果没有命令，添加默认命令（仅在首次初始化时）
     if (readCommands.value.length === 0 && !config.hasBeenCustomized) {
       readCommands.value = [
-        { name: 'GET_SPEED', address: '00', data: '0000', length: 2, dataType: 'int16', functionCode: '03', registerCount: 1, includeRegisterCount: true, includeLength: true, frequency: null, lastSentTime: 0 }
+        {
+          name: 'GET_SPEED',
+          address: '00',
+          data: '0000',
+          length: 2,
+          dataType: 'int16',
+          functionCode: '03',
+          registerCount: 1,
+          includeRegisterCount: true,
+          includeLength: true,
+          frequency: null,
+          lastSentTime: 0,
+        },
       ]
     }
     if (writeCommands.value.length === 0 && !config.hasBeenCustomized) {
       writeCommands.value = [
-        { name: 'SET_SPEED', address: '00', data: '0000', length: 2, dataType: 'int16', functionCode: '06', registerCount: 1, includeRegisterCount: true, includeLength: true }
+        {
+          name: 'SET_SPEED',
+          address: '00',
+          data: '0000',
+          length: 2,
+          dataType: 'int16',
+          functionCode: '06',
+          registerCount: 1,
+          includeRegisterCount: true,
+          includeLength: true,
+        },
       ]
     }
 
     normalizeAllCommands()
-    messageFieldOrder.value = messageStructure.value.map(field => field.id)
+    messageFieldOrder.value = messageStructure.value.map((field) => field.id)
     initializeCommandStatusCache()
-    
   } catch (error) {
     ElMessage({
       message: t('motor.configFormatError'),
@@ -1734,7 +1854,7 @@ const loadConfig = (config: any) => {
     })
     throw error
   }
-  
+
   // 初始化decimalInputs，确保输入框显示正确的十进制值
   initializeDecimalInputs()
 }
@@ -1743,12 +1863,12 @@ const loadConfig = (config: any) => {
 const initializeDecimalInputs = () => {
   // 清空现有数据
   decimalInputs.value = {}
-  
+
   // 处理写命令（因为读命令没有实际数据输入）
-  writeCommands.value.forEach(cmd => {
+  writeCommands.value.forEach((cmd) => {
     const dataCount = getDataCount(cmd)
     const dataArray = splitData(cmd.data, dataCount, cmd.dataType)
-    
+
     if (dataCount === 1) {
       // 单个数据项
       // 只有在数据是有效的十六进制时才转换
@@ -1818,15 +1938,19 @@ const downloadConfig = () => {
       ElMessage.warning(configurationIssues.value[0] || t('motor.fixConfigBeforeExport'))
       return
     }
-    const configData = JSON.stringify({
-      ...JSON.parse(formattedConfig.value),
-      messageStructure: messageStructure.value,
-      addressLength: configForm.addressLength,
-      functionLength: configForm.functionLength,
-      includeRegisterCount: configForm.includeRegisterCount,
-      registerCountLength: configForm.registerCountLength,
-      hasBeenCustomized: true,
-    }, null, 2)
+    const configData = JSON.stringify(
+      {
+        ...JSON.parse(formattedConfig.value),
+        messageStructure: messageStructure.value,
+        addressLength: configForm.addressLength,
+        functionLength: configForm.functionLength,
+        includeRegisterCount: configForm.includeRegisterCount,
+        registerCountLength: configForm.registerCountLength,
+        hasBeenCustomized: true,
+      },
+      null,
+      2,
+    )
     const blob = new Blob([configData], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
@@ -1855,14 +1979,15 @@ const downloadConfig = () => {
 }
 
 // 监听频率变化
-watch(() => readCommands.value.map(cmd => ({name: cmd.name, frequency: cmd.frequency})), 
+watch(
+  () => readCommands.value.map((cmd) => ({ name: cmd.name, frequency: cmd.frequency })),
   () => {
     // 如果有活跃的指令，重新计算定时器
     if (activeReadCommands.value.size > 0) {
       updateGlobalTimer()
     }
   },
-  { deep: true }
+  { deep: true },
 )
 
 // 组件挂载时加载配置
@@ -1873,7 +1998,7 @@ onMounted(() => {
     normalizeAllCommands()
     initializeDecimalInputs()
   }
-  messageFieldOrder.value = messageStructure.value.map(field => field.id)
+  messageFieldOrder.value = messageStructure.value.map((field) => field.id)
   initializeCommandStatusCache()
 
   // 初始化指令预览
@@ -1909,7 +2034,8 @@ onUnmounted(stopPolling)
   align-items: center;
 }
 
-.left-buttons, .right-buttons {
+.left-buttons,
+.right-buttons {
   display: flex;
   gap: var(--ui-space-md);
 }
@@ -2216,13 +2342,18 @@ onUnmounted(stopPolling)
   padding: 15px;
   min-width: 120px;
   max-width: 300px;
-  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+  transition:
+    border-color 0.3s ease,
+    box-shadow 0.3s ease;
   cursor: move;
   position: relative;
 }
 
 .message-fields-container .message-field {
-  transition: transform 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+  transition:
+    transform 0.3s ease,
+    border-color 0.3s ease,
+    box-shadow 0.3s ease;
 }
 
 .message-fields-container .message-field:hover {
@@ -2331,17 +2462,17 @@ onUnmounted(stopPolling)
   .message-fields-container {
     flex-direction: column;
   }
-  
+
   .message-field {
     max-width: 100%;
     min-width: auto;
   }
-  
+
   .field-config {
     flex-direction: column;
     align-items: flex-start;
   }
-  
+
   .checksum-params {
     margin-left: 0;
     margin-top: 8px;
@@ -2571,23 +2702,23 @@ onUnmounted(stopPolling)
 /* 十六进制显示样式 */
 .hex-display {
   font-family: 'Courier New', monospace;
-  font-size: 11px;         /* 使用.hex-display-small的字体大小 */
+  font-size: 11px; /* 使用.hex-display-small的字体大小 */
   color: #409eff;
   background-color: color-mix(in srgb, var(--el-color-primary) 10%, var(--app-surface));
-  padding: 2px 6px;        /* 使用.hex-display-small的内边距 */
-  border-radius: 3px;      /* 使用.hex-display-small的圆角 */
+  padding: 2px 6px; /* 使用.hex-display-small的内边距 */
+  border-radius: 3px; /* 使用.hex-display-small的圆角 */
   border: 1px solid #b3d8ff;
   white-space: nowrap;
-  min-width: 45px;         /* 使用.hex-display-small的最小宽度 */
-  width: 45px;             /* 使用.hex-display-small的宽度 */
+  min-width: 45px; /* 使用.hex-display-small的最小宽度 */
+  width: 45px; /* 使用.hex-display-small的宽度 */
   height: 25px;
   text-align: center;
   flex-shrink: 0;
-  letter-spacing: 0.3px;   /* 使用.hex-display-small的字间距 */
-  display: inline-flex;    /* 保持flex布局 */
-  align-items: center;     /* 保持垂直居中 */
+  letter-spacing: 0.3px; /* 使用.hex-display-small的字间距 */
+  display: inline-flex; /* 保持flex布局 */
+  align-items: center; /* 保持垂直居中 */
   justify-content: center; /* 保持水平居中 */
-  line-height: normal;     /* 保持正常行高 */
+  line-height: normal; /* 保持正常行高 */
 }
 
 /* 指令预览区域样式 */
@@ -2696,55 +2827,55 @@ onUnmounted(stopPolling)
   .config-form {
     padding: 15px;
   }
-  
+
   .command-header {
     flex-direction: column;
     align-items: flex-start;
     gap: var(--ui-space-md);
   }
-  
+
   .command-item {
     flex-direction: column;
     align-items: flex-start;
     gap: var(--ui-space-md);
   }
-  
+
   .command-item .command-btn {
     width: 100%;
   }
-  
+
   .command-item .data-input-wrapper {
     width: 100%;
     padding-left: 0;
   }
-  
+
   .multi-data-inputs {
     flex-direction: column;
     align-items: flex-start;
     gap: var(--ui-space-md);
   }
-  
+
   .multi-input-item {
     width: 100%;
   }
-  
+
   .multi-data-inputs .el-input {
     width: 100% !important;
     margin-right: 0;
     margin-bottom: 4px;
   }
-  
+
   .single-data-input {
     width: 100%;
     flex-direction: column;
     align-items: flex-start;
     gap: var(--ui-space-sm);
   }
-  
+
   .single-data-input .el-input {
     width: 100% !important;
   }
-  
+
   .hex-display {
     width: 100%;
     text-align: left;

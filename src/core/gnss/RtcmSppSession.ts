@@ -33,7 +33,9 @@ export class RtcmSppSession {
   private closed = false
 
   constructor() {
-    this.worker.onmessage = ({ data }: MessageEvent<{ id: number; batch?: SppBatch; error?: string }>) => {
+    this.worker.onmessage = ({
+      data,
+    }: MessageEvent<{ id: number; batch?: SppBatch; error?: string }>) => {
       const request = this.pending.get(data.id)
       if (!request) return
       this.pending.delete(data.id)

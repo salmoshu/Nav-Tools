@@ -8,13 +8,23 @@
         <el-icon><FullScreen /></el-icon>&nbsp;{{ t('lidar.scene.fitView') }}
       </el-button>
       <div v-if="hasFrame" class="scene-hud">
-        <span class="hud-chip" :class="successClass" data-testid="planner-status">{{ hudState }}</span>
+        <span class="hud-chip" :class="successClass" data-testid="planner-status">{{
+          hudState
+        }}</span>
         <span class="hud-chip">t = {{ hudTime }}</span>
         <span v-if="hudPlanMs" class="hud-chip">plan {{ hudPlanMs }} ms</span>
         <span v-if="hudCmd" class="hud-chip hud-cmd" data-testid="planner-command"
-          >{{ t('lidar.scene.request') }} v={{ hudCmd.v }} w={{ hudCmd.w }}</span>
-        <span v-if="planner" class="hud-chip" data-testid="planner-source">#{{ planner.frame }} {{ planner.source }}</span>
-        <span v-if="planner?.local_map.nav_reason" class="hud-chip blocked" data-testid="planner-hold-reason">{{ planner.local_map.nav_reason }}</span>
+          >{{ t('lidar.scene.request') }} v={{ hudCmd.v }} w={{ hudCmd.w }}</span
+        >
+        <span v-if="planner" class="hud-chip" data-testid="planner-source"
+          >#{{ planner.frame }} {{ planner.source }}</span
+        >
+        <span
+          v-if="planner?.local_map.nav_reason"
+          class="hud-chip blocked"
+          data-testid="planner-hold-reason"
+          >{{ planner.local_map.nav_reason }}</span
+        >
       </div>
       <div v-else class="scene-hud">
         <span class="hud-hint">{{ t('lidar.scene.noData') }}</span>
@@ -22,9 +32,24 @@
     </div>
     <div v-if="hasFrame" class="planner-diagnostics" data-testid="planner-diagnostics">
       <template v-if="planner">
-        <span data-testid="planner-dispatch">{{ planner.dispatch.accepted ? t('lidar.scene.socketAccepted') : t('lidar.scene.socketRejected') }} ({{ planner.dispatch.state }}; attempted={{ planner.dispatch.attempted }})</span>
-        <span data-testid="planner-freshness">wheel: {{ freshnessText(planner.wheel) }} · target: {{ freshnessText(planner.target) }}</span>
-        <span data-testid="planner-bypass">bypass: {{ planner.bypass.reason }} · attempted={{ planner.bypass.attempted }} · found={{ planner.bypass.found }} · complete={{ planner.bypass.complete }}</span>
+        <span data-testid="planner-dispatch"
+          >{{
+            planner.dispatch.accepted
+              ? t('lidar.scene.socketAccepted')
+              : t('lidar.scene.socketRejected')
+          }}
+          ({{ planner.dispatch.state }}; attempted={{ planner.dispatch.attempted }})</span
+        >
+        <span data-testid="planner-freshness"
+          >wheel: {{ freshnessText(planner.wheel) }} · target:
+          {{ freshnessText(planner.target) }}</span
+        >
+        <span data-testid="planner-bypass"
+          >bypass: {{ planner.bypass.reason }} · attempted={{ planner.bypass.attempted }} · found={{
+            planner.bypass.found
+          }}
+          · complete={{ planner.bypass.complete }}</span
+        >
         <details data-testid="planner-facts">
           <summary>{{ t('lidar.scene.plannerDetails') }} · {{ plannerAgeMs }} ms</summary>
           <pre>{{ JSON.stringify(planner, null, 2) }}</pre>
@@ -73,7 +98,9 @@
           }}</el-checkbox>
           <el-checkbox v-model="showMargin" size="small">{{ t('lidar.scene.margin') }}</el-checkbox>
           <el-checkbox v-model="showGoal" size="small">{{ t('lidar.scene.goal') }}</el-checkbox>
-          <el-checkbox v-model="showTarget" size="small" :disabled="!hasTarget">{{ t('lidar.scene.target') }}</el-checkbox>
+          <el-checkbox v-model="showTarget" size="small" :disabled="!hasTarget">{{
+            t('lidar.scene.target')
+          }}</el-checkbox>
           <el-checkbox v-model="showLocalMap" size="small" :disabled="!hasLocalMap">{{
             t('lidar.scene.localMap')
           }}</el-checkbox>
@@ -114,7 +141,9 @@
         <span><i class="dot dot-trail"></i>{{ t('lidar.scene.trail') }}</span>
         <span><i class="dot dot-goal"></i>{{ t('lidar.scene.goal') }}</span>
         <span v-if="hasTarget"><i class="dot dot-target"></i>{{ t('lidar.scene.target') }}</span>
-        <span v-if="hasLocalMap"><i class="dot dot-local-map"></i>{{ t('lidar.scene.localMap') }}</span>
+        <span v-if="hasLocalMap"
+          ><i class="dot dot-local-map"></i>{{ t('lidar.scene.localMap') }}</span
+        >
         <span v-if="hasLocalMapPath"
           ><i class="dot dot-local-map-path"></i>{{ t('lidar.scene.localMapPath') }}</span
         >
@@ -247,7 +276,8 @@ const planner = player.currentPlannerState
 const hudState = computed(() => {
   const state = planner.value
   if (state) {
-    if (state.local_map.nav_hold || state.source === 'navigation_hold') return t('lidar.scene.stateHold')
+    if (state.local_map.nav_hold || state.source === 'navigation_hold')
+      return t('lidar.scene.stateHold')
     return state.source
   }
   if (player.document.value?.topicInfo('/planner_state')) return t('lidar.scene.stateUnknown')
@@ -279,8 +309,13 @@ const plannerAgeMs = computed(() => {
 })
 
 function freshnessText(input: InputFreshness): string {
-  const status = !input.known ? 'freshnessUnknown' : !input.present ? 'freshnessMissing'
-    : input.fresh ? 'freshnessFresh' : 'freshnessStale'
+  const status = !input.known
+    ? 'freshnessUnknown'
+    : !input.present
+      ? 'freshnessMissing'
+      : input.fresh
+        ? 'freshnessFresh'
+        : 'freshnessStale'
   return `${t(`lidar.scene.${status}`)} · seq=${input.sequence} · age=${input.age_ms ?? '?'} ms`
 }
 

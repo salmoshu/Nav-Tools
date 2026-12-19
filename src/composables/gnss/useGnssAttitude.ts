@@ -76,7 +76,7 @@ const nmeaFields = [...common, 'LAT', 'LON', 'ALT']
 const scaled = (x: number | null, scale: number) => (x === null ? null : x * scale)
 
 function localFrame(origin: Vector3, llh: RtkSolutionReference) {
-  return createLocalFrame(llh,origin).fromEcef
+  return createLocalFrame(llh, origin).fromEcef
 }
 
 export function readMovingBase(store: NumericEpochStore, index: number): MovingBaseEpoch {

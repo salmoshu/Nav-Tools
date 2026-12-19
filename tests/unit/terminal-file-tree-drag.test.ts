@@ -209,7 +209,9 @@ describe('指针拖拽手势:出窗准备与移交', () => {
 })
 
 describe('finishFileTreeGesture(松手结论)', () => {
-  function draggingGesture(hover: Parameters<typeof setFileTreeGestureHover>[1]): FileTreePointerGesture {
+  function draggingGesture(
+    hover: Parameters<typeof setFileTreeGestureHover>[1],
+  ): FileTreePointerGesture {
     const g = newGesture()
     trackFileTreePointer(g, 200, 100)
     activateFileTreeDrag(g)
@@ -270,10 +272,10 @@ describe('文件树拖拽接线(源码扫描)', () => {
     'src/components/windows/common/TerminalFileTree.vue',
     'utf8',
   ).replace(/\r\n/g, '\n')
-  const paneSource = readFileSync(
-    'src/components/windows/common/TerminalPane.vue',
-    'utf8',
-  ).replace(/\r\n/g, '\n')
+  const paneSource = readFileSync('src/components/windows/common/TerminalPane.vue', 'utf8').replace(
+    /\r\n/g,
+    '\n',
+  )
   const ipcSource = readFileSync('electron/main/terminalIpc.ts', 'utf8').replace(/\r\n/g, '\n')
 
   it('树改为自实现指针拖拽:不再用 el-tree draggable,改为 pointer 事件 + 命中判定', () => {
@@ -353,7 +355,9 @@ describe('文件树拖拽接线(源码扫描)', () => {
     expect(treeSource).toContain('dragGhost.cached = true')
     expect(treeSource).toContain('dragGhost.preparing = false')
     // 出窗分支的 prepareDragOut 保留(缓存就绪即 startSystemDrag,在途则防重入)
-    expect(treeSource.match(/void prepareDragOut\(active\.payload\)/g)?.length).toBeGreaterThanOrEqual(2)
+    expect(
+      treeSource.match(/void prepareDragOut\(active\.payload\)/g)?.length,
+    ).toBeGreaterThanOrEqual(2)
   })
 
   it('展开状态以 expandedSet 为准,default-expanded-keys 只在重挂载前打快照', () => {

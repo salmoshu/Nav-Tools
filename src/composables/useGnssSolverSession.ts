@@ -1,4 +1,4 @@
-import {TextLines} from '@/core/data/TextLines'
+import { TextLines } from '@/core/data/TextLines'
 import { computed, reactive, ref, shallowRef, triggerRef, type InjectionKey, type Ref } from 'vue'
 import { createLocalFrame } from '@/core/gnss/LocalFrame'
 import { rtkQualityToGnssQuality } from '@/core/gnss/NmeaFix'
@@ -212,7 +212,7 @@ export function createGnssSolverSession() {
     )
     if (solution.quality === 0 || (!quality && !solution.movingBase)) return clearCurrentFix()
     frame ??= createLocalFrame(solution)
-    const [east,north,up] = attitude.appendSolution(solution, quality) ?? frame.project(solution)
+    const [east, north, up] = attitude.appendSolution(solution, quality) ?? frame.project(solution)
     positionEpochHistory.value.append(solution.time, {
       E: east,
       N: north,
@@ -349,8 +349,8 @@ export function createGnssSolverSession() {
         const { solution: point, satelliteCount } = result
         appendSolution(point, 'gga', satelliteCount)
         // A late RMC/ZDA can complete the preceding GGA.
-        const gga=point.raw
-        if(gga!==line)attitude.observeNmea(line)
+        const gga = point.raw
+        if (gga !== line) attitude.observeNmea(line)
         attitude.observeNmea(gga, {
           time: point.time,
           latitude: point.quality ? point.latitude : null,
@@ -361,8 +361,8 @@ export function createGnssSolverSession() {
         })
       } else attitude.observeNmea(line)
     }
-    const lines:string[]=[]
-    buffer.push(text,line=>lines.push(line))
+    const lines: string[] = []
+    buffer.push(text, (line) => lines.push(line))
     for (const line of lines) {
       const solution = parser.addLine(line)
       if (solution) {

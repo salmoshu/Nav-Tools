@@ -57,10 +57,7 @@ describe('CameraResponseFramer', () => {
     framer.push('set calibParam successful')
     vi.advanceTimersByTime(100)
 
-    expect(output).toEqual([
-      '2.1.0.250930seg13, 0.550,1.087,-19.700',
-      'set calibParam successful',
-    ])
+    expect(output).toEqual(['2.1.0.250930seg13, 0.550,1.087,-19.700', 'set calibParam successful'])
   })
 
   it('写入失败撤销请求后，后续无请求数据不被缓存或补换行', () => {

@@ -8,56 +8,77 @@
  * 还原后的文本直接交给 InssegParser 做行切分、格式与校验和验证。
  */
 
-const WRITE_RECORD = /(?:\[pid\s+\d+\]\s+)?write\(\d+<[^>]*\/dev\/ttyS6>, "((?:[^"\\]|\\.)*)", \d+\) = -?\d+/g;
+const WRITE_RECORD =
+  /(?:\[pid\s+\d+\]\s+)?write\(\d+<[^>]*\/dev\/ttyS6>, "((?:[^"\\]|\\.)*)", \d+\) = -?\d+/g
 
-const MAX_BUFFER = 1_000_000;
+const MAX_BUFFER = 1_000_000
 
 function decodeEscapes(payload: string): string {
-  let out = '';
-  let i = 0;
+  let out = ''
+  let i = 0
   while (i < payload.length) {
-    const ch = payload[i];
+    const ch = payload[i]
     if (ch !== '\\') {
-      out += ch;
-      i++;
-      continue;
+      out += ch
+      i++
+      continue
     }
-    const next = payload[i + 1];
-    if (next === 'r') { out += '\r'; i += 2; continue; }
-    if (next === 'n') { out += '\n'; i += 2; continue; }
-    if (next === 't') { out += '\t'; i += 2; continue; }
-    if (next === '"') { out += '"'; i += 2; continue; }
-    if (next === '\\') { out += '\\'; i += 2; continue; }
-    const octal = /^\\([0-3]?[0-7]{1,2})/.exec(payload.slice(i, i + 5));
+    const next = payload[i + 1]
+    if (next === 'r') {
+      out += '\r'
+      i += 2
+      continue
+    }
+    if (next === 'n') {
+      out += '\n'
+      i += 2
+      continue
+    }
+    if (next === 't') {
+      out += '\t'
+      i += 2
+      continue
+    }
+    if (next === '"') {
+      out += '"'
+      i += 2
+      continue
+    }
+    if (next === '\\') {
+      out += '\\'
+      i += 2
+      continue
+    }
+    const octal = /^\\([0-3]?[0-7]{1,2})/.exec(payload.slice(i, i + 5))
     if (octal) {
-      out += String.fromCharCode(Number.parseInt(octal[1], 8));
-      i += octal[0].length;
-      continue;
+      out += String.fromCharCode(Number.parseInt(octal[1], 8))
+      i += octal[0].length
+      continue
     }
-    out += ch;
-    i++;
+    out += ch
+    i++
   }
-  return out;
+  return out
 }
 
 export class StraceFrameExtractor {
-  private buffer = '';
+  private buffer = ''
 
   public reset(): void {
-    this.buffer = '';
+    this.buffer = ''
   }
 
   /** 喂入 strace 输出块，返回其中 ttyS6 写负载还原出的原始文本（可能包含 0 到多条报文） */
   public push(chunk: string): string {
-    this.buffer = (this.buffer + chunk).slice(-MAX_BUFFER);
-    let text = '';
-    let cut = 0;
-    WRITE_RECORD.lastIndex = 0;
+    this.buffer = (this.buffer + chunk).slice(-MAX_BUFFER)
+    let text = ''
+    let cut = 0
+    WRITE_RECORD.lastIndex = 0
     for (const match of this.buffer.matchAll(WRITE_RECORD)) {
-      text += decodeEscapes(match[1]);
-      cut = match.index + match[0].length;
+      text += decodeEscapes(match[1])
+      cut = match.index + match[0].length
     }
-    if (cut > 0) this.buffer = this.buffer.slice(cut);
-    return text;
+    if (cut > 0) this.buffer = this.buffer.slice(cut)
+    return text
   }
 }

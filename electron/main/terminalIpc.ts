@@ -23,7 +23,7 @@ export function registerTerminalIpc(
     service.attach(sessionId),
   )
   ipcMain.handle('terminal-session-create', (_event, request: TerminalCreateRequest) =>
-    service.create(request,profile=>credentials.load(profile)),
+    service.create(request, (profile) => credentials.load(profile)),
   )
   ipcMain.handle('terminal-session-create-cancel', (_event, requestId: string) =>
     service.cancelCreate(requestId),
@@ -49,12 +49,12 @@ export function registerTerminalIpc(
       service.respondToHostKey(request.requestId, request.accepted),
   )
   ipcMain.handle('terminal-ssh-config-list', () => service.listSshConfigProfiles())
-  ipcMain.handle('terminal-credential-status', (_event, profile?:SshConnectionProfile) =>
+  ipcMain.handle('terminal-credential-status', (_event, profile?: SshConnectionProfile) =>
     credentials.status(profile),
   )
   ipcMain.handle(
     'terminal-credential-save',
-    (_event, request: { profile:SshConnectionProfile; secrets: SshConnectionSecrets }) =>
+    (_event, request: { profile: SshConnectionProfile; secrets: SshConnectionSecrets }) =>
       credentials.save(request.profile, request.secrets),
   )
   ipcMain.handle('terminal-credential-remove', (_event, profileId: string) =>
@@ -117,10 +117,8 @@ export function registerTerminalIpc(
   )
 
   // 输出里的路径候选:先确认存在性,再按上限读取内容做块内预览
-  ipcMain.handle(
-    'terminal-path-stat',
-    (_event, request: { sessionId: string; path: string }) =>
-      service.statSessionPath(request.sessionId, request.path),
+  ipcMain.handle('terminal-path-stat', (_event, request: { sessionId: string; path: string }) =>
+    service.statSessionPath(request.sessionId, request.path),
   )
   ipcMain.handle(
     'terminal-path-read',
@@ -138,12 +136,15 @@ export function registerTerminalIpc(
   // 预设命令:主进程按会话自己的 shell 家族转义参数值后再写入,渲染层不参与转义
   ipcMain.handle(
     'terminal-session-run-command',
-    (_event, request: {
-      sessionId: string
-      command: string
-      cwd?: string
-      values?: Record<string, string>
-    }) =>
+    (
+      _event,
+      request: {
+        sessionId: string
+        command: string
+        cwd?: string
+        values?: Record<string, string>
+      },
+    ) =>
       service.runSessionCommand(request.sessionId, {
         command: request.command,
         cwd: request.cwd,
@@ -260,10 +261,7 @@ export function registerTerminalIpc(
   }
   ipcMain.on(
     'terminal-file-tree-drag-overlay',
-    (
-      _event,
-      request: { action?: string; x?: number; y?: number; name?: string },
-    ) => {
+    (_event, request: { action?: string; x?: number; y?: number; name?: string }) => {
       if (!request || typeof request !== 'object') return
       if (request.action === 'hide') {
         hideDragOverlay()
@@ -311,7 +309,6 @@ export function registerTerminalIpc(
       }
     },
   )
-
 }
 
 // Compile-time assertion that renderer and main share the same profile shape.

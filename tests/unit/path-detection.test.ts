@@ -113,7 +113,11 @@ describe('splitOutputByPaths', () => {
 
   it('round-trips: joined segments equal the original text', () => {
     const text = 'error in src/main.c:42 see docs/note.md; done'
-    expect(splitOutputByPaths(text).map((s) => s.text).join('')).toBe(text)
+    expect(
+      splitOutputByPaths(text)
+        .map((s) => s.text)
+        .join(''),
+    ).toBe(text)
   })
 
   it('marks http(s) links as url segments instead of path candidates', () => {
@@ -183,7 +187,6 @@ describe('detectUrls', () => {
   })
 })
 
-
 describe('isListingCommand', () => {
   it('matches listing commands and aliases', () => {
     expect(isListingCommand('ls')).toBe(true)
@@ -225,7 +228,8 @@ describe('detectListingPaths', () => {
   })
 
   it('detects bare names in POSIX ls -l output, skipping permission bits', () => {
-    const output = '-rw-r--r-- 1 winch winch 136 Sep 27 22:31 notes\ndrwxr-xr-x 3 winch winch 4096 Sep 26 10:00 src'
+    const output =
+      '-rw-r--r-- 1 winch winch 136 Sep 27 22:31 notes\ndrwxr-xr-x 3 winch winch 4096 Sep 26 10:00 src'
     const paths = detectListingPaths(output).map((item) => item.path)
     expect(paths).toContain('notes')
     expect(paths).toContain('src')
@@ -262,7 +266,9 @@ describe('detectListingPaths', () => {
 
   it('leaves free-text output untouched when listing is off', () => {
     const text = 'wrote notes today'
-    expect(splitOutputByPaths(text, { listing: false }).every((segment) => !segment.path)).toBe(true)
+    expect(splitOutputByPaths(text, { listing: false }).every((segment) => !segment.path)).toBe(
+      true,
+    )
     expect(splitOutputByPaths(text).every((segment) => !segment.path)).toBe(true)
   })
 })

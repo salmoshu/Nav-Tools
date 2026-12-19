@@ -431,7 +431,10 @@ async function stop() {
   starting.value = false
   actionError.value = ''
   try {
-    status.value = await ipc.invoke<DataInjectionStatus>('data-injection-stop', activeDataTransport.connectionId)
+    status.value = await ipc.invoke<DataInjectionStatus>(
+      'data-injection-stop',
+      activeDataTransport.connectionId,
+    )
   } catch (error) {
     actionError.value = errorMessage(error)
   }

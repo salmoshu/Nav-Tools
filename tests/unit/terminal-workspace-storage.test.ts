@@ -71,7 +71,9 @@ describe('TerminalWorkspaceStorage', () => {
 
     const restored = storage.load()
     expect(findTerminalPane(restored.tabs[0].root, tab.root.id)?.launch).toEqual(tab.root.launch)
-    expect(planTerminalRecovery(restored.tabs, new Set()).targets[0]?.launch).toEqual(tab.root.launch)
+    expect(planTerminalRecovery(restored.tabs, new Set()).targets[0]?.launch).toEqual(
+      tab.root.launch,
+    )
   })
 
   it('persists the per-pane GUI presentation and drops malformed values', () => {

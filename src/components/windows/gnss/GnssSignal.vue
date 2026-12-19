@@ -38,7 +38,11 @@
             :class="{ 'panel-icon-action--active': chartFiltersOpen || activeChartFilters }"
             size="small"
             :aria-label="t('gnss.signal.chartFilters')"
-            :title="activeChartFilters ? t('gnss.signal.activeChartFilters', { count: activeChartFilters }) : t('gnss.signal.chartFilters')"
+            :title="
+              activeChartFilters
+                ? t('gnss.signal.activeChartFilters', { count: activeChartFilters })
+                : t('gnss.signal.chartFilters')
+            "
             @keydown.esc.stop="closeChartFilters"
           >
             <el-icon aria-hidden="true"><Filter /></el-icon>
@@ -82,7 +86,9 @@
                       :value="band"
                       type="radio"
                     />
-                    <span>{{ band === 'strongest' ? t('gnss.signal.strongestSignal') : band }}</span>
+                    <span>{{
+                      band === 'strongest' ? t('gnss.signal.strongestSignal') : band
+                    }}</span>
                   </label>
                 </div>
               </fieldset>
@@ -167,7 +173,7 @@
       <div v-show="currentView === 'table'" class="snr-table-container">
         <el-table
           :data="filteredSatelliteData"
-          :row-key="row => snrHistoryKey(row.constellation, row.prn)"
+          :row-key="(row) => snrHistoryKey(row.constellation, row.prn)"
           style="width: 100%"
           height="100%"
           stripe
@@ -230,7 +236,11 @@
             sortable
           >
             <template #default="{ row }">
-              <SatelliteAngleIndicator kind="elevation" :value="row.elevation" :known="row.positionKnown" />
+              <SatelliteAngleIndicator
+                kind="elevation"
+                :value="row.elevation"
+                :known="row.positionKnown"
+              />
             </template>
           </el-table-column>
 
@@ -241,7 +251,11 @@
             sortable
           >
             <template #default="{ row }">
-              <SatelliteAngleIndicator kind="azimuth" :value="row.azimuth" :known="row.positionKnown" />
+              <SatelliteAngleIndicator
+                kind="azimuth"
+                :value="row.azimuth"
+                :known="row.positionKnown"
+              />
             </template>
           </el-table-column>
 
@@ -320,14 +334,28 @@
 </template>
 
 <script setup>
-import { computed, inject, ref, shallowRef, onMounted, onUnmounted, useId, watch, nextTick } from 'vue'
+import {
+  computed,
+  inject,
+  ref,
+  shallowRef,
+  onMounted,
+  onUnmounted,
+  useId,
+  watch,
+  nextTick,
+} from 'vue'
 import * as echarts from 'echarts'
 import { Delete, Filter, RefreshLeft, Timer } from '@element-plus/icons-vue'
 import { useNmea } from '@/composables/gnss/useNmea'
 import { gnssDisplayContext } from '@/composables/gnss/GnssDisplayContext'
 import { useFileTimeline } from '@/composables/useFileTimeline'
 import {
-  SnrHistoryStore, SNR_HISTORY_DEFAULT_CAPACITY, snrHistoryKey, signalHistoryKey, formatSnrEpochLabel,
+  SnrHistoryStore,
+  SNR_HISTORY_DEFAULT_CAPACITY,
+  snrHistoryKey,
+  signalHistoryKey,
+  formatSnrEpochLabel,
 } from '@/core/gnss/SnrHistoryStore'
 import { assignSnrSeriesColors } from '@/core/gnss/SnrSeriesColors'
 import { buildSignalBarLayout, SIGNAL_CONSTELLATIONS } from '@/core/gnss/SignalBarLayout'
@@ -436,9 +464,10 @@ const constellationPrefixes = {
 // 获取卫星数据（useNmea 已按 constellation-prn 去重，这里只做星座+PRN 排序，
 // 避免每次更新都做时间戳解析排序和 Map 去重的重复开销）
 function getLatestSatelliteData() {
-  const satellites = !scopedDisplay && satelliteScope.value === 'used'
-    ? satelliteSnrData.value.filter((satellite) => satellite.usedInFix)
-    : satelliteSnrData.value
+  const satellites =
+    !scopedDisplay && satelliteScope.value === 'used'
+      ? satelliteSnrData.value.filter((satellite) => satellite.usedInFix)
+      : satelliteSnrData.value
   return [...satellites].sort((a, b) => {
     // 首先按星座升序排序
     if (a.constellation !== b.constellation) {
@@ -466,34 +495,47 @@ function bandOf(signal) {
 }
 
 const frequencyBands = computed(() => {
-  const bands = new Set(constellationSamples.value.flatMap((sat) => (sat.signals ?? []).map(bandOf)))
+  const bands = new Set(
+    constellationSamples.value.flatMap((sat) => (sat.signals ?? []).map(bandOf)),
+  )
   if (frequencyBand.value !== 'strongest') bands.add(frequencyBand.value)
   return [...bands].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
 })
 
-const chartData = computed(() => frequencyBand.value === 'strongest'
-  ? constellationSamples.value
-  : constellationSamples.value.flatMap((sat) => {
-      const signals = (sat.signals ?? []).filter((signal) => bandOf(signal) === frequencyBand.value)
-      return signals.length ? [{ ...sat, signals, snr: Math.max(...signals.map(({ snr }) => snr)) }] : []
-    }),
+const chartData = computed(() =>
+  frequencyBand.value === 'strongest'
+    ? constellationSamples.value
+    : constellationSamples.value.flatMap((sat) => {
+        const signals = (sat.signals ?? []).filter(
+          (signal) => bandOf(signal) === frequencyBand.value,
+        )
+        return signals.length
+          ? [{ ...sat, signals, snr: Math.max(...signals.map(({ snr }) => snr)) }]
+          : []
+      }),
 )
 
 const signalHistory = computed(() => {
-  if (scopedDisplay || !fileTimeline.active.value ||
-      (currentView.value !== 'chart' && currentView.value !== 'persat')) return snrHistory.value
+  if (
+    scopedDisplay ||
+    !fileTimeline.active.value ||
+    (currentView.value !== 'chart' && currentView.value !== 'persat')
+  )
+    return snrHistory.value
   const history = new SnrHistoryStore()
   const cursor = satelliteDetailEpochIndex.value
   const first = Math.max(snrHistoryStartIndex.value, cursor - SNR_HISTORY_DEFAULT_CAPACITY + 1)
-  const selected = new Set(currentView.value === 'chart'
-    ? constellationSamples.value.map((sat) => snrHistoryKey(sat.constellation, sat.prn))
-    : selectedSatKeys.value)
+  const selected = new Set(
+    currentView.value === 'chart'
+      ? constellationSamples.value.map((sat) => snrHistoryKey(sat.constellation, sat.prn))
+      : selectedSatKeys.value,
+  )
   if (selected.size === 0) return history
   for (let index = first; index <= cursor; index++) {
     const time = new Date(satelliteDetailEpochHistory.getTimestamp(index)).toISOString()
-    const samples = satelliteDetailEpochHistory.getSnapshot(index).filter(
-      (sat) => selected.has(snrHistoryKey(sat.constellation, sat.prn)),
-    )
+    const samples = satelliteDetailEpochHistory
+      .getSnapshot(index)
+      .filter((sat) => selected.has(snrHistoryKey(sat.constellation, sat.prn)))
     history.appendEpoch(time, samples)
   }
   return history
@@ -504,10 +546,20 @@ const barLayout = computed(() => {
   const peaks = new Map()
   for (const sat of chartData.value) {
     const key = snrHistoryKey(sat.constellation, sat.prn)
-    const tracks = frequencyBand.value === 'strongest' ? [key] : history.getSignalTracks(key)
-      .filter((signal) => bandOf(signal) === frequencyBand.value)
-      .map((signal) => signalHistoryKey(key, signal.id))
-    peaks.set(key, Math.max(0, ...tracks.flatMap((track) => history.getSeries(track).map((point) => point.snr ?? 0))))
+    const tracks =
+      frequencyBand.value === 'strongest'
+        ? [key]
+        : history
+            .getSignalTracks(key)
+            .filter((signal) => bandOf(signal) === frequencyBand.value)
+            .map((signal) => signalHistoryKey(key, signal.id))
+    peaks.set(
+      key,
+      Math.max(
+        0,
+        ...tracks.flatMap((track) => history.getSeries(track).map((point) => point.snr ?? 0)),
+      ),
+    )
   }
   return buildSignalBarLayout(chartData.value, peaks)
 })
@@ -560,7 +612,8 @@ function formatCn0(value) {
 function signalDescription(signal) {
   const code = signal.code ?? (signal.id.startsWith('nmea:') ? `ID ${signal.id.slice(5)}` : '')
   return [signal.label, code, signal.frequencyHz > 0 ? `${signal.frequencyHz / 1e6} MHz` : '']
-    .filter(Boolean).join(' · ')
+    .filter(Boolean)
+    .join(' · ')
 }
 
 // 获取星座标签类型
@@ -719,12 +772,14 @@ function updateChart() {
           const data = param?.data
           if (!data || data.prn === undefined) return ''
           const escape = echarts.format.encodeHTML
-          const signals = (data.signals ?? []).map((signal) =>
-            `${escape(signalDescription(signal))} · ${formatCn0(signal.snr)} dB-Hz`,
+          const signals = (data.signals ?? []).map(
+            (signal) => `${escape(signalDescription(signal))} · ${formatCn0(signal.snr)} dB-Hz`,
           )
           const readings = [`C/N₀ · ${formatCn0(data.value)} dB-Hz`, ...signals].join('<br/>')
-          const angles = data.positionKnown === false ? '' :
-            `<br/>${t('gnss.signal.tooltipElevation')} ${Number(data.elevation.toFixed(1))}° · ${t('gnss.signal.tooltipAzimuth')} ${Number(data.azimuth.toFixed(1))}°`
+          const angles =
+            data.positionKnown === false
+              ? ''
+              : `<br/>${t('gnss.signal.tooltipElevation')} ${Number(data.elevation.toFixed(1))}° · ${t('gnss.signal.tooltipAzimuth')} ${Number(data.azimuth.toFixed(1))}°`
           return `<b>${escape(param.name)}</b> · ${escape(data.constellation)}<br/>${readings}<br/>${t('gnss.signal.recentPeak')} · ${formatCn0(data.peak)} dB-Hz${angles}`
         },
       },
@@ -975,14 +1030,24 @@ function updatePerSatChart() {
     const signals = history.getSignalTracks(satelliteKey)
     const satelliteName = perSatSeriesName(satelliteKey)
     const constellation = satelliteKey.split('-')[0]
-    return signals.length ? signals.map((signal) => ({
-      key: signalHistoryKey(satelliteKey, signal.id),
-      name: `${satelliteName} · ${signal.label}${signal.code ? ` (${signal.code})` : ''}`,
-      constellation,
-    })) : [{ key: satelliteKey, name: satelliteName, constellation }]
+    return signals.length
+      ? signals.map((signal) => ({
+          key: signalHistoryKey(satelliteKey, signal.id),
+          name: `${satelliteName} · ${signal.label}${signal.code ? ` (${signal.code})` : ''}`,
+          constellation,
+        }))
+      : [{ key: satelliteKey, name: satelliteName, constellation }]
   })
-  const baseColors = new Map(tracks.map(({ key, constellation }) => [key, constellationColors[constellation] ?? constellationColors.UNKNOWN]))
-  const colors = assignSnrSeriesColors(tracks.map(({ key }) => key), (key) => baseColors.get(key))
+  const baseColors = new Map(
+    tracks.map(({ key, constellation }) => [
+      key,
+      constellationColors[constellation] ?? constellationColors.UNKNOWN,
+    ]),
+  )
+  const colors = assignSnrSeriesColors(
+    tracks.map(({ key }) => key),
+    (key) => baseColors.get(key),
+  )
   const series = tracks.map(({ key, name }) => ({
     id: key,
     name,
@@ -998,10 +1063,13 @@ function updatePerSatChart() {
   }))
 
   perSatChartInstance.value.dispatchAction({ type: 'hideTip' })
-  perSatChartInstance.value.setOption({
-    xAxis: { data: labels },
-    series,
-  }, { replaceMerge: ['series'] })
+  perSatChartInstance.value.setOption(
+    {
+      xAxis: { data: labels },
+      series,
+    },
+    { replaceMerge: ['series'] },
+  )
 }
 
 let perSatZoomDrag = null

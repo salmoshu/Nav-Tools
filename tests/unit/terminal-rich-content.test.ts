@@ -79,7 +79,9 @@ describe('CommandBlockAssembler rich payloads (OSC 1338)', () => {
 
 describe('renderMarkdownLite', () => {
   it('renders headings, emphasis, code and lists', () => {
-    const html = renderMarkdownLite('# Title\n\nsome **bold** and *italic* and `code`\n\n- one\n- two')
+    const html = renderMarkdownLite(
+      '# Title\n\nsome **bold** and *italic* and `code`\n\n- one\n- two',
+    )
     expect(html).toContain('<h1>Title</h1>')
     expect(html).toContain('<strong>bold</strong>')
     expect(html).toContain('<em>italic</em>')
@@ -88,7 +90,9 @@ describe('renderMarkdownLite', () => {
   })
 
   it('renders fenced code blocks and pipe tables', () => {
-    const html = renderMarkdownLite('```js\nconst a = 1 < 2\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |')
+    const html = renderMarkdownLite(
+      '```js\nconst a = 1 < 2\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |',
+    )
     expect(html).toContain('<pre class="md-code"><code>const a = 1 &lt; 2</code></pre>')
     expect(html).toContain('<table class="md-table">')
     expect(html).toContain('<th>a</th>')

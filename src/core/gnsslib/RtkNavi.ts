@@ -170,7 +170,11 @@ export function starRtkRealtimeRequiresBase(request: StarRtkOgConfigFields): boo
   })
 }
 
-export function starRtkRealtimeOutputs(runtime: RtkLibExParameters, source = '', params: RtkLibExParameters = {}) {
+export function starRtkRealtimeOutputs(
+  runtime: RtkLibExParameters,
+  source = '',
+  params: RtkLibExParameters = {},
+) {
   return ['outstr1', 'outstr2'].flatMap((key) => {
     const path = runtime[`${key}-path`]
     if (!path || !['file', '2'].includes(runtime[`${key}-type`])) return []
@@ -197,13 +201,23 @@ export function buildRtkNaviConfig(
 ): string {
   if (request.engine === 'starrtk') {
     if (!request.executablePath.trim()) throw new Error('请设置 StarRTK-OG 可执行文件路径')
-    const { runtime, parameters } = inspectStarRtkOgConfig(request.starRtkConfigContent ?? '', 'realtime')
+    const { runtime, parameters } = inspectStarRtkOgConfig(
+      request.starRtkConfigContent ?? '',
+      'realtime',
+    )
     const params = { ...parameters, ...request.starRtkParameters }
-    const native = starRtkRealtimeOutputs(runtime, request.starRtkConfigPath, params)
-      .find((file) => file.path === outputPath)
+    const native = starRtkRealtimeOutputs(runtime, request.starRtkConfigPath, params).find(
+      (file) => file.path === outputPath,
+    )
     const format = native?.format ?? request.starRtkSolutionFormat ?? 'pos'
     const extension = `.${format}`
-    if (!native && outputPath.trim().toLowerCase().match(/\.(?:mb\.)?(?:pos|csv)$|\.nmea$/)?.[0] !== extension) {
+    if (
+      !native &&
+      outputPath
+        .trim()
+        .toLowerCase()
+        .match(/\.(?:mb\.)?(?:pos|csv)$|\.nmea$/)?.[0] !== extension
+    ) {
       throw new Error(`StarRTK-OG 输出文件扩展名必须为 ${extension}`)
     }
     validateStarRtkMovingBase(params, format !== 'pos' && format !== 'nmea')
@@ -339,15 +353,31 @@ export function buildStarRtkRealtimeConfig(request: RtkNaviSettings): string {
   // rtcm selects the workspace writer by -o extension, except that .pos
   // inherits the configured MB layout. Keep any override in the realtime scope.
   const format = request.starRtkSolutionFormat ?? 'pos'
-  const profileFormat = format.startsWith('mb.') ? 'moving-base'
-    : format === 'csv' ? 'moving-base-csv' : format === 'nmea' ? 'nmea' : 'llh'
-  const overrideMb = request.starRtkSolutionFormat === 'pos' && source.trim() &&
+  const profileFormat = format.startsWith('mb.')
+    ? 'moving-base'
+    : format === 'csv'
+      ? 'moving-base-csv'
+      : format === 'nmea'
+        ? 'nmea'
+        : 'llh'
+  const overrideMb =
+    request.starRtkSolutionFormat === 'pos' &&
+    source.trim() &&
     parseStarRtkOgConfig(source, 'realtime')['out-solformat'] === 'moving-base'
-  return mergeStarRtkOgConfig(source, {
-    ...request.starRtkParameters,
-    ...(overrideMb ? { 'out-solformat': 'llh' } : {}),
-    ...(!source.trim() ? { 'out-solformat': profileFormat, ...(format === 'mb.csv' ? { 'out-fieldsep': ',' } : {}) } : {}),
-  }, 'realtime')
+  return mergeStarRtkOgConfig(
+    source,
+    {
+      ...request.starRtkParameters,
+      ...(overrideMb ? { 'out-solformat': 'llh' } : {}),
+      ...(!source.trim()
+        ? {
+            'out-solformat': profileFormat,
+            ...(format === 'mb.csv' ? { 'out-fieldsep': ',' } : {}),
+          }
+        : {}),
+    },
+    'realtime',
+  )
 }
 
 function starRtkStreamSource(input: RtkNaviInputStream): string {
@@ -373,7 +403,10 @@ function starRtkStreamSource(input: RtkNaviInputStream): string {
 
 function starRtkLiveInputArgs(request: RtkNaviSettings): string[] {
   const inputs = starRtkInputStreams(request)
-  const { parameters, runtime, passthrough } = inspectStarRtkOgConfig(request.starRtkConfigContent ?? '', 'realtime')
+  const { parameters, runtime, passthrough } = inspectStarRtkOgConfig(
+    request.starRtkConfigContent ?? '',
+    'realtime',
+  )
   const single = starRtkIsSinglePoint({ ...parameters, ...request.starRtkParameters })
   const flags = single ? ['--rover'] : ['--rover', '--base']
   return flags.flatMap((flag, index) => {
@@ -383,13 +416,26 @@ function starRtkLiveInputArgs(request: RtkNaviSettings): string[] {
     const path = runtime[`${prefix}-path`]
     const configured = starRtkStreamType(type)
     if (input?.enabled && input.path.trim()) {
-      const original = configured === 'file' && path
-        ? fileFromGnssProfile(request.starRtkConfigPath ?? '', path) : path
-      if (input.type === configured && input.path === original && !input.timeTag && input.replaySpeed === 1) return []
+      const original =
+        configured === 'file' && path
+          ? fileFromGnssProfile(request.starRtkConfigPath ?? '', path)
+          : path
+      if (
+        input.type === configured &&
+        input.path === original &&
+        !input.timeTag &&
+        input.replaySpeed === 1
+      )
+        return []
       return [flag, starRtkStreamSource(input)]
     }
-    if (passthrough.has('streams') || passthrough.has(`${prefix}-path`) ||
-      passthrough.has(`${prefix}-type`) || (index === 1 && passthrough.has('pos1-posmode'))) return []
+    if (
+      passthrough.has('streams') ||
+      passthrough.has(`${prefix}-path`) ||
+      passthrough.has(`${prefix}-type`) ||
+      (index === 1 && passthrough.has('pos1-posmode'))
+    )
+      return []
     if (type && type !== 'off' && type !== '0' && (path?.trim() || !configured)) return []
     throw new Error(`StarRTK-OG 需要${index === 0 ? '流动站' : '基站'} RTCM3 输入`)
   })
@@ -406,9 +452,9 @@ export function buildStarRtkRtcmArgs(
     '-k',
     configPath,
     ...(outputPath ? ['-o', outputPath] : []),
-    ...(request.starRtkMaxBaseAgeS === undefined ? [] : [
-      '--max-base-age', String(starRtkMaxBaseAgeS(request.starRtkMaxBaseAgeS)),
-    ]),
+    ...(request.starRtkMaxBaseAgeS === undefined
+      ? []
+      : ['--max-base-age', String(starRtkMaxBaseAgeS(request.starRtkMaxBaseAgeS))]),
     ...starRtkReferenceArgs(request.starRtkReference),
   ]
 }
@@ -417,16 +463,24 @@ function starRtkReferenceArgs(reference: RtkNaviSettings['starRtkReference']): s
   if (!reference) return []
   const { week, secondsOfWeek } = reference
   if (
-    typeof week !== 'number' || !Number.isInteger(week) || week < 0 || week > 10000 ||
-    typeof secondsOfWeek !== 'number' || !Number.isFinite(secondsOfWeek) ||
-    secondsOfWeek < 0 || secondsOfWeek >= 604800
+    typeof week !== 'number' ||
+    !Number.isInteger(week) ||
+    week < 0 ||
+    week > 10000 ||
+    typeof secondsOfWeek !== 'number' ||
+    !Number.isFinite(secondsOfWeek) ||
+    secondsOfWeek < 0 ||
+    secondsOfWeek >= 604800
   ) {
     throw new Error('StarRTK-OG 回放参考时间需要有效的 GPS 周和周内秒')
   }
   return ['--reference', String(week), String(secondsOfWeek)]
 }
 
-export function parseRtkNaviSolutionRecord(record: string, coordinates = new RtkSolutionParser()): RtkNaviSolution | null {
+export function parseRtkNaviSolutionRecord(
+  record: string,
+  coordinates = new RtkSolutionParser(),
+): RtkNaviSolution | null {
   if (record.startsWith('$')) {
     const parser = new NmeaRtkSolutionParser()
     for (const line of record.split(/\r?\n/)) {

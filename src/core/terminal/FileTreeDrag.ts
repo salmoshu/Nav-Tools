@@ -266,7 +266,9 @@ export function fileTreePaneTargetById(paneId: string): FileTreePaneDropTarget |
 }
 
 /** 从命中元素向上找已注册的终端窗格(.terminal-pane 根元素即注册元素) */
-export function fileTreePaneTargetForElement(element: Element | null): FileTreePaneDropTarget | null {
+export function fileTreePaneTargetForElement(
+  element: Element | null,
+): FileTreePaneDropTarget | null {
   const paneElement = element?.closest('.terminal-pane')
   if (!paneElement) return null
   for (const target of paneDropTargets.values()) {

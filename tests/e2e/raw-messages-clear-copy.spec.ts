@@ -10,7 +10,9 @@ test('clears old recycled rows before new messages are selected and copied', asy
     const { useConsole } = await import('/src/composables/flow/useConsole.ts')
     useConsole().addMessage('OLD_MESSAGE_SHOULD_NOT_BE_COPIED\n')
   })
-  await expect(page.locator('.message-line').first()).toContainText('OLD_MESSAGE_SHOULD_NOT_BE_COPIED')
+  await expect(page.locator('.message-line').first()).toContainText(
+    'OLD_MESSAGE_SHOULD_NOT_BE_COPIED',
+  )
   await page.getByRole('button', { name: 'Clear console', exact: true }).click()
   await expect(page.locator('.message-line')).toHaveCount(0)
   await page.evaluate(async () => {

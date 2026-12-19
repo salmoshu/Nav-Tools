@@ -1,4 +1,4 @@
-import {createRendererBridge} from './RendererBridge'
+import { createRendererBridge } from './RendererBridge'
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
 import type { CameraStreamConnection } from '../../src/core/camera/CameraStreamProtocol'
 
@@ -66,9 +66,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     autoDownload: boolean
     ignoredVersion?: string
   }) => ipcRenderer.send('update-set-prefs', prefs),
-  binaryFileInfo: (path:string)=>ipcRenderer.invoke('binary-file-info',path),
-  binaryFileRead: (path:string,offset:number,length:number,lastModified:number)=>
-    ipcRenderer.invoke('binary-file-read',path,offset,length,lastModified),
+  binaryFileInfo: (path: string) => ipcRenderer.invoke('binary-file-info', path),
+  binaryFileRead: (path: string, offset: number, length: number, lastModified: number) =>
+    ipcRenderer.invoke('binary-file-read', path, offset, length, lastModified),
   lidarMcapListFamily: (path: string) =>
     ipcRenderer.invoke('lidar-mcap-list-family', path) as Promise<string[]>,
   gnssSppFileInfo: (path: string) => ipcRenderer.invoke('gnss-spp-file-info', path),
@@ -92,8 +92,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('rtknavi-start', request),
   rtkNaviStop: (runId: string) => ipcRenderer.invoke('rtknavi-stop', runId),
   rtkNaviStatus: () => ipcRenderer.invoke('rtknavi-status'),
-  rtkNaviChooseOutput: (defaultPath?: string, format?: import('../../src/core/gnsslib/StarRtkOgConfig').StarRtkSolutionFormat) =>
-    ipcRenderer.invoke('rtknavi-choose-output', defaultPath, format),
+  rtkNaviChooseOutput: (
+    defaultPath?: string,
+    format?: import('../../src/core/gnsslib/StarRtkOgConfig').StarRtkSolutionFormat,
+  ) => ipcRenderer.invoke('rtknavi-choose-output', defaultPath, format),
   takeGnssLaunch: () => ipcRenderer.invoke('take-gnss-launch'),
   appHandoffCreateSolutionSnapshot: (
     request: import('../../src/core/handoff/AppHandoff').AppHandoffSnapshotRequest,
@@ -114,7 +116,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       import('../../src/core/handoff/AppHandoff').AppHandoffArtifact
     >,
 })
-contextBridge.exposeInMainWorld('ipcRenderer',createRendererBridge(ipcRenderer))
+contextBridge.exposeInMainWorld('ipcRenderer', createRendererBridge(ipcRenderer))
 
 // --------- Preload scripts loading ---------
 function domReady(condition: string[] = ['complete', 'interactive']) {
@@ -122,12 +124,12 @@ function domReady(condition: string[] = ['complete', 'interactive']) {
     if (condition.includes(document.readyState)) {
       resolve(true)
     } else {
-      const ready=()=>{
-        if(!condition.includes(document.readyState))return
-        document.removeEventListener('readystatechange',ready)
+      const ready = () => {
+        if (!condition.includes(document.readyState)) return
+        document.removeEventListener('readystatechange', ready)
         resolve(true)
       }
-      document.addEventListener('readystatechange',ready)
+      document.addEventListener('readystatechange', ready)
     }
   })
 }

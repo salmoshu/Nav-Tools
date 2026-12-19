@@ -496,7 +496,8 @@ describe('TerminalPane connection lifecycle', () => {
     }
     window.ipcRenderer.invoke = vi.fn((channel: string) => {
       if (channel === 'terminal-session-attach') return Promise.resolve(closedSession)
-      if (channel === 'terminal-credential-status') return Promise.resolve({canSave:true,hasPassword:true})
+      if (channel === 'terminal-credential-status')
+        return Promise.resolve({ canSave: true, hasPassword: true })
       if (channel === 'terminal-session-create') return Promise.resolve(readySession)
       return Promise.resolve()
     })
@@ -573,7 +574,8 @@ describe('TerminalPane connection lifecycle', () => {
     }
     window.ipcRenderer.invoke = vi.fn((channel: string) => {
       if (channel === 'terminal-session-attach') return Promise.resolve(closedSession)
-      if (channel === 'terminal-credential-status') return Promise.resolve({canSave:true,hasPassword:true})
+      if (channel === 'terminal-credential-status')
+        return Promise.resolve({ canSave: true, hasPassword: true })
       if (channel === 'terminal-session-create') return Promise.resolve(readySession)
       return Promise.resolve()
     })

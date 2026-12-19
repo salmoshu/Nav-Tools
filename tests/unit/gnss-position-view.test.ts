@@ -96,7 +96,7 @@ describe('GNSS deviation position and speed views', () => {
   })
 
   it('renders bare axis numbers with an rtkplot-style bottom-right scale bar', () => {
-    const axis = readFileSync('src/core/deviation/DeviationAxis.ts','utf8')
+    const axis = readFileSync('src/core/deviation/DeviationAxis.ts', 'utf8')
     expect(source).toContain('renderDeviationAxis(')
     // 轴刻度只画数字，单位集中到右下角标尺；轴文字用主文字色不再偏灰
     expect(axis).toContain('formatTickNumber(x, xStep)')

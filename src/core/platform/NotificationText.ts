@@ -40,7 +40,9 @@ export function notificationText(raw: string): string {
 
   if (lines.length > 1 && /^(command failed|traceback\b|ffmpeg version\b)/i.test(lines[0])) {
     // A command line or banner can be enormous. Show the reason from stderr instead.
-    const cause = lines.slice(1).findLast((line) => /error|failed|denied|not found|失败|无效|拒绝/i.test(line))
+    const cause = lines
+      .slice(1)
+      .findLast((line) => /error|failed|denied|not found|失败|无效|拒绝/i.test(line))
     return shorten(cause ?? lines[1])
   }
   const first = lines[0] ?? (cleaned || 'Error')

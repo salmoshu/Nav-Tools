@@ -172,9 +172,7 @@ const msmSystems: Record<number, MsmSystem> = {
   },
 }
 
-export function identifyRtcmMessage(
-  hex: string,
-): {
+export function identifyRtcmMessage(hex: string): {
   code: string
   group: 'station' | 'observations' | 'ephemeris' | 'corrections' | 'proprietary' | 'other'
   title: string

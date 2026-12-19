@@ -61,11 +61,15 @@ describe('sniffContent', () => {
 
     it('rejects plain command output that only looks slightly like markdown', () => {
       // 编译器输出里的单个 `- ` 前缀行,不足以判定
-      expect(sniffContent('building...\n- warning: unused variable\n- warning: unused import')).toBeNull()
+      expect(
+        sniffContent('building...\n- warning: unused variable\n- warning: unused import'),
+      ).toBeNull()
     })
 
     it('rejects ordinary text', () => {
-      expect(sniffContent('total 12\ndrwxr-xr-x 2 user user 4096 Jan 1 10:00 .\nhello world')).toBeNull()
+      expect(
+        sniffContent('total 12\ndrwxr-xr-x 2 user user 4096 Jan 1 10:00 .\nhello world'),
+      ).toBeNull()
     })
   })
 

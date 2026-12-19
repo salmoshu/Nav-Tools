@@ -1,12 +1,28 @@
 // The recorder's two-link planar chain only: odom_est -> base_link -> laser.
 // Full-file Header-time lookup is intentional: scan pose TF can arrive after the scan event.
 import type { McapDocument } from './McapDocument'
-import { asLaserScan, asTfMessage, headerStampNs, messageHeader, transformXY } from './LidarGeometry'
+import {
+  asLaserScan,
+  asTfMessage,
+  headerStampNs,
+  messageHeader,
+  transformXY,
+} from './LidarGeometry'
 import { parsePlannerState } from './PlannerState'
 
-interface Pose2 { x: number; y: number; yaw: number }
-interface Sample extends Pose2 { eventNs: number }
-interface ScanSample { poseNs: bigint | undefined; laserNs: bigint | undefined; eventNs: number }
+interface Pose2 {
+  x: number
+  y: number
+  yaw: number
+}
+interface Sample extends Pose2 {
+  eventNs: number
+}
+interface ScanSample {
+  poseNs: bigint | undefined
+  laserNs: bigint | undefined
+  eventNs: number
+}
 const indexes = new WeakMap<McapDocument, RecordedTransforms>()
 
 export class RecordedTransforms {
@@ -31,9 +47,12 @@ export class RecordedTransforms {
       for (const entry of tf?.transforms ?? []) {
         const header = messageHeader(entry)
         const stamp = headerStampNs(header)
-        const samples = header?.frame_id === 'odom_est' && entry.child_frame_id === 'base_link'
-          ? this.base : header?.frame_id === 'base_link' && entry.child_frame_id === 'laser'
-            ? this.laser : undefined
+        const samples =
+          header?.frame_id === 'odom_est' && entry.child_frame_id === 'base_link'
+            ? this.base
+            : header?.frame_id === 'base_link' && entry.child_frame_id === 'laser'
+              ? this.laser
+              : undefined
         if (!samples || stamp === undefined) continue
         const { translation: p, rotation: q } = entry.transform
         const yaw = Math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
@@ -48,8 +67,12 @@ export class RecordedTransforms {
     for (let i = 0; i < stateCount; i++) {
       const state = parsePlannerState(doc.decodeByIndex('/planner_state', i))
       if (!state) continue
-      const valid = state.scan_capture_valid && state.scan_capture_ns !== null && state.has_scan_pose &&
-        state.scan_pose_ns !== null && state.pose_ns !== null
+      const valid =
+        state.scan_capture_valid &&
+        state.scan_capture_ns !== null &&
+        state.has_scan_pose &&
+        state.scan_pose_ns !== null &&
+        state.pose_ns !== null
       // Processing-time fallback is explicitly not a known capture pose. Index the
       // invalid association too, so a coincidentally equal plan TF cannot upgrade it.
       const captureNs = BigInt(state.scan_capture_ns ?? state.processing_start_ns)
@@ -72,7 +95,8 @@ export class RecordedTransforms {
     // A capture can use a recorded pose-history sample with a different timestamp.
     // This association is producer evidence, not a nearest-time pose approximation.
     const captures = asLaserScan(message) ? this.scans.get(stamp) : undefined
-    const capture = captures?.find((sample) => sample.eventNs >= eventNs) ?? captures?.[captures.length - 1]
+    const capture =
+      captures?.find((sample) => sample.eventNs >= eventNs) ?? captures?.[captures.length - 1]
     if (capture && (capture.poseNs === undefined || capture.laserNs === undefined)) return undefined
     const base = this.exact(this.base, capture?.poseNs ?? stamp, capture?.eventNs ?? eventNs)
     if (!base) return undefined

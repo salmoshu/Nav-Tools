@@ -169,8 +169,7 @@ export class CameraCalibrationService {
       if (revision !== this.observationRevision) return this.emit()
       await this.host.startMeasurement(access)
       // 先让人物信息观测运行 3 秒，再开启固件全量上报；等待期间关闭/重连会取消本次写入。
-      await (this.host.wait?.(3000) ??
-        new Promise<void>((resolve) => setTimeout(resolve, 3000)))
+      await (this.host.wait?.(3000) ?? new Promise<void>((resolve) => setTimeout(resolve, 3000)))
       if (revision !== this.observationRevision) return this.emit()
       if (this.host.writeCalibSwitch) {
         this.ensureControlLink()
@@ -294,7 +293,11 @@ export class CameraCalibrationService {
       const previous = this.state.lastFrame
       const { timestamp, index, pictureIndex, targets } = result.frame
       if (!targets.length) this.totals = {}
-      if (previous?.index !== index || previous.pictureIndex !== pictureIndex || previous.timestamp !== timestamp) {
+      if (
+        previous?.index !== index ||
+        previous.pictureIndex !== pictureIndex ||
+        previous.timestamp !== timestamp
+      ) {
         for (const { trackId, distance, azimuth } of targets) {
           const sum = (this.totals[trackId] ??= { distance: 0, azimuth: 0, count: 0 })
           sum.distance += distance
@@ -518,13 +521,7 @@ export class CameraCalibrationService {
   private async sendCandidate(offset: number): Promise<void> {
     const engine = this.engine
     const config = this.state.config
-    if (
-      !engine ||
-      !config ||
-      this.writing ||
-      this.manualWrites ||
-      engine.phase !== 'writing'
-    )
+    if (!engine || !config || this.writing || this.manualWrites || engine.phase !== 'writing')
       return
     this.writing = true
     const content = `${config.height},${config.fov},${offset}`

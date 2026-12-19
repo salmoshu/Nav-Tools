@@ -65,7 +65,9 @@ function tfChannel(offsetMs: number, laserOffsetX: number): BagChannelInput {
     topic: '/tf',
     schemaName: 'tf2_msgs/msg/TFMessage',
     schemaText: SCHEMA_TF_MESSAGE,
-    messages: [{ logTimeNs: BASE_NS + BigInt(offsetMs) * MS, message: makeTf(laserOffsetX, 100, 0) }],
+    messages: [
+      { logTimeNs: BASE_NS + BigInt(offsetMs) * MS, message: makeTf(laserOffsetX, 100, 0) },
+    ],
   }
 }
 
@@ -226,7 +228,9 @@ describe('McapDocument 多分片归并', () => {
     const cutB = partB.subarray(0, Math.floor(partB.byteLength * 0.6))
     const doc = await McapDocument.load([partA, cutB])
     expect(doc.truncated).toBe(true)
-    expect(doc.meta.problems.some((p) => p.startsWith('[part_1]') && p.includes('文件不完整'))).toBe(true)
+    expect(
+      doc.meta.problems.some((p) => p.startsWith('[part_1]') && p.includes('文件不完整')),
+    ).toBe(true)
     // part_0 完好；part_1 的 chunk 不完整，只能收回 schema/channel（0 条消息）
     expect(doc.topicInfo('/scan_raw')!.messageCount).toBe(2)
     expect(doc.topicInfo('/tf')!.messageCount).toBe(1)

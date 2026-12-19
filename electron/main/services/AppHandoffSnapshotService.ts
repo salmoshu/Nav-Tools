@@ -47,8 +47,10 @@ export class AppHandoffSnapshotService {
     if (!source?.isFile()) throw new TypeError('INVALID_HANDOFF_SOURCE')
     await mkdir(this.handoffDirectory, { recursive: true })
     const artifactId = randomUUID()
-    const extension = request.format === 'nmea' ? 'nmea'
-      : request.sourcePath.match(/\.(mb\.(?:pos|csv)|csv)$/i)?.[1] ?? 'pos'
+    const extension =
+      request.format === 'nmea'
+        ? 'nmea'
+        : (request.sourcePath.match(/\.(mb\.(?:pos|csv)|csv)$/i)?.[1] ?? 'pos')
     const stem = sanitizeFileStem(request.runId) || 'solution'
     const destination = path.join(
       this.handoffDirectory,
@@ -226,7 +228,11 @@ export async function copyCompleteSolutionRecords(
 }
 
 /** Exported for focused format tests; POS headers and NMEA non-position records are not epochs. */
-export function isSolutionRecord(line: string, format: GnssSolutionHandoffFormat, coordinates = new RtkSolutionParser()): boolean {
+export function isSolutionRecord(
+  line: string,
+  format: GnssSolutionHandoffFormat,
+  coordinates = new RtkSolutionParser(),
+): boolean {
   const text = line.trim()
   if (format === 'nmea') return /^\$[A-Z0-9]{2}GGA,/.test(text)
   if (!text.includes('/')) return coordinates.addLine(text) !== null || coordinates.lastGap !== null

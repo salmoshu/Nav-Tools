@@ -65,12 +65,17 @@ test('recognizes a Moving Base profile, then previews its real coordinates and o
   await expect(view.getByTestId('mb-point')).toContainText('39.98074438')
 })
 
-test('loads, edits, saves and runs a scoped StarRTK-OG YAML with rover-only post-processing', async ({ page }) => {
+test('loads, edits, saves and runs a scoped StarRTK-OG YAML with rover-only post-processing', async ({
+  page,
+}) => {
   const panel = await openSolver(page, 'post')
   const engineRow = panel.locator('.file-row').filter({ hasText: 'Processing engine' })
   await engineRow.locator('.el-select').click()
   await page.getByRole('option', { name: 'StarRTK-OG', exact: true }).click()
-  await panel.locator('.file-row').filter({ hasText: 'Executable' }).locator('input')
+  await panel
+    .locator('.file-row')
+    .filter({ hasText: 'Executable' })
+    .locator('input')
     .fill('/tools/StarRTK-OG.exe')
   await panel.getByRole('tab', { name: 'Options', exact: true }).click()
   await expect(panel.locator('.solver-config-heading code')).toHaveText('.yaml')
@@ -127,7 +132,9 @@ test('loads, edits, saves and runs a scoped StarRTK-OG YAML with rover-only post
   expect(saved.format).toBe('yaml')
   expect(saved.content).toContain('# Local rover processing profile')
   expect(exported.postprocess.spp).toMatchObject({
-    'pos3-snrmask_L1': 17, 'pos3-spp-mode': 'rwls', 'pos3-doppler-sign': 'adaptive',
+    'pos3-snrmask_L1': 17,
+    'pos3-spp-mode': 'rwls',
+    'pos3-doppler-sign': 'adaptive',
   })
   expect(exported.postprocess.output['out-solformat']).toBe('next-pos')
   expect(exported['future-model']).toEqual(parse(source)['future-model'])
@@ -137,13 +144,18 @@ test('loads, edits, saves and runs a scoped StarRTK-OG YAML with rover-only post
 
   await page.reload()
   await panel.getByRole('tab', { name: 'Inputs', exact: true }).click()
-  await expect(panel.locator('.file-row').filter({ hasText: 'RINEX OBS: Base station' })).toHaveCount(0)
+  await expect(
+    panel.locator('.file-row').filter({ hasText: 'RINEX OBS: Base station' }),
+  ).toHaveCount(0)
   await panel.getByRole('button', { name: 'Execute', exact: true }).click()
-  await expect.poll(() => page.evaluate(() => Reflect.get(window, '__solverPostRequest')?.engine))
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, '__solverPostRequest')?.engine))
     .toBe('starrtk')
   const request = await page.evaluate(() => Reflect.get(window, '__solverPostRequest'))
   expect(request.starRtkParameters).toMatchObject({
-    'pos1-posmode': 'single', 'pos3-spp-mode': 'rwls', 'pos3-snrmask_L1': '17',
+    'pos1-posmode': 'single',
+    'pos3-spp-mode': 'rwls',
+    'pos3-snrmask_L1': '17',
   })
   expect(request.starRtkUseProfileFormat).toBe(true)
   expect(request.starRtkConfigContent).toBe(saved.content)
@@ -154,9 +166,16 @@ test('loads, edits, saves and runs a scoped StarRTK-OG YAML with rover-only post
 
 test('uses the real-time YAML override and starts a single RTCM3 rover input', async ({ page }) => {
   const panel = await openSolver(page, 'realtime')
-  await panel.locator('.file-row').filter({ hasText: 'Real-time engine' }).locator('.el-select').click()
+  await panel
+    .locator('.file-row')
+    .filter({ hasText: 'Real-time engine' })
+    .locator('.el-select')
+    .click()
   await page.getByRole('option', { name: 'StarRTK-OG', exact: true }).click()
-  await panel.locator('.file-row').filter({ hasText: 'Executable' }).locator('input')
+  await panel
+    .locator('.file-row')
+    .filter({ hasText: 'Executable' })
+    .locator('input')
     .fill('/tools/StarRTK-OG.exe')
   await expect(panel.locator('.stream-section')).toHaveCount(2)
   await panel.getByRole('tab', { name: 'Options', exact: true }).click()
@@ -185,13 +204,21 @@ test('uses the real-time YAML override and starts a single RTCM3 rover input', a
   await expect(panel.getByText('Maximum base age (s)', { exact: true })).toHaveCount(0)
   await panel.getByRole('tab', { name: 'Inputs', exact: true }).click()
   await expect(panel.locator('.stream-section')).toHaveCount(1)
-  await expect(panel.locator('.stream-section .stream-path input')).toHaveValue('C:/profiles/rover.rtcm3')
+  await expect(panel.locator('.stream-section .stream-path input')).toHaveValue(
+    'C:/profiles/rover.rtcm3',
+  )
   await panel.getByRole('button', { name: 'Start', exact: true }).click()
-  await expect.poll(() => page.evaluate(() => Reflect.get(window, '__solverLiveRequest')?.engine))
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, '__solverLiveRequest')?.engine))
     .toBe('starrtk')
   const request = await page.evaluate(() => Reflect.get(window, '__solverLiveRequest'))
-  expect(request.inputs).toMatchObject([{ type: 'file', path: 'C:/profiles/rover.rtcm3', format: 'rtcm3' }])
-  expect(request.starRtkParameters).toMatchObject({ 'pos1-posmode': 'single', 'pos3-spp-mode': 'ekf' })
+  expect(request.inputs).toMatchObject([
+    { type: 'file', path: 'C:/profiles/rover.rtcm3', format: 'rtcm3' },
+  ])
+  expect(request.starRtkParameters).toMatchObject({
+    'pos1-posmode': 'single',
+    'pos3-spp-mode': 'ekf',
+  })
   expect(request.starRtkReference).toEqual({ week: 2311, secondsOfWeek: 207411 })
   expect(request.starRtkConfigContent).toBe(source)
   expect(request.outputPath).toBe('C:/profiles/live.nmea')

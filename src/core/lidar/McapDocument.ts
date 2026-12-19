@@ -3,30 +3,38 @@
 // 单调时钟 ns 时间戳、单分片 ≤10MiB）；schema 一律从文件内读取，不硬编码。
 // 支持多分片会话（板端 part_N.mcap 轮转产物一次传入、按 logTime 归并）与
 // 截断/无索引文件的流式回退（崩溃掉电的残缺分片尽量挽回）。
-import {readBytes, BLOCK_BYTES, type BinarySource} from '../file/BinarySource'
+import { readBytes, BLOCK_BYTES, type BinarySource } from '../file/BinarySource'
 import { MCAP_MAGIC, McapIndexedReader, McapStreamReader, hasMcapPrefix } from '@mcap/core'
 import { parse } from '@foxglove/rosmsg'
 import type { MessageDefinition } from '@foxglove/message-definition'
 import { MessageReader } from '@foxglove/rosmsg2-serialization'
 import type { CurrentMessage, McapFileMeta, McapTopicInfo } from './types'
 
-type McapInput=Uint8Array|ArrayBuffer|BinarySource
+type McapInput = Uint8Array | ArrayBuffer | BinarySource
 interface Part {
-  byteLength:number
-  size():Promise<bigint>
-  read(offset:bigint,size:bigint):Promise<Uint8Array>
+  byteLength: number
+  size(): Promise<bigint>
+  read(offset: bigint, size: bigint): Promise<Uint8Array>
 }
 
-function partReader(input:McapInput,valid:()=>boolean):Part{
-  if(ArrayBuffer.isView(input))return new BufferReadable(new Uint8Array(input.buffer,input.byteOffset,input.byteLength))
-  if(!('read' in input))return new BufferReadable(new Uint8Array(input))
-  return {byteLength:input.size,async size(){return BigInt(input.size)},
-    read:(offset,size)=>readBytes(input,Number(offset),Number(size),valid)}
+function partReader(input: McapInput, valid: () => boolean): Part {
+  if (ArrayBuffer.isView(input))
+    return new BufferReadable(new Uint8Array(input.buffer, input.byteOffset, input.byteLength))
+  if (!('read' in input)) return new BufferReadable(new Uint8Array(input))
+  return {
+    byteLength: input.size,
+    async size() {
+      return BigInt(input.size)
+    },
+    read: (offset, size) => readBytes(input, Number(offset), Number(size), valid),
+  }
 }
 
 class BufferReadable {
   public constructor(private readonly bytes: Uint8Array) {}
-  get byteLength(){return this.bytes.byteLength}
+  get byteLength() {
+    return this.bytes.byteLength
+  }
   public async size(): Promise<bigint> {
     return BigInt(this.bytes.byteLength)
   }
@@ -100,17 +108,18 @@ export class McapDocument {
    * 其余问题进 problems。
    */
   public static async load(
-    data: McapInput | readonly McapInput[], valid:()=>boolean=()=>true,
+    data: McapInput | readonly McapInput[],
+    valid: () => boolean = () => true,
   ): Promise<McapDocument> {
     const inputs = Array.isArray(data) ? data : [data]
     if (inputs.length === 0) throw new Error('MCAP 加载失败: 未提供任何文件字节')
-    const parts = inputs.map((input) => partReader(input,valid))
+    const parts = inputs.map((input) => partReader(input, valid))
     const doc = new McapDocument(parts.reduce((sum, part) => sum + part.byteLength, 0))
     const multi = parts.length > 1
     for (let index = 0; index < parts.length; index++) {
-      if(!valid())throw new Error('读取已取消')
+      if (!valid()) throw new Error('读取已取消')
       await doc.loadPart(parts[index], multi ? `part_${index}` : '', multi ? index : undefined)
-      if(doc.totalMessages>=MAX_MESSAGES_TOTAL)break
+      if (doc.totalMessages >= MAX_MESSAGES_TOTAL) break
     }
     doc.finalize()
     return doc
@@ -118,21 +127,23 @@ export class McapDocument {
 
   /** 加载单个分片：优先索引读取；失败（截断/缺索引）回退流式扫描。 */
   private async loadPart(part: Part, label: string, partIndex: number | undefined): Promise<void> {
-    const bytes = await part.read(0n,BigInt(Math.min(MCAP_MAGIC.length,part.byteLength)))
+    const bytes = await part.read(0n, BigInt(Math.min(MCAP_MAGIC.length, part.byteLength)))
     const magicOk =
       bytes.byteLength >= MCAP_MAGIC.length &&
       hasMcapPrefix(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength))
     if (!magicOk) {
-      throw new Error(`${label ? `[${label}] ` : ''}不是有效的 MCAP 文件（缺少 magic 头），无法解析`)
+      throw new Error(
+        `${label ? `[${label}] ` : ''}不是有效的 MCAP 文件（缺少 magic 头），无法解析`,
+      )
     }
-    let indexed:McapIndexedReader
+    let indexed: McapIndexedReader
     try {
-      indexed = await McapIndexedReader.Initialize({readable:part})
-    }catch{
-      await this.ingestStream(part,label,partIndex)
+      indexed = await McapIndexedReader.Initialize({ readable: part })
+    } catch {
+      await this.ingestStream(part, label, partIndex)
       return
     }
-    await this.ingestIndexed(indexed,label,partIndex)
+    await this.ingestIndexed(indexed, label, partIndex)
   }
 
   /** 索引路径：schema 文本 → 消息定义 → 每通道一个 MessageReader，再顺序读全部消息。 */
@@ -146,7 +157,14 @@ export class McapDocument {
 
     const definitionsBySchemaId = new Map<number, MessageDefinition[]>()
     for (const [schemaId, schema] of indexed.schemasById) {
-      this.registerSchema(schemaId, schema.name, schema.encoding, schema.data, definitionsBySchemaId, label)
+      this.registerSchema(
+        schemaId,
+        schema.name,
+        schema.encoding,
+        schema.data,
+        definitionsBySchemaId,
+        label,
+      )
     }
     const channelStorage = new Map<number, ChannelStorage>()
     for (const [channelId, channel] of indexed.channelsById) {
@@ -160,7 +178,8 @@ export class McapDocument {
           hasSchema: channel.schemaId !== 0,
           schemaName: schema?.name,
           schemaEncoding: schema?.encoding,
-          definitions: channel.schemaId !== 0 ? definitionsBySchemaId.get(channel.schemaId) : undefined,
+          definitions:
+            channel.schemaId !== 0 ? definitionsBySchemaId.get(channel.schemaId) : undefined,
           label,
         }),
       )
@@ -198,7 +217,11 @@ export class McapDocument {
   }
 
   /** 流式回退：逐条扫描记录，能读多少算多少；结束时按是否读到 footer 判断完整性。 */
-  private async ingestStream(part:Part, label: string, partIndex: number | undefined): Promise<void> {
+  private async ingestStream(
+    part: Part,
+    label: string,
+    partIndex: number | undefined,
+  ): Promise<void> {
     const schemasById = new Map<number, { name: string; encoding: string; data: Uint8Array }>()
     const definitionsBySchemaId = new Map<number, MessageDefinition[]>()
     const channelStorage = new Map<number, ChannelStorage>()
@@ -207,50 +230,61 @@ export class McapDocument {
     let error: unknown
     let failed = false
     try {
-      for(let offset=0;offset<part.byteLength;offset+=BLOCK_BYTES){
-        const bytes=await part.read(BigInt(offset),BigInt(Math.min(BLOCK_BYTES,part.byteLength-offset)))
+      for (let offset = 0; offset < part.byteLength; offset += BLOCK_BYTES) {
+        const bytes = await part.read(
+          BigInt(offset),
+          BigInt(Math.min(BLOCK_BYTES, part.byteLength - offset)),
+        )
         reader.append(bytes)
-      for (let record; (record = reader.nextRecord()); ) {
-        switch (record.type) {
-          case 'Header':
-            if (!this.metaValue.profile) this.metaValue.profile = record.profile
-            if (!this.metaValue.library) this.metaValue.library = record.library
-            break
-          case 'Schema':
-            // 同一份记录会在 summary 段重复出现，按 id 去重
-            if (!schemasById.has(record.id)) {
-              schemasById.set(record.id, record)
-              this.registerSchema(record.id, record.name, record.encoding, record.data, definitionsBySchemaId, label)
+        for (let record; (record = reader.nextRecord());) {
+          switch (record.type) {
+            case 'Header':
+              if (!this.metaValue.profile) this.metaValue.profile = record.profile
+              if (!this.metaValue.library) this.metaValue.library = record.library
+              break
+            case 'Schema':
+              // 同一份记录会在 summary 段重复出现，按 id 去重
+              if (!schemasById.has(record.id)) {
+                schemasById.set(record.id, record)
+                this.registerSchema(
+                  record.id,
+                  record.name,
+                  record.encoding,
+                  record.data,
+                  definitionsBySchemaId,
+                  label,
+                )
+              }
+              break
+            case 'Channel': {
+              if (channelStorage.has(record.id)) break
+              const schema = record.schemaId !== 0 ? schemasById.get(record.schemaId) : undefined
+              channelStorage.set(
+                record.id,
+                this.registerChannel({
+                  channelId: record.id,
+                  topic: record.topic,
+                  messageEncoding: record.messageEncoding,
+                  hasSchema: record.schemaId !== 0,
+                  schemaName: schema?.name,
+                  schemaEncoding: schema?.encoding,
+                  definitions:
+                    record.schemaId !== 0 ? definitionsBySchemaId.get(record.schemaId) : undefined,
+                  label,
+                }),
+              )
+              break
             }
-            break
-          case 'Channel': {
-            if (channelStorage.has(record.id)) break
-            const schema = record.schemaId !== 0 ? schemasById.get(record.schemaId) : undefined
-            channelStorage.set(
-              record.id,
-              this.registerChannel({
-                channelId: record.id,
-                topic: record.topic,
-                messageEncoding: record.messageEncoding,
-                hasSchema: record.schemaId !== 0,
-                schemaName: schema?.name,
-                schemaEncoding: schema?.encoding,
-                definitions: record.schemaId !== 0 ? definitionsBySchemaId.get(record.schemaId) : undefined,
-                label,
-              }),
-            )
-            break
+            case 'Message': {
+              const storage = channelStorage.get(record.channelId)
+              if (storage && !this.ingestMessage(storage, record.logTime, record.data)) return
+              break
+            }
+            case 'Metadata':
+              this.metadataList.push(this.metadataEntry(record.name, record.metadata, partIndex))
+              break
           }
-          case 'Message': {
-            const storage = channelStorage.get(record.channelId)
-            if (storage && !this.ingestMessage(storage, record.logTime, record.data)) return
-            break
-          }
-          case 'Metadata':
-            this.metadataList.push(this.metadataEntry(record.name, record.metadata, partIndex))
-            break
         }
-      }
       }
     } catch (streamError) {
       failed = true
@@ -318,7 +352,8 @@ export class McapDocument {
     }
     const storage: ChannelStorage = {
       info,
-      reader: info.decodable && input.definitions ? new MessageReader(input.definitions) : undefined,
+      reader:
+        info.decodable && input.definitions ? new MessageReader(input.definitions) : undefined,
       arrivalTimes: [],
       arrivalPayloads: [],
       logTimes: new Float64Array(0),
@@ -349,7 +384,11 @@ export class McapDocument {
     return true
   }
 
-  private metadataEntry(name: string, data: Map<string, string>, partIndex: number | undefined): MetadataEntry {
+  private metadataEntry(
+    name: string,
+    data: Map<string, string>,
+    partIndex: number | undefined,
+  ): MetadataEntry {
     const entry: MetadataEntry = { name, data: Object.fromEntries(data) }
     if (partIndex !== undefined) entry.partIndex = partIndex
     return entry

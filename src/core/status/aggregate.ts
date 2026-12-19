@@ -12,7 +12,7 @@ export function aggregateStatusSources(
   moduleIds: ReadonlySet<string>,
   order: readonly string[] = [],
 ): Record<string, unknown> {
-  const matched = sources.filter(source => source.match(moduleIds))
+  const matched = sources.filter((source) => source.match(moduleIds))
 
   if (matched.length === 1) {
     return Object.fromEntries(
@@ -22,7 +22,7 @@ export function aggregateStatusSources(
 
   return Object.fromEntries(
     orderEntries(
-      matched.flatMap(source =>
+      matched.flatMap((source) =>
         filterDisplayableStatusEntries(Object.entries(source.getStatus())).map(
           ([key, value]): StatusEntry => [`${source.label}.${key}`, value],
         ),

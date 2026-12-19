@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test'
 
 for (const pending of [false, true]) {
-  test(`switches COM17 → TCP → COM17 with the serial open ${pending ? 'pending' : 'completed'}`, async ({ page }) => {
+  test(`switches COM17 → TCP → COM17 with the serial open ${pending ? 'pending' : 'completed'}`, async ({
+    page,
+  }) => {
     await page.addInitScript((holdOpen) => {
       const trace: string[] = []
       let serialOpen = false
@@ -10,7 +12,9 @@ for (const pending of [false, true]) {
       Reflect.set(window, '__sourceTrace', trace)
       Reflect.set(window, '__releaseSerialOpen', () => releaseOpen?.())
       Reflect.set(window, 'ipcRenderer', {
-        on() {}, off() {}, send() {},
+        on() {},
+        off() {},
+        send() {},
         async invoke(channel: string, options: { path?: string }) {
           if (channel === 'open-serial-port') {
             trace.push(`open:${options.path}`)
@@ -20,7 +24,7 @@ for (const pending of [false, true]) {
               await new Promise<void>((resolve) => (releaseOpen = resolve))
             }
             serialOpen = true
-            return {connectionId: 1}
+            return { connectionId: 1 }
           }
           if (channel === 'close-serial-port') {
             trace.push(`close:${options.path}`)
@@ -32,7 +36,7 @@ for (const pending of [false, true]) {
             trace.push('open:TCP')
             if (serialOpen) throw new Error('Serial handle leaked across source switch')
             tcpOpen = true
-            return {connectionId:2}
+            return { connectionId: 2 }
           }
           if (channel === 'close-network-connection') {
             trace.push('close:TCP')
@@ -44,11 +48,12 @@ for (const pending of [false, true]) {
     }, pending)
     await page.goto('/#app/serial')
     await expect(page.locator('.flow-console-virtual')).toBeVisible()
-    const state = () => page.evaluate(async () => {
-      const { useDevice } = await import('/src/hooks/useDevice.ts')
-      const { type, connected, connecting } = useDevice().globalDevice.value
-      return { type, connected, connecting }
-    })
+    const state = () =>
+      page.evaluate(async () => {
+        const { useDevice } = await import('/src/hooks/useDevice.ts')
+        const { type, connected, connecting } = useDevice().globalDevice.value
+        return { type, connected, connecting }
+      })
     await page.evaluate(async () => {
       const { useDevice } = await import('/src/hooks/useDevice.ts')
       const device = useDevice()
@@ -72,7 +77,9 @@ for (const pending of [false, true]) {
       Reflect.set(window, '__switchSource', device.handleInputSubmit())
     })
     if (pending) {
-      expect(await page.evaluate(() => Reflect.get(window, '__sourceTrace'))).toEqual(['open:COM17'])
+      expect(await page.evaluate(() => Reflect.get(window, '__sourceTrace'))).toEqual([
+        'open:COM17',
+      ])
       await page.evaluate(() => Reflect.get(window, '__releaseSerialOpen')())
     }
     await page.evaluate(() => Reflect.get(window, '__switchSource'))
@@ -85,7 +92,11 @@ for (const pending of [false, true]) {
     })
     await expect.poll(state).toMatchObject({ type: 'serial', connected: true })
     expect(await page.evaluate(() => Reflect.get(window, '__sourceTrace'))).toEqual([
-      'open:COM17', 'close:COM17', 'open:TCP', 'close:TCP', 'open:COM17',
+      'open:COM17',
+      'close:COM17',
+      'open:TCP',
+      'close:TCP',
+      'open:COM17',
     ])
     await expect(page.locator('.el-message--success')).toHaveCount(0)
   })
@@ -128,7 +139,7 @@ test('supports a scrollable port list, 12800 baud, control lines and loop sendin
         }
         if (channel === 'open-serial-port') {
           Reflect.get(window, '__serialOptions').push(options)
-          return {connectionId: 42}
+          return { connectionId: 42 }
         }
         if (channel === 'send-data-chunk') Reflect.get(window, '__sent').push(options)
         return undefined
@@ -202,7 +213,13 @@ test('supports a scrollable port list, 12800 baud, control lines and loop sendin
   expect(await page.evaluate(() => Reflect.get(window, '__sent').length)).toBe(stoppedCount)
   expect(
     await page.evaluate(() =>
-      Reflect.get(window, '__sent').every((entry) => entry.connectionId === 42 && entry.transport === 'serial' && entry.format === 'ascii' && entry.data.startsWith('AA')),
+      Reflect.get(window, '__sent').every(
+        (entry) =>
+          entry.connectionId === 42 &&
+          entry.transport === 'serial' &&
+          entry.format === 'ascii' &&
+          entry.data.startsWith('AA'),
+      ),
     ),
   ).toBe(true)
 

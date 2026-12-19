@@ -90,8 +90,15 @@ async function installDesktop(
     const api: Record<string, (...args: unknown[]) => unknown> = {
       getAppVersion: async () => 'test',
       getWindowState: async () => ({ maximized: false, alwaysOnTop: false }),
-      binaryFileInfo:async (path:string)=>({size:new TextEncoder().encode(path.endsWith('.nav')?options.rinexNav:options.rinexObs).length,lastModified:1}),
-      binaryFileRead:async (path:string,offset:number,length:number)=>new TextEncoder().encode(path.endsWith('.nav')?options.rinexNav:options.rinexObs).slice(offset,offset+length).buffer,
+      binaryFileInfo: async (path: string) => ({
+        size: new TextEncoder().encode(path.endsWith('.nav') ? options.rinexNav : options.rinexObs)
+          .length,
+        lastModified: 1,
+      }),
+      binaryFileRead: async (path: string, offset: number, length: number) =>
+        new TextEncoder()
+          .encode(path.endsWith('.nav') ? options.rinexNav : options.rinexObs)
+          .slice(offset, offset + length).buffer,
       appHandoffRegisterArtifact: async (artifact: unknown) => {
         Reflect.set(window, '__registeredArtifact', artifact)
         return artifact
@@ -260,9 +267,7 @@ test('opens a stopped recording in GNSS, returns and opens it again', async ({ p
   expect(errors).toEqual([])
 })
 
-test('projects a JSON recording into Serial instead of the source panels', async ({
-  page,
-}) => {
+test('projects a JSON recording into Serial instead of the source panels', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await installDesktop(page, {
@@ -291,10 +296,7 @@ test('projects a JSON recording into Serial instead of the source panels', async
       ]),
     )
     localStorage.setItem('nav-tools:selected-application', 'capture')
-    localStorage.setItem(
-      'nav-tools:enabled-default-applications',
-      JSON.stringify(['serial']),
-    )
+    localStorage.setItem('nav-tools:enabled-default-applications', JSON.stringify(['serial']))
     localStorage.setItem(
       'nav-tools:data-source-settings',
       JSON.stringify({

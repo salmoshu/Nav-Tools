@@ -239,8 +239,10 @@
               <label v-if="fileIsRtcmSpp" class="input-group compact-input-group">
                 <span class="input-label">{{ t('data.sppCaptureTime') }}</span>
                 <el-input
-v-model="rtcmSppCaptureTime" type="datetime-local"
-                  :title="t('data.sppCaptureTimeHint')" />
+                  v-model="rtcmSppCaptureTime"
+                  type="datetime-local"
+                  :title="t('data.sppCaptureTimeHint')"
+                />
               </label>
               <template v-if="true">
                 <template v-if="!fileIsMcap">
@@ -414,7 +416,12 @@ v-model="rtcmSppCaptureTime" type="datetime-local"
                   popper-class="serial-port-dropdown"
                   @click="searchSerialPorts"
                 >
-                  <el-option v-for="port in serialPorts" :key="port.path" :label="port.label" :value="port.path" />
+                  <el-option
+                    v-for="port in serialPorts"
+                    :key="port.path"
+                    :label="port.label"
+                    :value="port.path"
+                  />
                 </el-select>
               </div>
               <div class="input-group">
@@ -777,8 +784,8 @@ v-model="rtcmSppCaptureTime" type="datetime-local"
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import {useDataInputFocus} from '@/composables/useDataInputFocus'
-import {useToolbarDock} from '@/composables/useToolbarDock'
+import { useDataInputFocus } from '@/composables/useDataInputFocus'
+import { useToolbarDock } from '@/composables/useToolbarDock'
 import { toolBarIcon } from '@/settings/icons'
 import {
   getWindowButtonList,
@@ -1178,7 +1185,10 @@ const emit = defineEmits<{
   positionChange: [position: 'top' | 'right' | 'bottom' | 'left']
 }>()
 
-const {isDragging,toolbarStyle,activeDockZone,getDockZoneStyle,startDrag}=useToolbarDock(position,edge=>emit('positionChange',edge))
+const { isDragging, toolbarStyle, activeDockZone, getDockZoneStyle, startDrag } = useToolbarDock(
+  position,
+  (edge) => emit('positionChange', edge),
+)
 useDataInputFocus(showInputDialog)
 
 const handleAction = (action: string) => {
@@ -1230,7 +1240,7 @@ function handleInputEvent(request?: unknown) {
   inputDialog(request)
 }
 
-function handleLayoutChanged(){
+function handleLayoutChanged() {
   showSaveButton.value = true
 }
 
@@ -1245,13 +1255,13 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  emitter.off('input-event',handleInputEvent)
+  emitter.off('input-event', handleInputEvent)
   window.removeEventListener('resize', updateViewportWidth)
   window.removeEventListener('keyup', handleDeviceEvent)
   window.removeEventListener('keydown', handleInputDialogEscape, { capture: true })
 
   // 移除布局更改监听
-  emitter.off('layout-changed',handleLayoutChanged)
+  emitter.off('layout-changed', handleLayoutChanged)
   emitter.off('highlight-parser-format', flashParserConfig)
   if (parserFlashTimer) clearTimeout(parserFlashTimer)
   if (parserFlashResetTimer) clearTimeout(parserFlashResetTimer)

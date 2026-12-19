@@ -11,7 +11,8 @@ export function detectGnssTextParser(text: string): GnssTextParser | undefined {
 
   const parser = new RtkSolutionParser()
   for (const line of text.split(/\r?\n/)) {
-    if (isMovingBaseHeader(line) || parser.addLine(line) || parser.lastMovingBase) return 'rtklib-pos'
+    if (isMovingBaseHeader(line) || parser.addLine(line) || parser.lastMovingBase)
+      return 'rtklib-pos'
     // A generic CSV header followed by numbers is not a GPS week solution.
     if (/^\s*[\p{L}_"][^,]*,/u.test(line)) return undefined
   }

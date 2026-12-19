@@ -192,7 +192,8 @@ export function useMcapPlayer() {
     errorText.value = ''
     try {
       const doc = await McapDocument.load(
-        parts.map(part=>part.source),()=>generation===loadGeneration,
+        parts.map((part) => part.source),
+        () => generation === loadGeneration,
       )
       if (generation !== loadGeneration) return false
       docRef.value = doc

@@ -21,7 +21,7 @@ export function createStatusSource(options: CreateStatusSourceOptions): StatusSo
     getStatus() {
       const status = options.status()
       if (import.meta.env.DEV && !booleanWarned) {
-        const booleans = Object.keys(status).filter(key => typeof status[key] === 'boolean')
+        const booleans = Object.keys(status).filter((key) => typeof status[key] === 'boolean')
         if (booleans.length > 0) {
           booleanWarned = true
           console.warn(

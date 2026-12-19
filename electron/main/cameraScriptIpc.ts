@@ -6,9 +6,9 @@ export function registerCameraScriptIpc(
   injector: CameraScriptInjector,
   accessStore: CameraMeasurementAccessStore,
 ): void {
-  let owner:WebContents|undefined
+  let owner: WebContents | undefined
   ipcMain.handle('camera-script-run', async (event, request: unknown) => {
-    if(owner)throw new Error('已有脚本正在运行')
+    if (owner) throw new Error('已有脚本正在运行')
     if (!request || typeof request !== 'object') throw new Error('脚本注入配置无效')
     const request_ = request as Record<string, unknown>
     const stored = accessStore.load()
@@ -35,29 +35,34 @@ export function registerCameraScriptIpc(
     const localPaths = request_.localPaths.map((localPath) => localPath.trim())
 
     const access = accessStore.resolve({ host, port, username, password })
-    const sender=event.sender
-    owner=sender
-    const cancel=()=>injector.stop()
-    sender.once('destroyed',cancel)
-    try{
-    // 异步执行：进度与输出经 camera-script-event 推送，本调用在结束时返回
-    await injector.run(
-      {
-        host: access.host,
-        port: access.port,
-        username: access.username,
-        password: access.password,
-        localPaths,
-        timeoutS,
-      },
-      (scriptEvent) => { if(!sender.isDestroyed()) sender.send('camera-script-event', scriptEvent) },
-    )
-    accessStore.save(access)
-    return { ok: true }
-    }finally{sender.removeListener('destroyed',cancel);owner=undefined}
+    const sender = event.sender
+    owner = sender
+    const cancel = () => injector.stop()
+    sender.once('destroyed', cancel)
+    try {
+      // 异步执行：进度与输出经 camera-script-event 推送，本调用在结束时返回
+      await injector.run(
+        {
+          host: access.host,
+          port: access.port,
+          username: access.username,
+          password: access.password,
+          localPaths,
+          timeoutS,
+        },
+        (scriptEvent) => {
+          if (!sender.isDestroyed()) sender.send('camera-script-event', scriptEvent)
+        },
+      )
+      accessStore.save(access)
+      return { ok: true }
+    } finally {
+      sender.removeListener('destroyed', cancel)
+      owner = undefined
+    }
   })
   ipcMain.handle('camera-script-stop', (event) => {
-    if(owner!==event.sender)throw new Error('请在运行脚本的窗口停止')
+    if (owner !== event.sender) throw new Error('请在运行脚本的窗口停止')
     return injector.stop()
   })
 }

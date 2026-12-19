@@ -57,7 +57,7 @@ async function openCameraConnections(
               ) {
                 return new Promise(() => undefined)
               }
-              if(channel==='open-network-connection')return {connectionId:1}
+              if (channel === 'open-network-connection') return { connectionId: 1 }
             }
             if (channel === 'network-connect-cancel') {
               Reflect.get(window, '__networkCalls').push(channel)
@@ -95,7 +95,8 @@ async function openCameraConnections(
               await accessReady
               return { host: '192.168.3.14', port: 22, username: 'root', hasPassword }
             }
-            if (channel === 'camera-calibration-password') throw new Error('Saved secrets must stay in the main process')
+            if (channel === 'camera-calibration-password')
+              throw new Error('Saved secrets must stay in the main process')
             if (channel === 'camera-calibration-snapshot') {
               return observing ? streaming : { observing: false, ssh: null }
             }
@@ -143,7 +144,9 @@ async function openCameraConnections(
   await page.getByRole('tab', { name: '连接管理', exact: true }).click()
 }
 
-test('merges camera TCP cards, reveals only typed passwords and clears them on host changes', async ({ page }) => {
+test('merges camera TCP cards, reveals only typed passwords and clears them on host changes', async ({
+  page,
+}) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await openCameraConnections(page)
@@ -222,8 +225,8 @@ test('indicates a saved credential without returning it when the dialog opens be
   const dialog = page.getByRole('dialog', { name: 'SSH 设备访问', exact: true })
   await expect(dialog).toBeVisible()
   await page.evaluate(() => Reflect.get(window, '__sshAccessResolve')())
-  const password=dialog.getByRole('textbox',{name:'SSH 密码',exact:true})
-  await expect(password).toHaveAttribute('placeholder',/已保存/)
+  const password = dialog.getByRole('textbox', { name: 'SSH 密码', exact: true })
+  await expect(password).toHaveAttribute('placeholder', /已保存/)
   await expect(password).toHaveValue('')
 })
 

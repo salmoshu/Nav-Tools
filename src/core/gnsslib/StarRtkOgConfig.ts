@@ -30,7 +30,12 @@ export function validateStarRtkMovingBase(params: RtkLibExParameters, mbOutput: 
     if (mbOutput) throw new Error('Moving Base 输出需要 pos1-posmode = movingbase')
     return
   }
-  for (const key of ['pos2-baselen', 'pos2-mb-max-length-error', 'pos2-mb-max-phase-residual', 'pos2-mb-min-horizontal']) {
+  for (const key of [
+    'pos2-baselen',
+    'pos2-mb-max-length-error',
+    'pos2-mb-max-phase-residual',
+    'pos2-mb-min-horizontal',
+  ]) {
     if (Number(params[key]) < 0) throw new Error(`${key} 必须大于或等于 0`)
   }
   for (const key of ['pos2-basesig', 'pos2-mb-max-heading-std', 'pos2-mb-max-pitch-std']) {
@@ -635,8 +640,11 @@ export function mergeStarRtkOgConfig(
   if (!source.trim()) {
     for (const option of STAR_RTK_OG_OPTIONS) {
       // Keep ordinary generated profiles readable by pre-2.0.10 engines.
-      if (edits['pos1-posmode'] !== 'movingbase' &&
-          (option.key.startsWith('pos2-mb-') || ['out-nmeahdt', 'out-nmeaths'].includes(option.key))) continue
+      if (
+        edits['pos1-posmode'] !== 'movingbase' &&
+        (option.key.startsWith('pos2-mb-') || ['out-nmeahdt', 'out-nmeaths'].includes(option.key))
+      )
+        continue
       const value = option.defaultValue
       if (value) document.setIn([option.group, option.key], yamlValue(option, value))
     }

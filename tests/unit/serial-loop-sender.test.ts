@@ -47,7 +47,12 @@ describe('SerialLoopSender', () => {
     vi.useFakeTimers()
     const sender = new SerialLoopSender()
     let fail!: (error: Error) => void
-    const send = vi.fn(() => new Promise<void>((_, reject) => { fail = reject }))
+    const send = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          fail = reject
+        }),
+    )
     const report = vi.fn()
     sender.start(100, send, report)
     await vi.advanceTimersByTimeAsync(1000)
@@ -55,14 +60,23 @@ describe('SerialLoopSender', () => {
     fail(new Error('disconnected'))
     await vi.advanceTimersByTimeAsync(500)
     expect(sender.running).toBe(false)
-    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ failed: 1, pending: 0 }), expect.any(Error))
+    expect(report).toHaveBeenLastCalledWith(
+      expect.objectContaining({ failed: 1, pending: 0 }),
+      expect.any(Error),
+    )
   })
 
   it('ignores late errors after a restart', async () => {
     vi.useFakeTimers()
     const sender = new SerialLoopSender()
     let fail!: () => void
-    sender.start(1, () => new Promise<void>((_, reject) => { fail = () => reject(new Error()) }))
+    sender.start(
+      1,
+      () =>
+        new Promise<void>((_, reject) => {
+          fail = () => reject(new Error())
+        }),
+    )
     const next = vi.fn()
     sender.start(1, next)
     fail()

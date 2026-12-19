@@ -45,13 +45,20 @@ const DEFAULT_PREFS: UpdaterPrefs = { autoCheck: true, autoDownload: true }
  * electron-updater 默认只向 console 输出,差量回退/校验失败等关键信息无处可查。
  * 落到 userData/updater.log,超过 1MB 截断重写;日志失败不影响主流程。
  */
-function createUpdaterFileLogger(): { info(m: unknown): void; warn(m: unknown): void; error(m: unknown): void } {
+function createUpdaterFileLogger(): {
+  info(m: unknown): void
+  warn(m: unknown): void
+  error(m: unknown): void
+} {
   const file = join(app.getPath('userData'), 'updater.log')
   const write = (level: string, message: unknown) => {
     try {
       const text = message instanceof Error ? (message.stack ?? message.message) : String(message)
-      appendFileSync(file, `[${new Date().toISOString()}] [${level}] ${text}
-`)
+      appendFileSync(
+        file,
+        `[${new Date().toISOString()}] [${level}] ${text}
+`,
+      )
       if (statSync(file).size > 1024 * 1024) truncateSync(file)
     } catch {
       // 忽略日志写入失败

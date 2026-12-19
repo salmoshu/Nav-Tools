@@ -20,8 +20,18 @@ export const textDataParserOptions: ReadonlyArray<{
   { value: 'json', label: 'JSON', description: t('data.parserJsonDesc'), group: 'structured' },
   { value: 'csv', label: 'CSV', description: t('data.parserCsvDesc'), group: 'structured' },
   { value: 'nmea', label: 'NMEA', description: t('data.parserNmeaDesc'), group: 'protocol' },
-  { value: 'rtklib-pos', label: 'RTKLIB POS', description: t('data.parserRtkLibPosDesc'), group: 'protocol' },
-  { value: 'regex', label: t('app.toolbar.regexPattern'), description: t('data.parserRegexDesc'), group: 'custom' },
+  {
+    value: 'rtklib-pos',
+    label: 'RTKLIB POS',
+    description: t('data.parserRtkLibPosDesc'),
+    group: 'protocol',
+  },
+  {
+    value: 'regex',
+    label: t('app.toolbar.regexPattern'),
+    description: t('data.parserRegexDesc'),
+    group: 'custom',
+  },
 ]
 
 // 注意：须用 type 而非 interface——interface 无隐式索引签名，
@@ -53,11 +63,27 @@ export function dataFormatOptions(source: 'file' | 'serial' | 'network') {
   return [
     item('auto', t('data.formatAuto')),
     item('raw', t('data.formatRaw')),
-    { value: 'protocol', label: t('data.parserGroupProtocol'), children: [
-      item('rtcm3'), item('nmea-rtcm3'), ...(source === 'file' ? [item('rinex')] : []), item('nmea'), item('rtklib-pos'),
-    ] },
-    { value: 'structured', label: t('data.parserGroupStructured'), children: [item('json'), item('csv')] },
-    { value: 'custom', label: t('data.parserGroupCustom'), children: [item('regex', t('app.toolbar.regexPattern'))] },
+    {
+      value: 'protocol',
+      label: t('data.parserGroupProtocol'),
+      children: [
+        item('rtcm3'),
+        item('nmea-rtcm3'),
+        ...(source === 'file' ? [item('rinex')] : []),
+        item('nmea'),
+        item('rtklib-pos'),
+      ],
+    },
+    {
+      value: 'structured',
+      label: t('data.parserGroupStructured'),
+      children: [item('json'), item('csv')],
+    },
+    {
+      value: 'custom',
+      label: t('data.parserGroupCustom'),
+      children: [item('regex', t('app.toolbar.regexPattern'))],
+    },
     ...(source === 'file' ? [item('mcap')] : []),
   ]
 }

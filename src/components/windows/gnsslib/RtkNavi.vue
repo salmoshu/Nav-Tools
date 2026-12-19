@@ -219,9 +219,17 @@
               <el-select v-model="stream.type" :disabled="store.running.value || !stream.enabled">
                 <el-option :label="t('gnssLib.rtknavi.typeSerial')" value="serial" />
                 <el-option :label="t('gnssLib.rtknavi.typeFile')" value="file" />
-                <el-option v-if="!store.isStarRtk.value" :label="t('gnssLib.rtknavi.typeTcpServer')" value="tcpsvr" />
+                <el-option
+                  v-if="!store.isStarRtk.value"
+                  :label="t('gnssLib.rtknavi.typeTcpServer')"
+                  value="tcpsvr"
+                />
                 <el-option :label="t('gnssLib.rtknavi.typeTcpClient')" value="tcpcli" />
-                <el-option v-if="!store.isStarRtk.value" :label="t('gnssLib.rtknavi.typeNtripClient')" value="ntripcli" />
+                <el-option
+                  v-if="!store.isStarRtk.value"
+                  :label="t('gnssLib.rtknavi.typeNtripClient')"
+                  value="ntripcli"
+                />
               </el-select>
             </label>
             <label>
@@ -293,7 +301,8 @@
               class="solver-config-reset"
               :disabled="store.running.value || store.configStatus.value === 'loading'"
               @click="store.resetOptions()"
-            >{{ t('gnssLib.configWorkspace.resetDefaults') }}</el-button>
+              >{{ t('gnssLib.configWorkspace.resetDefaults') }}</el-button
+            >
           </header>
           <div v-if="store.isStarRtk.value" class="file-row solver-config-output">
             <label :for="`${viewId}-star-output`">{{ t('gnssRaw.rtkpost.outputFormat') }}</label>
@@ -310,7 +319,10 @@
               <el-option value="csv" label="Moving Base (27 · .csv)" />
             </el-select>
           </div>
-          <label v-if="store.isStarRtk.value && !store.isStarRtkSingle.value" class="file-row solver-config-output">
+          <label
+            v-if="store.isStarRtk.value && !store.isStarRtkSingle.value"
+            class="file-row solver-config-output"
+          >
             <span>{{ t('gnssLib.starRtk.maxBaseAge') }}</span>
             <el-input-number
               :model-value="store.settings.starRtk.maxBaseAgeS"
@@ -322,7 +334,10 @@
             />
           </label>
           <div
-            v-if="store.isStarRtk.value && store.activeInputs.value.some((input) => input.type === 'file')"
+            v-if="
+              store.isStarRtk.value &&
+              store.activeInputs.value.some((input) => input.type === 'file')
+            "
             class="stream-grid solver-config-output"
           >
             <label>
@@ -353,7 +368,11 @@
             scope="realtime"
             :disabled="store.running.value"
             :save-config="store.saveStarRtkConfig"
-            @output-format="store.updateStarRtkSolutionFormat(starRtkFileFormat($event, store.settings.starRtk.nativeParameters['out-fieldsep']))"
+            @output-format="
+              store.updateStarRtkSolutionFormat(
+                starRtkFileFormat($event, store.settings.starRtk.nativeParameters['out-fieldsep']),
+              )
+            "
             @runtime-options="store.applyStarRtkRuntimeOptions"
           />
           <template v-else>

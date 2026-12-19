@@ -30,9 +30,9 @@ export interface SshConnectionProfile {
 
 export interface SshConnectionSecrets {
   useStored?: boolean
-  forgetStored?:boolean
+  forgetStored?: boolean
   /** Only used for this proxy connection. Never persisted. */
-  jumpSecret?:string
+  jumpSecret?: string
   password?: string
   passphrase?: string
 }

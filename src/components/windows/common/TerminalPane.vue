@@ -205,11 +205,7 @@
             <el-icon class="launch-card__arrow"><Right /></el-icon>
           </button>
         </div>
-        <el-checkbox
-          v-if="hasPowerShell"
-          v-model="loadPowerShellProfile"
-          :disabled="connecting"
-        >
+        <el-checkbox v-if="hasPowerShell" v-model="loadPowerShellProfile" :disabled="connecting">
           {{ t('common.terminal.loadPowerShellProfile') }}
         </el-checkbox>
         <el-alert
@@ -311,7 +307,13 @@
           <Loading v-else />
         </el-icon>
         <span class="session-startup__copy">
-          {{ t(showStartupDelay ? 'common.terminal.powershellStartupDelayed' : 'common.terminal.powershellStarting') }}
+          {{
+            t(
+              showStartupDelay
+                ? 'common.terminal.powershellStartupDelayed'
+                : 'common.terminal.powershellStarting',
+            )
+          }}
           <small v-if="launchError">{{ launchError }}</small>
         </span>
         <el-button
@@ -458,7 +460,7 @@
 </template>
 
 <script setup lang="ts">
-import {ElMessage} from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
   ArrowDownBold,
@@ -577,7 +579,8 @@ const powerShellStarting = computed(
 )
 const startupDelayAcknowledgedId = ref<string>()
 const showStartupDelay = computed(
-  () => props.sessionInfo?.startupDelayed && startupDelayAcknowledgedId.value !== props.pane.sessionId,
+  () =>
+    props.sessionInfo?.startupDelayed && startupDelayAcknowledgedId.value !== props.pane.sessionId,
 )
 const connectionProfiles = computed(() => {
   const restoredProfile =
@@ -619,7 +622,8 @@ const alternateScreenActive = ref(false)
 const guiCwd = shallowRef('')
 // 保留启动脚本的原始输出,包括可能需要应答的提示,直到 Shell 真正进入交互。
 const isGui = computed(
-  () => props.pane.presentation === 'gui' && !alternateScreenActive.value && !powerShellStarting.value,
+  () =>
+    props.pane.presentation === 'gui' && !alternateScreenActive.value && !powerShellStarting.value,
 )
 /**
  * SSH 远端 shell(v1.4.4 起不注入标记)与 cmd 不产生 OSC 133 事件,
@@ -870,7 +874,9 @@ function buildLocalLaunch(kind: LocalShellKind, label: string): TerminalLaunchSp
   return {
     kind: 'local',
     localShell: kind,
-    ...(kind === 'powershell' && loadPowerShellProfile.value ? { loadPowerShellProfile: true } : {}),
+    ...(kind === 'powershell' && loadPowerShellProfile.value
+      ? { loadPowerShellProfile: true }
+      : {}),
     cwd: cwd.value || undefined,
     label,
   }
@@ -926,12 +932,12 @@ async function launchSsh(
   )
   if (!connected) return
   try {
-    if (remember&&!secrets.useStored&&(secrets.password||secrets.passphrase)) {
+    if (remember && !secrets.useStored && (secrets.password || secrets.passphrase)) {
       await window.ipcRenderer.invoke('terminal-credential-save', {
         profile,
-        secrets:{password:secrets.password,passphrase:secrets.passphrase},
+        secrets: { password: secrets.password, passphrase: secrets.passphrase },
       })
-    } else if(!remember&&secrets.forgetStored){
+    } else if (!remember && secrets.forgetStored) {
       await window.ipcRenderer.invoke('terminal-credential-remove', profile.id)
     }
   } catch {
@@ -1050,14 +1056,16 @@ async function silentSshReconnect(
     .invoke('terminal-credential-status', plainProfile)
     .catch(() => undefined)
   if (profile.authMethod === 'password' && !flags?.hasPassword) return false
-  const useStored=profile.authMethod==='password'||profile.authMethod==='private-key'&&flags?.hasPassphrase
+  const useStored =
+    profile.authMethod === 'password' ||
+    (profile.authMethod === 'private-key' && flags?.hasPassphrase)
   if (props.pane.sessionId) {
     await window.ipcRenderer
       .invoke('terminal-session-close', props.pane.sessionId)
       .catch(() => undefined)
   }
   await createSession(
-    { kind: 'ssh', sshProfile: plainProfile, sshSecrets: useStored?{useStored:true}:{} },
+    { kind: 'ssh', sshProfile: plainProfile, sshSecrets: useStored ? { useStored: true } : {} },
     `${profile.username}@${profile.host}:${profile.port}`,
     launch,
   )

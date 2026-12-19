@@ -18,7 +18,16 @@ export const GNSS_SYS = Object.freeze({
   IRN: 7,
 } as const)
 
-export const GNSS_SYS_NAME: readonly string[] = ['—', 'GPS', 'GLO', 'GAL', 'BDS', 'QZS', 'SBS', 'IRN']
+export const GNSS_SYS_NAME: readonly string[] = [
+  '—',
+  'GPS',
+  'GLO',
+  'GAL',
+  'BDS',
+  'QZS',
+  'SBS',
+  'IRN',
+]
 
 export const GNSS_SYS_COLOR: readonly string[] = [
   '#9ca3af',

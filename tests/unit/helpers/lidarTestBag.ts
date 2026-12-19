@@ -361,7 +361,12 @@ export function makeLaserScan(
   }
 }
 
-export function makePath(frameId: string, sec: number, nanosec: number, points: [number, number][]) {
+export function makePath(
+  frameId: string,
+  sec: number,
+  nanosec: number,
+  points: [number, number][],
+) {
   return {
     stamp: header(frameId, sec, nanosec),
     poses: points.map(([x, y]) => ({
@@ -386,7 +391,12 @@ export function makeTf(laserOffsetX: number, sec: number, nanosec: number) {
   }
 }
 
-export function makePolygon(frameId: string, sec: number, nanosec: number, points: [number, number][]) {
+export function makePolygon(
+  frameId: string,
+  sec: number,
+  nanosec: number,
+  points: [number, number][],
+) {
   return {
     stamp: header(frameId, sec, nanosec),
     polygon: { points: points.map(([x, y]) => ({ x, y, z: 0 })) },

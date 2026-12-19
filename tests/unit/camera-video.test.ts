@@ -66,9 +66,12 @@ describe('camera panels', () => {
   it('distinguishes an active RTSP connection attempt from a playing session', () => {
     const service = new CameraStreamService('/nonexistent/nav-tools-ffmpeg')
     service.start(1, 'rtsp://127.0.0.1:8554/rgbstream', {
-      openPort: () => Object.assign(new EventEmitter(), {
-        start() {}, close() {}, postMessage() {},
-      }) as unknown as MessagePortMain,
+      openPort: () =>
+        Object.assign(new EventEmitter(), {
+          start() {},
+          close() {},
+          postMessage() {},
+        }) as unknown as MessagePortMain,
       isDestroyed: () => false,
       send: () => undefined,
     })

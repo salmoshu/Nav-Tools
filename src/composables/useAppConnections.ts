@@ -47,7 +47,7 @@ const cameraStreamError = ref('')
 const retryingConnections = ref<string[]>([])
 const cameraVideoStorage = new CameraVideoStorage(new JsonStorage(localStorage))
 interface MeasurementSnapshot {
-  hasPassword?:boolean
+  hasPassword?: boolean
   ssh?: { state: string; host: string; port: number; detail?: string } | null
 }
 const calibrationSsh = ref<MeasurementSnapshot['ssh']>(null)
@@ -58,14 +58,18 @@ const cameraAccess = ref({
   password: '',
   hasPassword: false,
 })
-let savedEndpoint=''
-function endpointKey(value:typeof cameraAccess.value){
-  return JSON.stringify([value.host.trim(),value.port,value.username.trim()])
+let savedEndpoint = ''
+function endpointKey(value: typeof cameraAccess.value) {
+  return JSON.stringify([value.host.trim(), value.port, value.username.trim()])
 }
-watch(()=>endpointKey(cameraAccess.value),(key)=>{
-  cameraAccess.value.password=''
-  cameraAccess.value.hasPassword=key===savedEndpoint
-},{flush:'sync'})
+watch(
+  () => endpointKey(cameraAccess.value),
+  (key) => {
+    cameraAccess.value.password = ''
+    cameraAccess.value.hasPassword = key === savedEndpoint
+  },
+  { flush: 'sync' },
+)
 let cameraAccessLoaded = false
 let cameraAccessLoading: Promise<void> | undefined
 const cameraSshConfigVisible = ref(false)
@@ -79,9 +83,12 @@ function applyMeasurementSnapshot(snapshot: MeasurementSnapshot | null): void {
   const current = calibrationSsh.value
   const next = snapshot?.ssh ?? null
   if (
-    current?.state !== next?.state || current?.host !== next?.host ||
-    current?.port !== next?.port || current?.detail !== next?.detail
-  ) calibrationSsh.value = next
+    current?.state !== next?.state ||
+    current?.host !== next?.host ||
+    current?.port !== next?.port ||
+    current?.detail !== next?.detail
+  )
+    calibrationSsh.value = next
   if (snapshot?.ssh?.state === 'error') {
     cameraSshError.value = snapshot.ssh.detail || t('app.toolbar.appConnSshFailed')
   } else if (snapshot?.ssh?.state === 'streaming') {
@@ -155,8 +162,8 @@ async function loadCameraAccess(): Promise<void> {
         password: '',
         hasPassword: access?.hasPassword ?? false,
       }
-      savedEndpoint=access?.hasPassword ? endpointKey(cameraAccess.value) : ''
-      cameraAccess.value.hasPassword=Boolean(savedEndpoint)
+      savedEndpoint = access?.hasPassword ? endpointKey(cameraAccess.value) : ''
+      cameraAccess.value.hasPassword = Boolean(savedEndpoint)
       cameraAccessLoaded = true
     })().finally(() => {
       cameraAccessLoading = undefined
@@ -209,8 +216,13 @@ async function startCalibrationObservation(fallbackHost: string): Promise<boolea
       throw new Error(snapshot?.ssh?.detail || t('app.toolbar.appConnSshFailed'))
     }
     applyMeasurementSnapshot(snapshot)
-    const connected={ ...access, host, password:'', hasPassword:snapshot.hasPassword ?? access.hasPassword }
-    savedEndpoint=connected.hasPassword ? endpointKey(connected) : ''
+    const connected = {
+      ...access,
+      host,
+      password: '',
+      hasPassword: snapshot.hasPassword ?? access.hasPassword,
+    }
+    savedEndpoint = connected.hasPassword ? endpointKey(connected) : ''
     cameraAccess.value = connected
     return true
   } catch (error) {

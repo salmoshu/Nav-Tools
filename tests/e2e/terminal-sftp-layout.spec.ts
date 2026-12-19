@@ -55,7 +55,8 @@ test('places SFTP beside the complete tab and terminal region', async ({ page })
             }
             if (channel === 'terminal-session-list') return [session]
             if (channel === 'terminal-session-attach') return { ...session, scrollback: '' }
-            if (channel === 'terminal-ssh-config-list' || channel === 'terminal-sftp-list') return []
+            if (channel === 'terminal-ssh-config-list' || channel === 'terminal-sftp-list')
+              return []
             return undefined
           },
           on: () => undefined,
@@ -80,12 +81,12 @@ test('places SFTP beside the complete tab and terminal region', async ({ page })
     const contentRect = content?.getBoundingClientRect()
     return {
       sftpBesideMain:
-        document.querySelector('.sftp-panel')?.parentElement?.classList.contains(
-          'terminal-workbench',
-        ) &&
-        document.querySelector('.terminal-workbench__main')?.parentElement?.classList.contains(
-          'terminal-workbench',
-        ),
+        document
+          .querySelector('.sftp-panel')
+          ?.parentElement?.classList.contains('terminal-workbench') &&
+        document
+          .querySelector('.terminal-workbench__main')
+          ?.parentElement?.classList.contains('terminal-workbench'),
       sftpOutsideTabContent: !content?.contains(document.querySelector('.sftp-panel')),
       sftpTop: sftp?.top,
       sftpBottom: sftp?.bottom,

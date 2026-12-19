@@ -126,7 +126,9 @@ export class NumericEpochStore {
   private _generation = 0
 
   /** Detect clear and refill even when both occur in one reactive batch. */
-  public get generation(): number { return this._generation }
+  public get generation(): number {
+    return this._generation
+  }
   private minimumInterval = Infinity
 
   public constructor(fields: readonly string[], options: NumericEpochStoreOptions = {}) {

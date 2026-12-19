@@ -6,11 +6,20 @@
         class="json-caret"
         :class="{ open: expanded }"
         @click.stop="expanded = !expanded"
-      >▶</span>
+        >▶</span
+      >
       <span v-else class="json-caret-placeholder"></span>
-      <span v-if="label !== undefined" class="json-key">{{ label }}<i class="json-colon">:</i></span>
+      <span v-if="label !== undefined" class="json-key"
+        >{{ label }}<i class="json-colon">:</i></span
+      >
       <span class="json-value" :class="valueClass">{{ preview }}</span>
-      <span v-if="isExpandable" class="json-copy" :title="t('lidar.inspector.copy')" @click.stop="copy">⧉</span>
+      <span
+        v-if="isExpandable"
+        class="json-copy"
+        :title="t('lidar.inspector.copy')"
+        @click.stop="copy"
+        >⧉</span
+      >
     </div>
     <template v-if="isExpandable && expanded">
       <JsonTreeNode
@@ -20,7 +29,11 @@
         :value="child.value"
         :depth="depth + 1"
       />
-      <div v-if="childEntries.length > MAX_CHILDREN" class="json-more" :style="{ paddingLeft: (depth + 1) * 14 + 'px' }">
+      <div
+        v-if="childEntries.length > MAX_CHILDREN"
+        class="json-more"
+        :style="{ paddingLeft: (depth + 1) * 14 + 'px' }"
+      >
         … +{{ childEntries.length - MAX_CHILDREN }}
       </div>
     </template>
@@ -78,7 +91,10 @@ const childEntries = computed<{ key: string; value: unknown }[]>(() => {
     return value.map((entry, index) => ({ key: String(index), value: entry }))
   }
   if (typeof value === 'object' && value !== null) {
-    return Object.entries(value as Record<string, unknown>).map(([key, entry]) => ({ key, value: entry }))
+    return Object.entries(value as Record<string, unknown>).map(([key, entry]) => ({
+      key,
+      value: entry,
+    }))
   }
   return []
 })
@@ -171,12 +187,24 @@ export default { name: 'JsonTreeNode' }
   margin-left: 1px;
 }
 
-.v-string { color: #7dd87d; }
-.v-number { color: #5ab8f5; }
-.v-bool { color: #f59e0b; }
-.v-array { color: var(--app-text-secondary); }
-.v-object { color: var(--app-text-secondary); }
-.v-null { color: var(--app-text-secondary); }
+.v-string {
+  color: #7dd87d;
+}
+.v-number {
+  color: #5ab8f5;
+}
+.v-bool {
+  color: #f59e0b;
+}
+.v-array {
+  color: var(--app-text-secondary);
+}
+.v-object {
+  color: var(--app-text-secondary);
+}
+.v-null {
+  color: var(--app-text-secondary);
+}
 
 .json-copy {
   cursor: pointer;

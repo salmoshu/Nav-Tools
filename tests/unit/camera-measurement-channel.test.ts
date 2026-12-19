@@ -9,7 +9,8 @@ import {
 } from '@/core/camera/CameraParamReadback'
 
 // 2026-09-10 在 192.168.3.14 上 strace 实采的真实报文
-const REAL_FRAME = '$ESTAR,INSSEG,240618.055416.674,245625,245625,1,0,390,1038,0,1425,603,1.215,16.901*49'
+const REAL_FRAME =
+  '$ESTAR,INSSEG,240618.055416.674,245625,245625,1,0,390,1038,0,1425,603,1.215,16.901*49'
 
 function straceLine(payload: string): string {
   return `[pid  761] write(13</dev/ttyS6>, "${payload}", 84) = 84`
@@ -31,7 +32,8 @@ describe('StraceFrameExtractor', () => {
 
   it('单次 write 多帧全部还原', () => {
     const extractor = new StraceFrameExtractor()
-    const second = '$ESTAR,INSSEG,240618.055416.695,245626,245626,1,0,390,1037,0,1422,602,1.217,16.784*4e'
+    const second =
+      '$ESTAR,INSSEG,240618.055416.695,245626,245626,1,0,390,1037,0,1422,602,1.217,16.784*4e'
     const text = extractor.push(straceLine(`${REAL_FRAME}\\r\\n${second}\\r\\n`) + '\n')
     expect(text.split('\r\n').filter(Boolean)).toEqual([REAL_FRAME, second])
   })

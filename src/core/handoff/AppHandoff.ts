@@ -103,7 +103,7 @@ export const APP_HANDOFF_TARGETS: readonly AppHandoffTargetRegistration[] = [
     applicationId: 'gnss',
     artifactKinds: [...SOLUTION_KINDS, ...RECORDING_KINDS],
     roles: ['solution', 'recording', 'source'],
-    formats: [...GNSS_SOLUTION_HANDOFF_FORMATS,'nmea-rtcm3'],
+    formats: [...GNSS_SOLUTION_HANDOFF_FORMATS, 'nmea-rtcm3'],
     loader: 'gnss-solution',
     requiredRoles: undefined,
   },
@@ -118,14 +118,14 @@ export const APP_HANDOFF_TARGETS: readonly AppHandoffTargetRegistration[] = [
     applicationId: 'serial',
     artifactKinds: RECORDING_KINDS,
     roles: ['recording', 'source'],
-    formats: [...TEXT_FORMATS,'nmea-rtcm3'],
+    formats: [...TEXT_FORMATS, 'nmea-rtcm3'],
     loader: 'text-replay',
   },
   {
     applicationId: 'gnssraw',
-    artifactKinds: ['source-file', 'rinex-input','recording'],
-    roles: ['source', 'rover-observation', 'base-observation', 'navigation','recording'],
-    formats: ['rtcm3', 'rinex','nmea-rtcm3'],
+    artifactKinds: ['source-file', 'rinex-input', 'recording'],
+    roles: ['source', 'rover-observation', 'base-observation', 'navigation', 'recording'],
+    formats: ['rtcm3', 'rinex', 'nmea-rtcm3'],
     loader: 'gnssraw-source',
   },
   {
@@ -142,8 +142,17 @@ export function resolveAppHandoffTargets(
 ): AppHandoffTargetRegistration[] {
   return APP_HANDOFF_TARGETS.filter((target) => {
     if (!target.artifactKinds.includes(artifact.kind) || artifact.files.length === 0) return false
-    if(artifact.files.some(f=>f.format==='nmea-rtcm3') && (artifact.files.length!==1 || !RECORDING_KINDS.some(k=>k===artifact.kind)))return false
-    if(target.applicationId==='gnssraw' && artifact.kind==='recording' && (artifact.files.length!==1 || artifact.files[0].format==='rinex'))return false
+    if (
+      artifact.files.some((f) => f.format === 'nmea-rtcm3') &&
+      (artifact.files.length !== 1 || !RECORDING_KINDS.some((k) => k === artifact.kind))
+    )
+      return false
+    if (
+      target.applicationId === 'gnssraw' &&
+      artifact.kind === 'recording' &&
+      (artifact.files.length !== 1 || artifact.files[0].format === 'rinex')
+    )
+      return false
     // Single-file replay must not silently discard the other members of a file group.
     if (
       artifact.files.length !== 1 &&

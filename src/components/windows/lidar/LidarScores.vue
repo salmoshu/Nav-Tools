@@ -1,7 +1,11 @@
 <template>
   <div class="lidar-scores">
     <template v-if="scores">
-      <div v-if="!player.document.value?.topicInfo('/planner_state')" class="scores-summary" data-testid="scores-historical">
+      <div
+        v-if="!player.document.value?.topicInfo('/planner_state')"
+        class="scores-summary"
+        data-testid="scores-historical"
+      >
         {{ t('lidar.scene.historicalScores') }} · {{ scoreAgeMs }} ms
       </div>
       <div class="scores-summary">
@@ -9,18 +13,40 @@
           {{ scores.success ? t('lidar.scores.success') : t('lidar.scores.blocked') }}
         </span>
         <span class="chip">#{{ scores.frame }} / seq {{ scores.plan_seq }}</span>
-        <span class="chip">{{ t('lidar.scores.best') }}: {{ scores.best >= 0 ? '#' + scores.best : t('lidar.scores.none') }}</span>
-        <span class="chip" :class="{ warn: scores.plan_ms > 8 }">plan {{ scores.plan_ms.toFixed(2) }} ms</span>
-        <span v-if="scores.early_terminated" class="chip" :class="{ warn: scores.early_terminated }">{{ t('lidar.scores.earlyTerminated') }}</span>
-        <span class="chip">{{ t('lidar.scores.samples') }} {{ scores.evaluated }}/{{ scores.samples }}</span>
+        <span class="chip"
+          >{{ t('lidar.scores.best') }}:
+          {{ scores.best >= 0 ? '#' + scores.best : t('lidar.scores.none') }}</span
+        >
+        <span class="chip" :class="{ warn: scores.plan_ms > 8 }"
+          >plan {{ scores.plan_ms.toFixed(2) }} ms</span
+        >
+        <span
+          v-if="scores.early_terminated"
+          class="chip"
+          :class="{ warn: scores.early_terminated }"
+          >{{ t('lidar.scores.earlyTerminated') }}</span
+        >
+        <span class="chip"
+          >{{ t('lidar.scores.samples') }} {{ scores.evaluated }}/{{ scores.samples }}</span
+        >
         <span v-if="scores.cache_hits" class="chip">cache {{ scores.cache_hits }}</span>
-        <span class="chip cmd">cmd v={{ scores.cmd.v.toFixed(2) }} w={{ scores.cmd.w.toFixed(2) }}</span>
+        <span class="chip cmd"
+          >cmd v={{ scores.cmd.v.toFixed(2) }} w={{ scores.cmd.w.toFixed(2) }}</span
+        >
         <span class="chip window">window [{{ scores.window.join(', ') }}]</span>
         <!-- local_map 状态（旧录像无 local_map 组 → 整条不显示；组名/子键名见 DwaScores.LOCAL_MAP_SCORE_KEYS） -->
-        <span v-if="scores.local_map?.blk" class="chip blocked">{{ t('lidar.scores.localMapBlk') }}</span>
-        <span v-if="scores.local_map?.nav_hold" class="chip warn">{{ t('lidar.scores.localMapNavHold') }}</span>
-        <span v-if="scores.local_map?.memory_paused" class="chip warn">{{ t('lidar.scores.localMapMemoryPaused') }}</span>
-        <span v-if="scores.local_map?.nav_reason" class="chip">{{ scores.local_map.nav_reason }}</span>
+        <span v-if="scores.local_map?.blk" class="chip blocked">{{
+          t('lidar.scores.localMapBlk')
+        }}</span>
+        <span v-if="scores.local_map?.nav_hold" class="chip warn">{{
+          t('lidar.scores.localMapNavHold')
+        }}</span>
+        <span v-if="scores.local_map?.memory_paused" class="chip warn">{{
+          t('lidar.scores.localMapMemoryPaused')
+        }}</span>
+        <span v-if="scores.local_map?.nav_reason" class="chip">{{
+          scores.local_map.nav_reason
+        }}</span>
       </div>
       <el-table
         :data="tableRows"
@@ -56,9 +82,15 @@
         </el-table-column>
         <el-table-column :label="t('lidar.scores.colReason')" min-width="110">
           <template #default="{ row }">
-            <el-tag v-if="row.collision" type="danger" size="small">{{ t('lidar.scores.collision') }}</el-tag>
-            <el-tag v-else-if="row.cached" type="info" size="small">{{ t('lidar.scores.cached') }}</el-tag>
-            <el-tag v-else-if="row.isBest" type="success" size="small">{{ t('lidar.scores.chosen') }}</el-tag>
+            <el-tag v-if="row.collision" type="danger" size="small">{{
+              t('lidar.scores.collision')
+            }}</el-tag>
+            <el-tag v-else-if="row.cached" type="info" size="small">{{
+              t('lidar.scores.cached')
+            }}</el-tag>
+            <el-tag v-else-if="row.isBest" type="success" size="small">{{
+              t('lidar.scores.chosen')
+            }}</el-tag>
           </template>
         </el-table-column>
       </el-table>

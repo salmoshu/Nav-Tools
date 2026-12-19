@@ -77,9 +77,12 @@ function createSolver() {
     (_event, payload: { runId: string; records?: string[]; continuationTime?: string }) => {
       if (payload?.runId !== session.runId.value || session.mode.value !== 'realtime') return
       if (liveBacklog) {
-        payload.records?.forEach((record, index) => liveBacklog?.push({
-          record, continuationTime: index === 0 ? payload.continuationTime : undefined,
-        }))
+        payload.records?.forEach((record, index) =>
+          liveBacklog?.push({
+            record,
+            continuationTime: index === 0 ? payload.continuationTime : undefined,
+          }),
+        )
         return
       }
       if (state.value !== 'running' && state.value !== 'stopping') return
@@ -120,7 +123,9 @@ function createSolver() {
         const buffered = tail + text
         let end = 0
         if (liveFormat === 'nmea') {
-          for (const match of buffered.matchAll(/^\$[A-Z0-9]{2}(?:GGA|HDT|THS),[^\r\n]*(?:\r\n|\n|\r)/gm)) {
+          for (const match of buffered.matchAll(
+            /^\$[A-Z0-9]{2}(?:GGA|HDT|THS),[^\r\n]*(?:\r\n|\n|\r)/gm,
+          )) {
             end = match.index + match[0].length
           }
         } else {
@@ -261,11 +266,7 @@ function createSolver() {
       return
     const runId = crypto.randomUUID()
     const runMode = mode.value
-    session.begin(
-      runId,
-      runMode,
-      runMode === 'post' ? postParserOptions() : { timeSystem: 'gpst' },
-    )
+    session.begin(runId, runMode, runMode === 'post' ? postParserOptions() : { timeSystem: 'gpst' })
     errorText.value = ''
     outputPath.value = ''
     elapsedSeconds.value = 0

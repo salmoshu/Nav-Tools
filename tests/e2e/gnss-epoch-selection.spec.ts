@@ -160,7 +160,14 @@ for (const source of ['serial', 'network'] as const) {
       localStorage.setItem('nav-tools:locale', 'en-US')
       const listeners = new Map<string, Set<(...args: unknown[]) => void>>()
       Reflect.set(window, '__emitReceiver', (channel: string, payload: unknown) => {
-        for (const listener of listeners.get(channel) ?? []) listener({},channel.endsWith('disconnected')?{...(payload as object),connectionId:1}:payload,1)
+        for (const listener of listeners.get(channel) ?? [])
+          listener(
+            {},
+            channel.endsWith('disconnected')
+              ? { ...(payload as object), connectionId: 1 }
+              : payload,
+            1,
+          )
       })
       Reflect.set(window, 'ipcRenderer', {
         on(channel: string, listener: (...args: unknown[]) => void) {
@@ -171,8 +178,12 @@ for (const source of ['serial', 'network'] as const) {
         off(channel: string, listener: (...args: unknown[]) => void) {
           listeners.get(channel)?.delete(listener)
         },
-        invoke: async (channel: string) => channel==='search-serial-ports'?[]:
-          channel==='open-serial-port'||channel==='open-network-connection'?{connectionId:1}:undefined,
+        invoke: async (channel: string) =>
+          channel === 'search-serial-ports'
+            ? []
+            : channel === 'open-serial-port' || channel === 'open-network-connection'
+              ? { connectionId: 1 }
+              : undefined,
         send: () => undefined,
       })
     })

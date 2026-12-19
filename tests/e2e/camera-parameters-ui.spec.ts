@@ -299,7 +299,9 @@ test('keeps the calibration history table at its latest row while running', asyn
     el.scrollTop = 0
   })
   await page.evaluate(async (state) => {
-    window.dispatchEvent(new CustomEvent('camera-calibration-state', { detail: { ...state, validFrames: 500 } }))
+    window.dispatchEvent(
+      new CustomEvent('camera-calibration-state', { detail: { ...state, validFrames: 500 } }),
+    )
     await new Promise(requestAnimationFrame)
   }, snapshot)
   expect(await scroller.evaluate((el) => el.scrollTop)).toBe(0)
@@ -322,13 +324,17 @@ test('keeps the calibration history table at its latest row while running', asyn
   await expect(rows.last()).toContainText('+0.012 m')
   const accepted = rows.last().locator('.el-table-fixed-column--right')
   await accepted.hover()
-  await expect.poll(() => accepted.evaluate((cell) => {
-    const context = document.createElement('canvas').getContext('2d')!
-    context.clearRect(0, 0, 1, 1)
-    context.fillStyle = getComputedStyle(cell).backgroundColor
-    context.fillRect(0, 0, 1, 1)
-    return context.getImageData(0, 0, 1, 1).data[3]
-  })).toBe(255)
+  await expect
+    .poll(() =>
+      accepted.evaluate((cell) => {
+        const context = document.createElement('canvas').getContext('2d')!
+        context.clearRect(0, 0, 1, 1)
+        context.fillStyle = getComputedStyle(cell).backgroundColor
+        context.fillRect(0, 0, 1, 1)
+        return context.getImageData(0, 0, 1, 1).data[3]
+      }),
+    )
+    .toBe(255)
 })
 
 test('keeps the default English interface usable in a narrow panel', async ({ page }) => {
@@ -498,7 +504,9 @@ test('acquires and releases its own observation lease when another observer is a
   await expect.poll(() => page.evaluate(() => Reflect.get(window, '__closeCalls').length)).toBe(2)
 })
 
-test('shows actionable calibration failures in a compact bottom-right notification', async ({ page }) => {
+test('shows actionable calibration failures in a compact bottom-right notification', async ({
+  page,
+}) => {
   await page.addInitScript(
     (snapshot) => {
       localStorage.setItem('nav-tools:locale', 'zh-CN')
@@ -544,7 +552,9 @@ test('shows actionable calibration failures in a compact bottom-right notificati
               Reflect.set(window, '__retried', true)
               return { issue: 'target-count', inRange: 1, expected: 2 }
             }
-            throw new Error("Error invoking remote method 'camera-calibration-start': Error: 模拟标定启动失败")
+            throw new Error(
+              "Error invoking remote method 'camera-calibration-start': Error: 模拟标定启动失败",
+            )
           },
         },
       })
@@ -586,7 +596,9 @@ test('shows actionable calibration failures in a compact bottom-right notificati
     ElMessage({ message: 'Read failed: ' + 'x'.repeat(2000) + '.log', type: 'error', duration: 0 })
   })
   await expect(toast).toContainText('…')
-  expect(await toast.evaluate((el) => el.scrollWidth <= el.clientWidth && el.clientWidth <= 288)).toBe(true)
+  expect(
+    await toast.evaluate((el) => el.scrollWidth <= el.clientWidth && el.clientWidth <= 288),
+  ).toBe(true)
   await toast.locator('.el-message__closeBtn').click()
   await expect(toast).toHaveCount(0)
 })

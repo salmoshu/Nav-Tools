@@ -1,4 +1,4 @@
-import {ConnectionInbox,requireConnectionId} from '../device/ConnectionInbox'
+import { ConnectionInbox, requireConnectionId } from '../device/ConnectionInbox'
 import type { IpcTransport } from '../platform/IpcTransport'
 
 export type SerialDataFormat = 'ascii' | 'hex'
@@ -34,27 +34,31 @@ export function extractSerialPortPath(label: string): string {
 }
 
 export class SerialService {
-  readonly inbox=new ConnectionInbox()
+  readonly inbox = new ConnectionInbox()
   private connectionId?: number
-  private currentPath?:string
+  private currentPath?: string
 
   public constructor(private readonly ipc: IpcTransport) {}
 
   public async listPorts(): Promise<SerialPortEntry[]> {
     const ports = await this.ipc.invoke<Array<SerialPortEntry | string>>('search-serial-ports')
-    return (ports ?? []).map((port) => typeof port === 'string'
-      ? { path: extractSerialPortPath(port) || port, label: port }
-      : port)
+    return (ports ?? []).map((port) =>
+      typeof port === 'string' ? { path: extractSerialPortPath(port) || port, label: port } : port,
+    )
   }
 
   public async open(options: SerialPortOptions, format = 'ascii'): Promise<number> {
     this.inbox.begin()
-    try{
-      const result = await this.ipc.invoke<{connectionId: number}>('open-serial-port', options, format)
+    try {
+      const result = await this.ipc.invoke<{ connectionId: number }>(
+        'open-serial-port',
+        options,
+        format,
+      )
       this.connectionId = requireConnectionId(result)
-      this.currentPath=options.path
+      this.currentPath = options.path
       return this.connectionId
-    }catch(error){
+    } catch (error) {
       this.inbox.reset()
       throw error
     }
@@ -63,20 +67,25 @@ export class SerialService {
   public async close(options: SerialPortOptions): Promise<void> {
     const id = this.connectionId
     await this.ipc.invoke<void>('close-serial-port', options, id)
-    if (this.connectionId === id){this.connectionId = undefined;this.inbox.reset()}
+    if (this.connectionId === id) {
+      this.connectionId = undefined
+      this.inbox.reset()
+    }
   }
 
   public onData(listener: (data: string) => void): () => void {
-    return this.ipc.on('serial-data-to-renderer', (_event, data,id) => this.inbox.receive(id,2*String(data).length,()=>listener(String(data))))
+    return this.ipc.on('serial-data-to-renderer', (_event, data, id) =>
+      this.inbox.receive(id, 2 * String(data).length, () => listener(String(data))),
+    )
   }
 
   public onDisconnected(listener: (event: SerialDisconnectEvent) => void): () => void {
     return this.ipc.on('serial-disconnected', (_event, payload) => {
-      if (!isSerialDisconnectEvent(payload))return
-      this.inbox.receive(payload.connectionId,0,()=>{
-        if(this.currentPath!==payload.path)return
-        this.currentPath=undefined
-        this.connectionId=undefined
+      if (!isSerialDisconnectEvent(payload)) return
+      this.inbox.receive(payload.connectionId, 0, () => {
+        if (this.currentPath !== payload.path) return
+        this.currentPath = undefined
+        this.connectionId = undefined
         this.inbox.reset()
         listener(payload)
       })

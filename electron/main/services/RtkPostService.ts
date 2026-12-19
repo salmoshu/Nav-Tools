@@ -172,7 +172,11 @@ export class RtkPostService {
     const starRtk = request.engine === 'starrtk'
     const rtklibEx = request.engine === 'rtklib-ex'
     const engineName = RTK_POST_ENGINE_LABELS[request.engine ?? 'rnx2rtkp']
-    const sourceConfigPath = starRtk ? request.starRtkConfigPath : rtklibEx ? request.configPath : ''
+    const sourceConfigPath = starRtk
+      ? request.starRtkConfigPath
+      : rtklibEx
+        ? request.configPath
+        : ''
     const configDirectory = sourceConfigPath ? path.dirname(sourceConfigPath) : ''
     if (starRtk) {
       if (request.starRtkConfigPath && !/\.ya?ml$/i.test(request.starRtkConfigPath)) {
@@ -183,11 +187,13 @@ export class RtkPostService {
         request.starRtkUseProfileFormat ??= true
       }
       const runtime = readStarRtkOgRuntimeOptions(request.starRtkConfigContent ?? '', 'postprocess')
-      const absolute = (value: string | undefined): string => value ? path.resolve(configDirectory, value) : ''
+      const absolute = (value: string | undefined): string =>
+        value ? path.resolve(configDirectory, value) : ''
       request.roverObsPath ||= absolute(runtime.rover)
       request.baseObsPath ||= absolute(runtime.base)
       request.outputPath ||= absolute(runtime.solution)
-      if (!request.navPaths?.length && runtime.navigation) request.navPaths = [absolute(runtime.navigation)]
+      if (!request.navPaths?.length && runtime.navigation)
+        request.navPaths = [absolute(runtime.navigation)]
     }
     if (rtklibEx) {
       const configured = request.rtklibExParameters
@@ -210,14 +216,19 @@ export class RtkPostService {
     let separator: string | undefined
     if (starRtk) {
       await fs.mkdir(path.dirname(request.outputPath), { recursive: true })
-      const { parameters: params, passthrough } = inspectStarRtkOgConfig(starProfile ?? '', 'postprocess')
+      const { parameters: params, passthrough } = inspectStarRtkOgConfig(
+        starProfile ?? '',
+        'postprocess',
+      )
       nativeFormat = passthrough.has('out-solformat')
       separator = params['out-fieldsep']
       const direction = params['pos1-soltype']
       const format = params['out-solformat']
       request.options = {
         ...request.options,
-        ...(request.starRtkUseProfileFormat && isStarRtkProfileFormat(format) ? { outputFormat: format } : {}),
+        ...(request.starRtkUseProfileFormat && isStarRtkProfileFormat(format)
+          ? { outputFormat: format }
+          : {}),
         solutionType: direction === 'backward' ? 1 : direction?.startsWith('combined') ? 2 : 0,
       }
     }
@@ -238,7 +249,10 @@ export class RtkPostService {
           await fs.rmdir(directory).catch(() => undefined)
         }
         profile = await prepareStarRtkProfile(
-          request.starRtkConfigPath, starProfile, path.join(directory, 'starrtk-og.yaml'), 'postprocess',
+          request.starRtkConfigPath,
+          starProfile,
+          path.join(directory, 'starrtk-og.yaml'),
+          'postprocess',
         )
         request.configPath = profile.path
       } else {
@@ -480,7 +494,8 @@ async function inspectSolution(
   }
   const expectedNmea =
     request.engine === 'starrtk' && !request.starRtkUseProfileFormat
-      ? request.options.outputFormat === 'nmea' : undefined
+      ? request.options.outputFormat === 'nmea'
+      : undefined
   const input = createReadStream(outputPath, { encoding: 'utf8' })
   const lines = readline.createInterface({ input, crlfDelay: Infinity })
   try {

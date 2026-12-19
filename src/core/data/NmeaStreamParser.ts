@@ -18,9 +18,7 @@ export function validateNmeaChecksum(sentence: string): boolean {
 export class NmeaStreamParser {
   private buffer = ''
 
-  public constructor(
-    private readonly maxBufferLength = 50_000,
-  ) {}
+  public constructor(private readonly maxBufferLength = 50_000) {}
 
   public dropped = 0
 
@@ -30,7 +28,7 @@ export class NmeaStreamParser {
     let end = 0
     for (const match of text.matchAll(NMEA_SENTENCE)) {
       const start = match.index!
-      if (start > end && text.indexOf('$',end) < start) this.dropped++
+      if (start > end && text.indexOf('$', end) < start) this.dropped++
       if (match[0].length <= this.maxBufferLength) sentences.push(match[0])
       else this.dropped++
       end = start + match[0].length

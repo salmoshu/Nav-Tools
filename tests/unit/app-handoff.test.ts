@@ -67,8 +67,8 @@ describe('application handoff target registration', () => {
     ['rtklib-pos', ['gnss', 'serial']],
     ['json', ['serial']],
     ['csv', ['serial']],
-    ['nmea-rtcm3', ['gnss','serial','gnssraw']],
-    ['rtcm3',['gnssraw']],
+    ['nmea-rtcm3', ['gnss', 'serial', 'gnssraw']],
+    ['rtcm3', ['gnssraw']],
   ] as const)('routes a %s recording to its compatible replay targets', (format, expected) => {
     const value = {
       ...artifact(),

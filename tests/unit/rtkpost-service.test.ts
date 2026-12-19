@@ -241,7 +241,9 @@ describe('RtkPostService', () => {
     expect(path.extname(configPath)).toBe('.yaml')
     const config = await readFile(configPath, 'utf8')
     expect(parseStarRtkOgConfig(config, 'postprocess')).toMatchObject({
-      'pos1-posmode': 'static', 'pos2-gloarmode': 'off', 'out-solformat': 'llh',
+      'pos1-posmode': 'static',
+      'pos2-gloarmode': 'off',
+      'out-solformat': 'llh',
     })
     expect(parseStarRtkOgConfig(config, 'realtime')['pos1-posmode']).toBe('single')
 
@@ -282,12 +284,19 @@ describe('RtkPostService', () => {
     const [, args, options] = spawnMock.mock.calls[0]
     expect(options.cwd).toBe(profileDir)
     expect(args.slice(args.indexOf('-o') + 2)).toEqual([
-      '-ts', '2024/07/30', '00:00:01', '-te', '2024/07/30', '00:00:02',
+      '-ts',
+      '2024/07/30',
+      '00:00:01',
+      '-te',
+      '2024/07/30',
+      '00:00:02',
     ])
     expect(args[args.indexOf('-k') + 1]).toBe(request.starRtkConfigPath)
     const config = parseStarRtkOgConfig(await readFile(request.starRtkConfigPath, 'utf8'))
     expect(config).toMatchObject({
-      'pos1-posmode': 'single', 'pos3-spp-mode': 'ekf', 'pos1-posopt5': 'on',
+      'pos1-posmode': 'single',
+      'pos3-spp-mode': 'ekf',
+      'pos1-posopt5': 'on',
       'file-tracefile': 'solver.trace',
     })
     expect(await readFile(request.starRtkConfigPath, 'utf8')).toBe(source)

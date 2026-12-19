@@ -14,10 +14,7 @@ const MAX_COMMAND_LENGTH = 2000
 export type TerminalHistoryScopeKind = 'local' | 'wsl' | 'ssh'
 
 /** 同类会话共享一份历史:本机同 shell、同发行版 WSL、同 主机@用户:端口 SSH */
-export function createTerminalHistoryScope(
-  kind: TerminalHistoryScopeKind,
-  detail = '',
-): string {
+export function createTerminalHistoryScope(kind: TerminalHistoryScopeKind, detail = ''): string {
   return `${kind}:${detail.trim()}`
 }
 

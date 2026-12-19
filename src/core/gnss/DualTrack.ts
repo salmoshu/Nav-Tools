@@ -1,5 +1,16 @@
-import {createLocalFrame} from './LocalFrame'
-import { MS_PER_DAY, NmeaCalendar, ggaFix, nmeaClockMs, nmeaCoordinates, nmeaDateMs, zdaDateMs, nmeaNumber, rmcModeToQuality, rtkQualityToGnssQuality } from './NmeaFix'
+import { createLocalFrame } from './LocalFrame'
+import {
+  MS_PER_DAY,
+  NmeaCalendar,
+  ggaFix,
+  nmeaClockMs,
+  nmeaCoordinates,
+  nmeaDateMs,
+  zdaDateMs,
+  nmeaNumber,
+  rmcModeToQuality,
+  rtkQualityToGnssQuality,
+} from './NmeaFix'
 import { NmeaStreamParser, validateNmeaChecksum } from '@/core/data/NmeaStreamParser'
 import { detectGnssTextParser, type GnssTextParser } from '@/core/data/GnssTextFormat'
 import { RtkSolutionParser, rtkSolutionUtcTimeMs } from '@/core/gnsslib/RtkSolution'
@@ -53,11 +64,12 @@ export interface TrackEpochHistory {
 }
 
 function atTimestamp(history: TrackEpochHistory, timestamp: number): number {
-  let lo = 0, hi = history.length
+  let lo = 0,
+    hi = history.length
   while (lo < hi) {
-    const mid = (lo+hi)>>>1
-    if (history.getTimestamp(mid) < timestamp) lo=mid+1
-    else hi=mid
+    const mid = (lo + hi) >>> 1
+    if (history.getTimestamp(mid) < timestamp) lo = mid + 1
+    else hi = mid
   }
   return lo < history.length && history.getTimestamp(lo) === timestamp ? lo : -1
 }
@@ -80,31 +92,45 @@ export function readPrimaryTrackEpochs(
     const utc = mapHistory.getValue('UTC_TIME', last)
     if (utc !== null) anchor = utc - mapHistory.getTimestamp(last)
   }
-  for (let index = start; index < Math.min(end,mapHistory.length); index++) {
-    const latitude = mapHistory.getValue('LATITUDE',index)
-    const longitude = mapHistory.getValue('LONGITUDE',index)
-    if (latitude === null || longitude === null || Math.abs(latitude)>90 || Math.abs(longitude)>180) continue
+  for (let index = start; index < Math.min(end, mapHistory.length); index++) {
+    const latitude = mapHistory.getValue('LATITUDE', index)
+    const longitude = mapHistory.getValue('LONGITUDE', index)
+    if (
+      latitude === null ||
+      longitude === null ||
+      Math.abs(latitude) > 90 ||
+      Math.abs(longitude) > 180
+    )
+      continue
     const timestamp = mapHistory.getTimestamp(index)
-    const utc = hasUtc ? mapHistory.getValue('UTC_TIME',index) : null
-    const quality = mapHistory.getValue('QUALITY',index) ?? 0
-    let height = ownHeight ? mapHistory.getValue('HEIGHT',index) : null
+    const utc = hasUtc ? mapHistory.getValue('UTC_TIME', index) : null
+    const quality = mapHistory.getValue('QUALITY', index) ?? 0
+    let height = ownHeight ? mapHistory.getValue('HEIGHT', index) : null
     let timeMs = utc ?? timestamp + (anchor ?? 0)
     let label: string | undefined
     if (!ownHeight) {
       const source = statusHistory ?? positionHistory
-      const match = atTimestamp(source,timestamp)
+      const match = atTimestamp(source, timestamp)
       if (match >= 0) {
         const field = statusHistory ? 'ALTITUDE' : 'HEIGHT'
-        if (source.fields.includes(field)) height = source.getValue(field,match)
-        const date = source.fields.includes('DATE') ? source.getValue('DATE',match) : null
+        if (source.fields.includes(field)) height = source.getValue(field, match)
+        const date = source.fields.includes('DATE') ? source.getValue('DATE', match) : null
         if (utc === null && date !== null) {
           timeMs = date * MS_PER_DAY + Date.parse(`1970-01-01T${mapHistory.formatTime(index)}Z`)
-          label = timeLabel(timeMs,true,false)
+          label = timeLabel(timeMs, true, false)
         }
       }
     }
-    points.push({timeMs,timeLabel:label ?? (utc !== null || anchor !== null ? timeLabel(timeMs,true) : mapHistory.formatTime(index)),
-      latitude,longitude,height,quality})
+    points.push({
+      timeMs,
+      timeLabel:
+        label ??
+        (utc !== null || anchor !== null ? timeLabel(timeMs, true) : mapHistory.formatTime(index)),
+      latitude,
+      longitude,
+      height,
+      quality,
+    })
   }
   return points
 }
@@ -140,29 +166,29 @@ function parseNmeaTrack(text: string): TrackEpoch[] {
   let dated = false
   for (const sentence of new NmeaStreamParser().push(text)) {
     if (!/^\$[A-Z0-9]{2}(GGA|RMC|ZDA),/.test(sentence) || !validateNmeaChecksum(sentence)) continue
-    const fields = sentence.slice(0,sentence.indexOf('*')).split(',')
+    const fields = sentence.slice(0, sentence.indexOf('*')).split(',')
     const clock = nmeaClockMs(fields[1])
     if (clock === null) continue
     const isGga = fields[0].endsWith('GGA')
-    const isZda=fields[0].endsWith('ZDA')
-    const day = isGga ? null : isZda?zdaDateMs(fields):nmeaDateMs(fields[9])
-    if(isZda&&day===null)continue
-    const { timeMs } = calendar.advance(clock,day)
+    const isZda = fields[0].endsWith('ZDA')
+    const day = isGga ? null : isZda ? zdaDateMs(fields) : nmeaDateMs(fields[9])
+    if (isZda && day === null) continue
+    const { timeMs } = calendar.advance(clock, day)
     if (day !== null && !dated) {
       // An RMC can arrive after one or more GGA packets, including across midnight.
       if (points.length) {
-        const offset = dayOffset(points[points.length-1].timeMs,timeMs)
+        const offset = dayOffset(points[points.length - 1].timeMs, timeMs)
         for (const point of points) {
           point.timeMs += offset
-          point.timeLabel = timeLabel(point.timeMs,true)
+          point.timeLabel = timeLabel(point.timeMs, true)
         }
       }
       dated = true
     }
-    if(isZda)continue
+    if (isZda) continue
     const fix = isGga ? ggaFix(fields) : null
-    const coords = isGga ? fix?.coords : nmeaCoordinates(fields,3)
-    const quality = fix?.quality ?? rmcModeToQuality(fields[2],fields[12])
+    const coords = isGga ? fix?.coords : nmeaCoordinates(fields, 3)
+    const quality = fix?.quality ?? rmcModeToQuality(fields[2], fields[12])
     if (!coords || !quality) continue
     const speed = isGga ? null : nmeaNumber(fields[7])
     const speedKmh = speed === null ? null : speed * 1.852
@@ -170,9 +196,16 @@ function parseNmeaTrack(text: string): TrackEpoch[] {
     if (previous && previous.timeMs === timeMs) {
       if (speedKmh !== null) previous.speedKmh = speedKmh
       if (previousGga && !isGga) continue
-      Object.assign(previous,coords,{quality,height:fix?.height ?? null})
+      Object.assign(previous, coords, { quality, height: fix?.height ?? null })
     } else {
-      points.push({timeMs,timeLabel:timeLabel(timeMs,dated),...coords,height:fix?.height ?? null,quality,speedKmh})
+      points.push({
+        timeMs,
+        timeLabel: timeLabel(timeMs, dated),
+        ...coords,
+        height: fix?.height ?? null,
+        quality,
+        speedKmh,
+      })
     }
     previousGga = isGga
   }
@@ -184,7 +217,13 @@ function parseRtkTrack(text: string): TrackEpoch[] {
   const points: TrackEpoch[] = []
   for (const line of text.split(/\r?\n/)) {
     const solution = parser.addLine(line)
-    if (!solution || solution.quality === 0 || (!rtkQualityToGnssQuality(solution.quality) && !solution.movingBase) || Math.abs(solution.latitude) > 90 || Math.abs(solution.longitude) > 180) {
+    if (
+      !solution ||
+      solution.quality === 0 ||
+      (!rtkQualityToGnssQuality(solution.quality) && !solution.movingBase) ||
+      Math.abs(solution.latitude) > 90 ||
+      Math.abs(solution.longitude) > 180
+    ) {
       continue
     }
     const timeMs = rtkSolutionUtcTimeMs(solution)
@@ -213,9 +252,9 @@ export function parseTrackFile(text: string): ParsedTrackFile | null {
 
 export function trackProjector(origin: TrackEpoch) {
   const frame = createLocalFrame(origin)
-  return (point:TrackEpoch): EnuTrackEpoch => {
-    const [east,north,up] = frame.project(point)
-    return {...point,east,north,up}
+  return (point: TrackEpoch): EnuTrackEpoch => {
+    const [east, north, up] = frame.project(point)
+    return { ...point, east, north, up }
   }
 }
 
@@ -223,18 +262,35 @@ function ascending(points: EnuTrackEpoch[]): EnuTrackEpoch[] {
   return points.sort((a, b) => a.timeMs - b.timeMs)
 }
 
-function projectReference(firstA: TrackEpoch | undefined, input: readonly TrackEpoch[], project: ReturnType<typeof trackProjector>) {
+function projectReference(
+  firstA: TrackEpoch | undefined,
+  input: readonly TrackEpoch[],
+  project: ReturnType<typeof trackProjector>,
+) {
   const firstB = input[0]
-  const offset = firstA && firstB && (firstA.timeMs < MS_PER_DAY || firstB.timeMs < MS_PER_DAY)
-    ? dayOffset(firstB.timeMs, firstA.timeMs) : 0
-  return ascending(input.map(point => {
-    if (!offset || !firstA) return project(point)
-    const timeMs = point.timeMs + offset
-    return project({...point,timeMs,timeLabel:timeLabel(timeMs, firstA.timeMs >= MS_PER_DAY)})
-  }))
+  const offset =
+    firstA && firstB && (firstA.timeMs < MS_PER_DAY || firstB.timeMs < MS_PER_DAY)
+      ? dayOffset(firstB.timeMs, firstA.timeMs)
+      : 0
+  return ascending(
+    input.map((point) => {
+      if (!offset || !firstA) return project(point)
+      const timeMs = point.timeMs + offset
+      return project({
+        ...point,
+        timeMs,
+        timeLabel: timeLabel(timeMs, firstA.timeMs >= MS_PER_DAY),
+      })
+    }),
+  )
 }
 
-function appendMatches({trackA,trackB,differences}:TrackComparison, indexA:number, indexB:number, toleranceMs:number) {
+function appendMatches(
+  { trackA, trackB, differences }: TrackComparison,
+  indexA: number,
+  indexB: number,
+  toleranceMs: number,
+) {
   while (indexA < trackA.length && indexB < trackB.length) {
     const a = trackA[indexA]
     const b = trackB[indexB]
@@ -248,8 +304,12 @@ function appendMatches({trackA,trackB,differences}:TrackComparison, indexA:numbe
       continue
     }
     differences.push({
-      mainIndex: indexA, referenceIndex: indexB, timeMs: a.timeMs, timeLabel: a.timeLabel,
-      east: a.east - b.east, north: a.north - b.north,
+      mainIndex: indexA,
+      referenceIndex: indexB,
+      timeMs: a.timeMs,
+      timeLabel: a.timeLabel,
+      east: a.east - b.east,
+      north: a.north - b.north,
       up: a.height === null || b.height === null ? null : a.up - b.up,
       quality: Math.max(a.quality, b.quality),
     })
@@ -264,8 +324,11 @@ function appendMatches({trackA,trackB,differences}:TrackComparison, indexA:numbe
 export class TrackComparisonIndex {
   private source?: readonly TrackEpoch[]
   private origin?: TrackEpoch
-  private trackA:EnuTrackEpoch[] = []
-  private references = new WeakMap<readonly TrackEpoch[],{trackB:EnuTrackEpoch[], differences:TrackDifference[], a:number, b:number}>()
+  private trackA: EnuTrackEpoch[] = []
+  private references = new WeakMap<
+    readonly TrackEpoch[],
+    { trackB: EnuTrackEpoch[]; differences: TrackDifference[]; a: number; b: number }
+  >()
   private project?: ReturnType<typeof trackProjector>
 
   constructor(private readonly toleranceMs = TRACK_TIME_TOLERANCE_MS) {}
@@ -278,9 +341,18 @@ export class TrackComparisonIndex {
     this.references = new WeakMap()
   }
 
-  compare(inputA:readonly TrackEpoch[], inputB:readonly TrackEpoch[], origin = inputA[0] ?? inputB[0]):TrackComparison|null {
+  compare(
+    inputA: readonly TrackEpoch[],
+    inputB: readonly TrackEpoch[],
+    origin = inputA[0] ?? inputB[0],
+  ): TrackComparison | null {
     if (!origin) return null
-    if (this.source !== inputA || this.origin !== origin || inputA.length < this.trackA.length || !this.project) {
+    if (
+      this.source !== inputA ||
+      this.origin !== origin ||
+      inputA.length < this.trackA.length ||
+      !this.project
+    ) {
       this.clear()
       this.source = inputA
       this.origin = origin
@@ -288,41 +360,54 @@ export class TrackComparisonIndex {
       this.trackA = ascending(inputA.map(this.project))
     } else if (inputA.length > this.trackA.length) {
       const tail = inputA.slice(this.trackA.length).map(this.project)
-      if (tail.some((p,i) => p.timeMs < (i ? tail[i-1] : this.trackA.at(-1)!)?.timeMs)) {
+      if (tail.some((p, i) => p.timeMs < (i ? tail[i - 1] : this.trackA.at(-1)!)?.timeMs)) {
         this.trackA = ascending(this.trackA.concat(tail))
         this.references = new WeakMap()
       } else {
-        for(const point of tail) this.trackA.push(point)
+        for (const point of tail) this.trackA.push(point)
       }
     }
     let entry = this.references.get(inputB)
     if (!entry) {
-      entry = {trackB:projectReference(inputA[0],inputB,this.project),differences:[],a:0,b:0}
-      this.references.set(inputB,entry)
+      entry = {
+        trackB: projectReference(inputA[0], inputB, this.project),
+        differences: [],
+        a: 0,
+        b: 0,
+      }
+      this.references.set(inputB, entry)
     }
-    const result = {trackA:this.trackA,trackB:entry.trackB,differences:entry.differences}
-    entry.b = appendMatches(result,entry.a,entry.b,this.toleranceMs)
+    const result = { trackA: this.trackA, trackB: entry.trackB, differences: entry.differences }
+    entry.b = appendMatches(result, entry.a, entry.b, this.toleranceMs)
     entry.a = this.trackA.length
     return result
   }
 }
 
-export function compareTracks(inputA:readonly TrackEpoch[],inputB:readonly TrackEpoch[],toleranceMs=TRACK_TIME_TOLERANCE_MS,originOverride?:TrackEpoch) {
-  return new TrackComparisonIndex(toleranceMs).compare(inputA,inputB,originOverride)
+export function compareTracks(
+  inputA: readonly TrackEpoch[],
+  inputB: readonly TrackEpoch[],
+  toleranceMs = TRACK_TIME_TOLERANCE_MS,
+  originOverride?: TrackEpoch,
+) {
+  return new TrackComparisonIndex(toleranceMs).compare(inputA, inputB, originOverride)
 }
 
-export function projectedSpeed(points:readonly EnuTrackEpoch[],index:number): number|null {
+export function projectedSpeed(points: readonly EnuTrackEpoch[], index: number): number | null {
   const point = points[index]
   if (point.speedKmh != null && Number.isFinite(point.speedKmh)) return point.speedKmh
-  const previous = points[index-1]
+  const previous = points[index - 1]
   if (!previous || previous.timeMs >= point.timeMs) return null
-  return Math.hypot(point.east-previous.east,point.north-previous.north) * 3600 / (point.timeMs-previous.timeMs)
+  return (
+    (Math.hypot(point.east - previous.east, point.north - previous.north) * 3600) /
+    (point.timeMs - previous.timeMs)
+  )
 }
 
 export function trackSpeedKmh(points: readonly TrackEpoch[]): Array<number | null> {
   if (!points.length) return []
   const positions = points.map(trackProjector(points[0]))
-  return positions.map((_, index)=>projectedSpeed(positions,index))
+  return positions.map((_, index) => projectedSpeed(positions, index))
 }
 
 export function toDeviationPoints(

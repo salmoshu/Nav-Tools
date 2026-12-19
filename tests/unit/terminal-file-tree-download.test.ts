@@ -112,7 +112,10 @@ describe('文件树下载队列归约', () => {
 
     // 事件已推进到 success 的任务:settle 不再改写
     queue = queueFileTreeDownload(EMPTY_FILE_TREE_DOWNLOAD_QUEUE, 'b.bin')
-    queue = reduceFileTreeTransferEvent(queue, transferEvent({ status: 'success', transferred: 100 }))
+    queue = reduceFileTreeTransferEvent(
+      queue,
+      transferEvent({ status: 'success', transferred: 100 }),
+    )
     const settled = settleFileTreeDownload(queue, false, '迟到错误')
     expect(settled).toBe(queue)
 
@@ -266,7 +269,10 @@ function injectSession(service: TerminalService, id: string, options: FakeSessio
   ;(service as unknown as { sessions: Map<string, unknown> }).sessions.set(id, session)
 }
 
-function collectEvents(): { events: SftpTransferEvent[]; broadcast: (c: string, p: unknown) => void } {
+function collectEvents(): {
+  events: SftpTransferEvent[]
+  broadcast: (c: string, p: unknown) => void
+} {
   const events: SftpTransferEvent[] = []
   return {
     events,
@@ -738,8 +744,10 @@ describe('文件树侧边栏接线(源码扫描)', () => {
     'src/components/windows/common/TerminalFileTree.vue',
     'utf8',
   ).replace(/\r\n/g, '\n')
-  const serviceSource = readFileSync('electron/main/services/TerminalService.ts', 'utf8')
-    .replace(/\r\n/g, '\n')
+  const serviceSource = readFileSync('electron/main/services/TerminalService.ts', 'utf8').replace(
+    /\r\n/g,
+    '\n',
+  )
   const ipcSource = readFileSync('electron/main/terminalIpc.ts', 'utf8').replace(/\r\n/g, '\n')
 
   it('面板提供拖拽手柄:指针捕获 + 键盘微调 + aria 分隔符语义', () => {
@@ -821,7 +829,9 @@ describe('文件树侧边栏接线(源码扫描)', () => {
 
   it('目录下载对话框返回的 filePath 即最终目录,不再重复拼接 name', () => {
     expect(ipcSource).not.toContain('path.join(result.filePath, request.name)')
-    expect(ipcSource).toContain('return result.canceled || !result.filePath ? null : result.filePath')
+    expect(ipcSource).toContain(
+      'return result.canceled || !result.filePath ? null : result.filePath',
+    )
   })
 
   it('WSL tar 用 -C 只打包 basename,stdout 流式写盘规避 maxBuffer 上限', () => {
@@ -854,7 +864,9 @@ describe('文件树侧边栏接线(源码扫描)', () => {
     expect(panelSource).toContain('() => props.revealPath')
     expect(panelSource).toContain('tree.revealDirectory(reveal)')
     // 目标不在当前根下时才回退为导航
-    expect(panelSource).toContain('if (!handled && reveal !== rootPath.value) navigateToRoot(reveal)')
+    expect(panelSource).toContain(
+      'if (!handled && reveal !== rootPath.value) navigateToRoot(reveal)',
+    )
     expect(treeSource).toContain('async function revealDirectory')
     expect(treeSource).toContain('defineExpose({ revealDirectory })')
   })

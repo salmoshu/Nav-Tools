@@ -10,7 +10,7 @@ import { useFileTimeline, type FileTimelineMode } from '@/composables/useFileTim
 import { useFlow } from '@/composables/flow/useFlow'
 import { useConsole } from '@/composables/flow/useConsole'
 import { useMotorCmd } from '@/composables/motor/useMotorCmd'
-import {StreamFormatProbe} from '@/core/data/StreamFormatProbe'
+import { StreamFormatProbe } from '@/core/data/StreamFormatProbe'
 import { IncomingDataRouter } from '@/core/data/IncomingDataRouter'
 import { activeDataTransport } from '@/core/device/ActiveDataTransport'
 import { getWindowsByIds } from '@/settings/config'
@@ -33,9 +33,20 @@ import {
 import emitter from '@/hooks/useMitt'
 import { useMcapPlayer } from '@/composables/useMcapPlayer'
 import { useGnssRaw } from '@/composables/useGnssRaw'
-import { createMixedImport, clearMixedGnss, mixedFile, mixedSummary, mixedReady } from '@/composables/gnss/useMixedGnss'
+import {
+  createMixedImport,
+  clearMixedGnss,
+  mixedFile,
+  mixedSummary,
+  mixedReady,
+} from '@/composables/gnss/useMixedGnss'
 import { openBinarySource } from '@/core/file/BinarySource'
-import { MixedGnssParser, protocolBlock, solutionText, type MixedFrame } from '@/core/data/MixedGnss'
+import {
+  MixedGnssParser,
+  protocolBlock,
+  solutionText,
+  type MixedFrame,
+} from '@/core/data/MixedGnss'
 import { RecentInputFiles } from '@/core/file/RecentInputFiles'
 import { mcapBasename } from '@/core/lidar/McapFileAccess'
 import { mcapPartIndex } from '@/core/lidar/McapPartFamily'
@@ -48,8 +59,20 @@ import { SolutionFileOrder } from '@/core/gnsslib/SolutionFileOrder'
 import { isRnxFileName, rtcmBasename } from '@/core/gnssraw/RtcmFileAccess'
 import { solveRtcmSppFile } from '@/core/gnss/RtcmSppFile'
 import { RtcmSppSession, type SppBatch, type SppObservations } from '@/core/gnss/RtcmSppSession'
-import { RtcmMessageStream, type RtcmConsoleMessage, type RtcmMessageRoute } from '@/core/gnss/RtcmMessages'
-import { detectDataFormat, DETECTABLE_FORMATS, FORMAT_LABELS, isTextFormat, type DataFormat, type DetectableFormat, type FormatDetection } from '@/core/data/DataFormat'
+import {
+  RtcmMessageStream,
+  type RtcmConsoleMessage,
+  type RtcmMessageRoute,
+} from '@/core/gnss/RtcmMessages'
+import {
+  detectDataFormat,
+  DETECTABLE_FORMATS,
+  FORMAT_LABELS,
+  isTextFormat,
+  type DataFormat,
+  type DetectableFormat,
+  type FormatDetection,
+} from '@/core/data/DataFormat'
 import { useAutoFormatSettings } from '@/composables/useAutoFormatSettings'
 import { FilePlaybackService, type FileReplayCheckpoint } from '@/core/file/FilePlaybackService'
 import { TextFileStreamService } from '@/core/file/TextFileStreamService'
@@ -80,7 +103,7 @@ const {
 const {
   addMessages: initFlowConsole,
   addMessage: addFlowConsole,
-  finishMessages:finishFlowConsole,
+  finishMessages: finishFlowConsole,
   addRtcmMessages,
   addMixedFrame,
   beginFileReplayMessages,
@@ -93,13 +116,8 @@ const {
   displayFormat: flowDisplayFormat,
 } = useConsole(true) // 使用全局实例
 const { convertByteArrayToJson } = useMotorCmd()
-const {
-  activeDataModes,
-  applications,
-  currentWindows,
-  currentApplication,
-  currentApplicationId,
-} = useApplicationSelector()
+const { activeDataModes, applications, currentWindows, currentApplication, currentApplicationId } =
+  useApplicationSelector()
 const autoFormatSettings = useAutoFormatSettings()
 const rtcmSppCaptureTime = ref('')
 const useRtcmSppHere = () => currentApplicationId.value === 'gnss'
@@ -113,25 +131,42 @@ function sppSelectionIndex(names: string[], kinds: DataFormat[]): number {
   const index = names.findIndex((name, i) => kinds[i] === 'rtcm3' && !isSppCompanion(name))
   return index >= 0 && names.every((name, i) => i === index || isSppCompanion(name)) ? index : -1
 }
-const detectedFormats = reactive<Record<'file' | 'serial' | 'network', FormatDetection | undefined>>({
-  file: undefined, serial: undefined, network: undefined,
+const detectedFormats = reactive<
+  Record<'file' | 'serial' | 'network', FormatDetection | undefined>
+>({
+  file: undefined,
+  serial: undefined,
+  network: undefined,
 })
 const formatAttempted = reactive({ file: false, serial: false, network: false })
 function allowedFormats(): DetectableFormat[] {
-  return autoFormatSettings.formatsFor(currentApplication.value?.id, currentApplication.value?.windowIds)
+  return autoFormatSettings.formatsFor(
+    currentApplication.value?.id,
+    currentApplication.value?.windowIds,
+  )
 }
-function inspectFormat(bytes: Uint8Array, name: string, mode: DataFormat): FormatDetection | undefined {
+function inspectFormat(
+  bytes: Uint8Array,
+  name: string,
+  mode: DataFormat,
+): FormatDetection | undefined {
   if (mode !== 'auto') return detectDataFormat(bytes, name, DETECTABLE_FORMATS)
   const allowed = allowedFormats()
   const matched = detectDataFormat(bytes, name, allowed)
   if (matched) return matched
   const disabled = detectDataFormat(bytes, name, DETECTABLE_FORMATS)
-  return disabled && !allowed.includes(disabled.format) ? { ...disabled, disabled: true } : undefined
+  return disabled && !allowed.includes(disabled.format)
+    ? { ...disabled, disabled: true }
+    : undefined
 }
 function effectiveFormat(source: 'file' | 'serial' | 'network'): DataFormat {
   const mode = dataSourceSettings[source].format
   const result = detectedFormats[source]
-  return mode === 'auto' ? (result?.candidate || (result && !allowedFormats().includes(result.format)) ? 'raw' : result?.format ?? 'raw') : mode
+  return mode === 'auto'
+    ? result?.candidate || (result && !allowedFormats().includes(result.format))
+      ? 'raw'
+      : (result?.format ?? 'raw')
+    : mode
 }
 const ipc = createBrowserIpcTransport()
 const serialService = new SerialService(ipc)
@@ -209,7 +244,9 @@ const networkLoop = toRef(dataSourceSettings.network, 'loop')
 
 // 文件配置
 const filePath = toRef(dataSourceSettings.file, 'path')
-watch(filePath, () => { rtcmSppCaptureTime.value = '' })
+watch(filePath, () => {
+  rtcmSppCaptureTime.value = ''
+})
 const fileTimeTag = toRef(dataSourceSettings.file, 'timeTag')
 const fileReplaySpeed = toRef(dataSourceSettings.file, 'replaySpeed')
 const fileStartOffset = toRef(dataSourceSettings.file, 'startOffset')
@@ -272,7 +309,9 @@ let serialOpenAttempt = 0
 
 watch(
   () => globalDevice.value.type,
-  (type) => { if (type === 'file') gnssLiveHistory.discard() },
+  (type) => {
+    if (type === 'file') gnssLiveHistory.discard()
+  },
   { flush: 'sync' },
 )
 
@@ -303,7 +342,7 @@ const activeDataParser = computed<TextDataParser>(() => {
   const type = globalDevice.value.type
   if (type === 'serial' || type === 'network' || type === 'file') {
     const format = effectiveFormat(type)
-    if (format==='nmea-rtcm3' || (format === 'rtcm3' && useRtcmSppHere())) return 'nmea'
+    if (format === 'nmea-rtcm3' || (format === 'rtcm3' && useRtcmSppHere())) return 'nmea'
     return isTextFormat(format) ? format : 'raw'
   }
   return 'raw'
@@ -329,11 +368,13 @@ function appendGnssDataByParser(
   else addGnssData(data, observations)
 }
 
-function liveGnssContext(): {
-  key: string
-  parser: 'nmea' | 'rtklib-pos'
-  captureTextMessages: boolean
-} | undefined {
+function liveGnssContext():
+  | {
+      key: string
+      parser: 'nmea' | 'rtklib-pos'
+      captureTextMessages: boolean
+    }
+  | undefined {
   const device = globalDevice.value
   if (device.type !== 'serial' && device.type !== 'network') return undefined
   const configured = activeDataParser.value
@@ -341,15 +382,29 @@ function liveGnssContext(): {
   const parser = configured === 'rtklib-pos' ? 'rtklib-pos' : 'nmea'
   const format = effectiveFormat(device.type)
   const key = JSON.stringify([
-    device.type, device.path, device.baudRate, device.dataBits, device.stopBits,
-    device.parity, device.protocol, device.host, device.port, format, parser,
+    device.type,
+    device.path,
+    device.baudRate,
+    device.dataBits,
+    device.stopBits,
+    device.parity,
+    device.protocol,
+    device.host,
+    device.port,
+    format,
+    parser,
   ])
   return { key, parser, captureTextMessages: format !== 'rtcm3' && format !== 'nmea-rtcm3' }
 }
 
 function beginLiveGnssHistory(): void {
   const type = globalDevice.value.type
-  if ((type === 'serial' || type === 'network') && dataSourceSettings[type].format === 'auto' && !detectedFormats[type]) return
+  if (
+    (type === 'serial' || type === 'network') &&
+    dataSourceSettings[type].format === 'auto' &&
+    !detectedFormats[type]
+  )
+    return
   const context = liveGnssContext()
   if (context) gnssLiveHistory.start(context.key, context.parser, context.captureTextMessages)
   else gnssLiveHistory.discard()
@@ -357,7 +412,7 @@ function beginLiveGnssHistory(): void {
 
 function stopLiveGnssHistory(): void {
   const stopped = sppStreamDrain
-    ? sppStreamDrain.then(() => sppStream ? false : gnssLiveHistory.stop())
+    ? sppStreamDrain.then(() => (sppStream ? false : gnssLiveHistory.stop()))
     : gnssLiveHistory.stop()
   void stopped.catch((error) => {
     ElMessage({
@@ -371,36 +426,41 @@ function stopLiveGnssHistory(): void {
   })
 }
 
-let streamMixed: MixedGnssParser|undefined
-let mixedStreamRaw=false
-const streamProbe=new StreamFormatProbe({
-  detect:bytes=>inspectFormat(bytes,'','auto'),
-  acceptsMixed:()=>allowedFormats().includes('nmea-rtcm3'),
-  detected(source,result){
-    detectedFormats[source]=result
-    formatAttempted[source]=true
+let streamMixed: MixedGnssParser | undefined
+let mixedStreamRaw = false
+const streamProbe = new StreamFormatProbe({
+  detect: (bytes) => inspectFormat(bytes, '', 'auto'),
+  acceptsMixed: () => allowedFormats().includes('nmea-rtcm3'),
+  detected(source, result) {
+    detectedFormats[source] = result
+    formatAttempted[source] = true
   },
-  resolved(source,result,blocks,text){
-    if(globalDevice.value.type!==source)return
-    formatAttempted[source]=true
-    if(result&&!result.disabled&&!result.candidate&&(result.format==='rtcm3'||result.format==='nmea-rtcm3')){
-      if(recordingDraft)recordingDraft.format=result.format
-      streamDecodedText=undefined
-      if(result.format==='nmea-rtcm3'){
+  resolved(source, result, blocks, text) {
+    if (globalDevice.value.type !== source) return
+    formatAttempted[source] = true
+    if (
+      result &&
+      !result.disabled &&
+      !result.candidate &&
+      (result.format === 'rtcm3' || result.format === 'nmea-rtcm3')
+    ) {
+      if (recordingDraft) recordingDraft.format = result.format
+      streamDecodedText = undefined
+      if (result.format === 'nmea-rtcm3') {
         beginMixedStream(source)
-        for(const block of blocks)appendMixedStream(block)
-      }else{
+        for (const block of blocks) appendMixedStream(block)
+      } else {
         beginRtcmStream(source)
-        for(const block of blocks)appendRtcmStream(block)
+        for (const block of blocks) appendRtcmStream(block)
       }
-    }else{
+    } else {
       beginLiveGnssHistory()
-      if(recordingDraft)recordingDraft.format=activeDataParser.value
-      for(const {display,decoded} of text)routeIncomingData(display,decoded)
+      if (recordingDraft) recordingDraft.format = activeDataParser.value
+      for (const { display, decoded } of text) routeIncomingData(display, decoded)
     }
   },
 })
-let streamDecodedText:string|undefined
+let streamDecodedText: string | undefined
 let streamDecoder = new TextDecoder()
 let streamRawSeen = false
 let streamRtcm: 'raw' | 'spp' | undefined
@@ -449,7 +509,8 @@ function appendRtcmStream(bytes: Uint8Array): void {
   if (streamRtcmMessages) routeLiveRtcmMessages(streamRtcmMessages.push(bytes))
   const session = sppStream
   if (streamRtcm !== 'spp' || !session) return
-  void session.request({ type: 'push', bytes: new Uint8Array(bytes).buffer })
+  void session
+    .request({ type: 'push', bytes: new Uint8Array(bytes).buffer })
     .then((batch) => consumeSppBatch(session, batch))
     .catch((error) => failSppStream(session, error))
 }
@@ -460,36 +521,39 @@ function routeLiveRtcmMessages(records: RtcmConsoleMessage[]): void {
   ipc.send('broadcast-incoming-data', '', undefined, records)
 }
 
-function beginMixedStream(source:'serial'|'network'){
-  streamMixed=new MixedGnssParser()
-  mixedStreamRaw=currentApplicationId.value==='gnssraw'||currentWindows.value.some(w=>w.id.startsWith('gnssraw-'))
-  if(mixedStreamRaw)useGnssRaw().startStream(globalDevice.value.path??source,streamMixed.summary)
+function beginMixedStream(source: 'serial' | 'network') {
+  streamMixed = new MixedGnssParser()
+  mixedStreamRaw =
+    currentApplicationId.value === 'gnssraw' ||
+    currentWindows.value.some((w) => w.id.startsWith('gnssraw-'))
+  if (mixedStreamRaw)
+    useGnssRaw().startStream(globalDevice.value.path ?? source, streamMixed.summary)
   beginLiveGnssHistory()
 }
 
-function appendMixedStream(bytes?:Uint8Array){
-  if(!streamMixed)return
-  const frames:MixedFrame[]=[]
-  const collect=(frame:MixedFrame)=>frames.push(frame)
-  if(bytes)streamMixed.push(bytes,collect)
+function appendMixedStream(bytes?: Uint8Array) {
+  if (!streamMixed) return
+  const frames: MixedFrame[] = []
+  const collect = (frame: MixedFrame) => frames.push(frame)
+  if (bytes) streamMixed.push(bytes, collect)
   else streamMixed.finish(collect)
-  if(!frames.length)return
-  mixedSummary.value={...streamMixed.summary}
-  if(isWindowActive('raw-messages'))for(const frame of frames)addMixedFrame(frame)
-  ipc.send('broadcast-incoming-data','',undefined,{mixed:frames})
-  const text=solutionText(frames)
-  if(text)routeIncomingData(text,text,undefined,'mixed')
-  if(mixedStreamRaw){
-    const rtcm=protocolBlock(frames,'rtcm3')
-    if(rtcm.length)useGnssRaw().appendStream(rtcm)
+  if (!frames.length) return
+  mixedSummary.value = { ...streamMixed.summary }
+  if (isWindowActive('raw-messages')) for (const frame of frames) addMixedFrame(frame)
+  ipc.send('broadcast-incoming-data', '', undefined, { mixed: frames })
+  const text = solutionText(frames)
+  if (text) routeIncomingData(text, text, undefined, 'mixed')
+  if (mixedStreamRaw) {
+    const rtcm = protocolBlock(frames, 'rtcm3')
+    if (rtcm.length) useGnssRaw().appendStream(rtcm)
   }
 }
 
 function resetStreamDetection(): void {
   streamProbe.reset()
-  streamMixed=undefined
-  mixedStreamRaw=false
-  streamDecodedText=undefined
+  streamMixed = undefined
+  mixedStreamRaw = false
+  streamDecodedText = undefined
   streamDecoder = new TextDecoder()
   streamRawSeen = false
   const previousSpp = sppStream
@@ -505,7 +569,11 @@ function beginStreamDetection(source: 'serial' | 'network'): void {
   let resumed = false
   clearMixedGnss()
   resetStreamDetection()
-  if (dataSourceSettings[source].format === 'auto' && previous && (previous.format === 'nmea' || previous.format === 'rtklib-pos')) {
+  if (
+    dataSourceSettings[source].format === 'auto' &&
+    previous &&
+    (previous.format === 'nmea' || previous.format === 'rtklib-pos')
+  ) {
     const context = liveGnssContext()
     if (context && gnssLiveHistory.matches(context.key)) {
       beginLiveGnssHistory()
@@ -519,30 +587,31 @@ function beginStreamDetection(source: 'serial' | 'network'): void {
   }
   detectedFormats[source] = undefined
   formatAttempted[source] = false
-  if(dataSourceSettings[source].format==='auto'){
+  if (dataSourceSettings[source].format === 'auto') {
     streamProbe.begin(source)
-  }else if(dataSourceSettings[source].format==='nmea-rtcm3'){
+  } else if (dataSourceSettings[source].format === 'nmea-rtcm3') {
     beginMixedStream(source)
-    formatAttempted[source]=true
-  }else if (dataSourceSettings[source].format === 'rtcm3') {
+    formatAttempted[source] = true
+  } else if (dataSourceSettings[source].format === 'rtcm3') {
     beginRtcmStream(source)
     formatAttempted[source] = true
   }
 }
 function finishStreamDetection(): void {
   streamProbe.finish()
-  if(streamMixed){
+  if (streamMixed) {
     appendMixedStream()
-    if(mixedStreamRaw)useGnssRaw().stopStream()
-    streamMixed=undefined
-    mixedStreamRaw=false
+    if (mixedStreamRaw) useGnssRaw().stopStream()
+    streamMixed = undefined
+    mixedStreamRaw = false
   }
   if (streamRtcmMessages) routeLiveRtcmMessages(streamRtcmMessages.finish())
   streamRtcmMessages = undefined
   if (streamRtcm === 'raw') useGnssRaw().stopStream()
   else if (streamRtcm === 'spp' && sppStream) {
     const session = sppStream
-    const task = session.request({ type: 'finish' })
+    const task = session
+      .request({ type: 'finish' })
       .then((batch) => consumeSppBatch(session, batch))
       .catch((error) => failSppStream(session, error))
       .finally(() => {
@@ -557,40 +626,49 @@ function finishStreamDetection(): void {
   streamRtcm = undefined
 }
 function inspectStreamBytes(source: 'serial' | 'network', bytes: Uint8Array): void {
-  if (globalDevice.value.type !== source || globalDevice.value.connected !== true || !bytes.length) return
-  if (streamMixed) { appendMixedStream(bytes); return }
-  if (streamRtcm) { appendRtcmStream(bytes); return }
-  streamProbe.push(bytes,streamRawSeen)
+  if (globalDevice.value.type !== source || globalDevice.value.connected !== true || !bytes.length)
+    return
+  if (streamMixed) {
+    appendMixedStream(bytes)
+    return
+  }
+  if (streamRtcm) {
+    appendRtcmStream(bytes)
+    return
+  }
+  streamProbe.push(bytes, streamRawSeen)
 }
 function receiveStreamText(source: 'serial' | 'network', data: string): void {
   if (globalDevice.value.type !== source || globalDevice.value.connected !== true) return
   const decoded = streamDecodedText ?? data
-  streamDecodedText=undefined
-  if (streamRtcm||streamMixed) return
+  streamDecodedText = undefined
+  if (streamRtcm || streamMixed) return
   if (!streamProbe.finished) {
-    streamProbe.queue(data,decoded)
+    streamProbe.queue(data, decoded)
     // Browser/test transports can supply text without the native byte channel.
     if (!streamRawSeen) inspectStreamBytes(source, new TextEncoder().encode(data))
     return
   }
   routeIncomingData(data, decoded)
 }
-ipc.on('source-data-bytes', (_event, source, data,id) => {
+ipc.on('source-data-bytes', (_event, source, data, id) => {
   if ((source !== 'serial' && source !== 'network') || !(data instanceof Uint8Array)) return
-  const inbox=source==='serial'?serialService.inbox:networkService.inbox
-  inbox.receive(id,data.length,()=>{
+  const inbox = source === 'serial' ? serialService.inbox : networkService.inbox
+  inbox.receive(id, data.length, () => {
     if (globalDevice.value.type !== source || globalDevice.value.connected !== true) return
-    streamRawSeen=true
+    streamRawSeen = true
     // Camera responses can coalesce several TCP chunks. Never queue unmatched display strings.
-    if(!streamRtcm&&!streamMixed&&flowDisplayFormat.value==='hex')streamDecodedText=streamDecoder.decode(data,{stream:true})
-    inspectStreamBytes(source,data)
+    if (!streamRtcm && !streamMixed && flowDisplayFormat.value === 'hex')
+      streamDecodedText = streamDecoder.decode(data, { stream: true })
+    inspectStreamBytes(source, data)
   })
 })
 watch(
   () => `${currentApplication.value?.id ?? ''}:${allowedFormats().join(',')}`,
   () => {
     const source = globalDevice.value.type
-    if ((source !== 'serial' && source !== 'network') || globalDevice.value.connected !== true) return
+    if ((source !== 'serial' && source !== 'network') || globalDevice.value.connected !== true)
+      return
     if (streamRtcm && (streamRtcm === 'spp') !== useRtcmSppHere()) {
       finishStreamDetection()
       beginStreamDetection(source)
@@ -598,7 +676,8 @@ watch(
     }
     if (dataSourceSettings[source].format !== 'auto') return
     const result = detectedFormats[source]
-    if (result && !result.candidate && !result.disabled && allowedFormats().includes(result.format)) return
+    if (result && !result.candidate && !result.disabled && allowedFormats().includes(result.format))
+      return
     if (!streamProbe.finished) return
     finishStreamDetection()
     beginStreamDetection(source)
@@ -617,7 +696,9 @@ watch(
   [() => globalDevice.value.type, () => dataSourceSettings.activeSource],
   ([type, source]) => {
     if (type === 'file' || source === 'file')
-      void ipc.invoke('data-injection-clear-target', activeDataTransport.connectionId).catch(() => undefined)
+      void ipc
+        .invoke('data-injection-clear-target', activeDataTransport.connectionId)
+        .catch(() => undefined)
   },
   { flush: 'sync' },
 )
@@ -728,7 +809,8 @@ function openNetworkDevice(): void {
       globalDevice.value.connecting = false
       globalDevice.value.connected = true
       activeDataTransport.activate('network', connectionId)
-      if(networkService.inbox.activate(connectionId))ElMessage.warning(t('data.openBufferOverflow'))
+      if (networkService.inbox.activate(connectionId))
+        ElMessage.warning(t('data.openBufferOverflow'))
     })
     .catch((error) => {
       if (attempt !== networkOpenAttempt) return
@@ -760,7 +842,7 @@ function routeIncomingData(
   data: string,
   decodedData = data,
   observations?: SppObservations,
-  route?: 'spp'|'mixed',
+  route?: 'spp' | 'mixed',
 ): void {
   if (globalDevice.value.connected !== true) return
   if (globalDevice.value.type === 'serial' || globalDevice.value.type === 'network') {
@@ -780,7 +862,7 @@ function routeIncomingData(
     dataParser: activeDataParser.value,
     gnssData: decodedData,
     observations,
-    suppressRawMessages: route === 'spp'||route==='mixed',
+    suppressRawMessages: route === 'spp' || route === 'mixed',
   })
   // 只有持有已配置设备的渲染进程（即主窗口）才把原始数据广播给独立窗口
   if (globalDevice.value.connected !== null) {
@@ -798,8 +880,9 @@ export function routeDataToWindow(
   route?: RtcmMessageRoute,
 ): void {
   const windowDefinition = getWindowsByIds([windowId])[0]
-  if (route && typeof route==='object' && 'mixed' in route){
-    if(windowDefinition?.id==='raw-messages')for(const frame of route.mixed)addMixedFrame(frame)
+  if (route && typeof route === 'object' && 'mixed' in route) {
+    if (windowDefinition?.id === 'raw-messages')
+      for (const frame of route.mixed) addMixedFrame(frame)
     return
   }
   if (Array.isArray(route)) {
@@ -810,9 +893,9 @@ export function routeDataToWindow(
     activeDataModes: [windowDefinition?.funcMode ?? 'general'],
     activeWindowIds: [windowId],
     displayFormat: 'ascii',
-    dataParser: route==='mixed'?'nmea':activeDataParser.value,
+    dataParser: route === 'mixed' ? 'nmea' : activeDataParser.value,
     observations,
-    suppressRawMessages: route === 'spp'||route==='mixed',
+    suppressRawMessages: route === 'spp' || route === 'mixed',
   })
 }
 
@@ -832,9 +915,12 @@ serialService.onDisconnected((data) => {
   globalDevice.value.connected = false
   activeDataTransport.clear('serial')
   stopLiveGnssHistory()
-  void serialService.listPorts().then((ports) => {
-    serialPorts.value = ports
-  }).catch((error)=>console.warn('刷新串口列表失败',error))
+  void serialService
+    .listPorts()
+    .then((ports) => {
+      serialPorts.value = ports
+    })
+    .catch((error) => console.warn('刷新串口列表失败', error))
   ElMessage({
     message: t('data.serialDisconnected', { path: data.path }),
     type: 'warning',
@@ -908,9 +994,12 @@ logRecordingService.onStatus((status) => {
             path: status.path,
             producerAppId,
             runId: crypto.randomUUID(),
-            format: globalDevice.value.type && effectiveFormat(globalDevice.value.type)==='nmea-rtcm3'
-              ? 'nmea-rtcm3':globalDevice.value.type && effectiveFormat(globalDevice.value.type) === 'rtcm3'
-              ? 'rtcm3' : activeDataParser.value,
+            format:
+              globalDevice.value.type && effectiveFormat(globalDevice.value.type) === 'nmea-rtcm3'
+                ? 'nmea-rtcm3'
+                : globalDevice.value.type && effectiveFormat(globalDevice.value.type) === 'rtcm3'
+                  ? 'rtcm3'
+                  : activeDataParser.value,
             ...(activeDataParser.value === 'regex'
               ? { regexPattern: activeRegexPattern.value }
               : {}),
@@ -998,7 +1087,7 @@ async function loadGnssTimelineSource(
   readSource: GnssTimelineReader,
   parser?: 'nmea' | 'rtklib-pos',
   textMessages = true,
-  mixed?:ReturnType<typeof createMixedImport>,
+  mixed?: ReturnType<typeof createMixedImport>,
 ): Promise<void> {
   const generation = workspaceDataGeneration
   gnssLiveHistory.discard()
@@ -1007,7 +1096,8 @@ async function loadGnssTimelineSource(
   // 每个文件都重新识别，避免上次自动保存的格式锁定后续文件。
   const autoDetectParser = !parser && dataSourceSettings.file.format === 'auto'
   const fallbackParser = configuredParser === 'rtklib-pos' ? 'rtklib-pos' : 'nmea'
-  let parserOverride: TextDataParser | undefined = parser ?? (autoDetectParser ? undefined : configuredParser)
+  let parserOverride: TextDataParser | undefined =
+    parser ?? (autoDetectParser ? undefined : configuredParser)
   let pendingDetectionText = ''
   const routeAuxiliaryText = (text: string) => {
     if (streamPlot) addFlowData(text)
@@ -1071,18 +1161,23 @@ async function loadGnssTimelineSource(
     }
   }
 
-  const attached = fileTimeline.attachTimeline(mixed?.timeline??statusEpochHistory.value, {
+  const attached = fileTimeline.attachTimeline(mixed?.timeline ?? statusEpochHistory.value, {
     mode: timelineMode,
     speed: fileReplaySpeed.value,
     startElapsedMilliseconds: timelineMode === 'replay' ? fileStartOffset.value * 1000 : 0,
-    applyEpoch: mixed?(index:number)=>{
-      const statuses=statusEpochHistory.value
-      if(statuses.length)applyTimelineEpoch(statuses.findNearestElapsedTime(mixed.timeline.measurementElapsed(index)))
-      if(mixedReady.value)mixed.seek(index)
-    }:applyTimelineEpoch,
+    applyEpoch: mixed
+      ? (index: number) => {
+          const statuses = statusEpochHistory.value
+          if (statuses.length)
+            applyTimelineEpoch(
+              statuses.findNearestElapsedTime(mixed.timeline.measurementElapsed(index)),
+            )
+          if (mixedReady.value) mixed.seek(index)
+        }
+      : applyTimelineEpoch,
   })
   if (!attached) throw new Error(t('data.noGnssEpochs'))
-  if(mixed)await mixed.showPage(fileTimeline.cursorIndex.value)
+  if (mixed) await mixed.showPage(fileTimeline.cursorIndex.value)
 }
 
 async function streamFileContent(
@@ -1133,13 +1228,9 @@ async function loadGnssTimelineFile(file: File, timelineMode: FileTimelineMode):
   )
 }
 
-async function loadGnssTimelinePath(
-  path: string,
-  timelineMode: FileTimelineMode,
-): Promise<void> {
-  await loadGnssTimelineSource(
-    timelineMode,
-    (onChunk, onProgress) => textFileStreamService.read(path, { onChunk, onProgress }),
+async function loadGnssTimelinePath(path: string, timelineMode: FileTimelineMode): Promise<void> {
+  await loadGnssTimelineSource(timelineMode, (onChunk, onProgress) =>
+    textFileStreamService.read(path, { onChunk, onProgress }),
   )
 }
 
@@ -1151,7 +1242,7 @@ async function loadTextTimelineSource(
   readSource: GnssTimelineReader,
   options: {
     projectFlow?: boolean
-    mode?: 'loaded'|'replay'
+    mode?: 'loaded' | 'replay'
     readCheckpoints?: () => Promise<readonly FileReplayCheckpoint[] | undefined>
   } = {},
 ): Promise<void> {
@@ -1166,11 +1257,14 @@ async function loadTextTimelineSource(
     const checkpoints = await options.readCheckpoints?.()
     if (generation !== workspaceDataGeneration) return
     const chunks: string[] = []
-    await readSource((chunk) => {
-      if (chunk && generation === workspaceDataGeneration) chunks.push(chunk)
-    }, (progress) => {
-      if (generation === workspaceDataGeneration) fileTimeline.updateIndexingProgress(progress)
-    })
+    await readSource(
+      (chunk) => {
+        if (chunk && generation === workspaceDataGeneration) chunks.push(chunk)
+      },
+      (progress) => {
+        if (generation === workspaceDataGeneration) fileTimeline.updateIndexingProgress(progress)
+      },
+    )
     if (generation !== workspaceDataGeneration) return
     const content = chunks.join('')
 
@@ -1240,21 +1334,21 @@ function loadTextTimeline(path: string): Promise<void> | null {
         ? (onChunk, onProgress) => textFileStreamService.read(path, { onChunk, onProgress })
         : null
   if (!readSource) return null
-  return loadTextTimelineSource(readSource, {readCheckpoints:checkpointReader(path)})
+  return loadTextTimelineSource(readSource, { readCheckpoints: checkpointReader(path) })
 }
 
-function checkpointReader(path:string) {
-  const positionBytes=filePositionBytes.value
+function checkpointReader(path: string) {
+  const positionBytes = filePositionBytes.value
   return window.ipcRenderer
-      ? async () => {
-          try {
-            return (await filePlaybackService.readCheckpoints(path, positionBytes)) ?? undefined
-          } catch (error) {
-            if (isTimeTagMissingError(error)) return undefined
-            throw error
-          }
+    ? async () => {
+        try {
+          return (await filePlaybackService.readCheckpoints(path, positionBytes)) ?? undefined
+        } catch (error) {
+          if (isTimeTagMissingError(error)) return undefined
+          throw error
         }
-      : undefined
+      }
+    : undefined
 }
 
 /** time-tag 缺失/无效（纯文本文件没有伴生 .tag）时回落到样本时钟回放。 */
@@ -1367,41 +1461,65 @@ export function useDevice() {
   })
   const sourceDetectedFormat = computed(() => {
     const result = detectedFormats[activeTab.value]
-    return result && sourceFormat.value === 'auto' ? { ...result, disabled: !allowedFormats().includes(result.format) } : result
+    return result && sourceFormat.value === 'auto'
+      ? { ...result, disabled: !allowedFormats().includes(result.format) }
+      : result
   })
   const sourceFormatAttempted = computed(() => formatAttempted[activeTab.value])
   let fileDetectionRevision = 0
   let fileProbeBytes = new Uint8Array()
-  const detectSelectedFile = async (file?: File, path = filePath.value): Promise<FormatDetection | undefined> => {
+  const detectSelectedFile = async (
+    file?: File,
+    path = filePath.value,
+  ): Promise<FormatDetection | undefined> => {
     const revision = ++fileDetectionRevision
     const generation = workspaceDataGeneration
     try {
-      const bytes = file ? new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer())
-        : window.electronAPI?.dataFormatReadHead ? new Uint8Array(await window.electronAPI.dataFormatReadHead(path)) : new Uint8Array()
+      const bytes = file
+        ? new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer())
+        : window.electronAPI?.dataFormatReadHead
+          ? new Uint8Array(await window.electronAPI.dataFormatReadHead(path))
+          : new Uint8Array()
       const result = inspectFormat(bytes, file?.name ?? path, dataSourceSettings.file.format)
-      if (generation === workspaceDataGeneration && revision === fileDetectionRevision) { detectedFormats.file = result; formatAttempted.file = true; fileProbeBytes = bytes }
+      if (generation === workspaceDataGeneration && revision === fileDetectionRevision) {
+        detectedFormats.file = result
+        formatAttempted.file = true
+        fileProbeBytes = bytes
+      }
       return result
     } catch {
-      if (generation === workspaceDataGeneration && revision === fileDetectionRevision) { detectedFormats.file = undefined; formatAttempted.file = true; fileProbeBytes = new Uint8Array() }
+      if (generation === workspaceDataGeneration && revision === fileDetectionRevision) {
+        detectedFormats.file = undefined
+        formatAttempted.file = true
+        fileProbeBytes = new Uint8Array()
+      }
       return undefined
     }
   }
   const detectSelectionKinds = async (files: File[], paths: string[]): Promise<DataFormat[]> => {
     const mode = dataSourceSettings.file.format
     if (mode !== 'auto') return (files.length ? files : paths).map(() => mode)
-    if (files.length) return Promise.all(files.map(async (file) => {
-      const bytes = new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer())
-      const result = inspectFormat(bytes, file.name, mode)
-      return result?.disabled ? 'raw' : result?.format ?? 'raw'
-    }))
-    return Promise.all(paths.map(async (path) => {
-      let bytes = new Uint8Array()
-      try {
-        if (window.electronAPI?.dataFormatReadHead) bytes = new Uint8Array(await window.electronAPI.dataFormatReadHead(path))
-      } catch { /* The loader reports unreadable paths. */ }
-      const result = inspectFormat(bytes, path, mode)
-      return result?.disabled ? 'raw' : result?.format ?? 'raw'
-    }))
+    if (files.length)
+      return Promise.all(
+        files.map(async (file) => {
+          const bytes = new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer())
+          const result = inspectFormat(bytes, file.name, mode)
+          return result?.disabled ? 'raw' : (result?.format ?? 'raw')
+        }),
+      )
+    return Promise.all(
+      paths.map(async (path) => {
+        let bytes = new Uint8Array()
+        try {
+          if (window.electronAPI?.dataFormatReadHead)
+            bytes = new Uint8Array(await window.electronAPI.dataFormatReadHead(path))
+        } catch {
+          /* The loader reports unreadable paths. */
+        }
+        const result = inspectFormat(bytes, path, mode)
+        return result?.disabled ? 'raw' : (result?.format ?? 'raw')
+      }),
+    )
   }
 
   const sourceRegexPattern = computed({
@@ -1419,7 +1537,17 @@ export function useDevice() {
   })
 
   // 下拉框选项数据
-  const baudRates = ['9600', '12800', '19200', '38400', '57600', '115200', '230400', '460800', '921600']
+  const baudRates = [
+    '9600',
+    '12800',
+    '19200',
+    '38400',
+    '57600',
+    '115200',
+    '230400',
+    '460800',
+    '921600',
+  ]
   const dataBits = ['5', '6', '7', '8']
   const stopBits = ['1', '1.5', '2']
   const parities = [
@@ -1463,51 +1591,59 @@ export function useDevice() {
   }
 
   const loadMixedSelection = async (
-    path:string,
-    primary:File|string,
-    mode:FileTimelineMode,
-    target=currentApplicationId.value
-  ):Promise<boolean>=>{
-    if(fileInputLoading.value)return false
-    const generation=workspaceDataGeneration
-    fileInputLoading.value=true
-    const report=(error:unknown)=>ElMessage.error(t('data.dataLoadFailed',{error:error instanceof Error?error.message:String(error)}))
-    try{
-      if(globalDevice.value.type==='serial'||globalDevice.value.type==='network')await closeCurrDevice()
-      if(generation!==workspaceDataGeneration)return false
-      if(window.ipcRenderer)await filePlaybackService.stop()
-      const source=await openBinarySource(primary)
-      const checkpoints=await checkpointReader(path)?.()
-      if(generation!==workspaceDataGeneration)return false
+    path: string,
+    primary: File | string,
+    mode: FileTimelineMode,
+    target = currentApplicationId.value,
+  ): Promise<boolean> => {
+    if (fileInputLoading.value) return false
+    const generation = workspaceDataGeneration
+    fileInputLoading.value = true
+    const report = (error: unknown) =>
+      ElMessage.error(
+        t('data.dataLoadFailed', { error: error instanceof Error ? error.message : String(error) }),
+      )
+    try {
+      if (globalDevice.value.type === 'serial' || globalDevice.value.type === 'network')
+        await closeCurrDevice()
+      if (generation !== workspaceDataGeneration) return false
+      if (window.ipcRenderer) await filePlaybackService.stop()
+      const source = await openBinarySource(primary)
+      const checkpoints = await checkpointReader(path)?.()
+      if (generation !== workspaceDataGeneration) return false
       clearMixedGnss()
-      dataSourceSettings.activeSource='file'
-      globalDevice.value={type:'file',path,connected:false}
-      filePath.value=path
+      dataSourceSettings.activeSource = 'file'
+      globalDevice.value = { type: 'file', path, connected: false }
+      filePath.value = path
       saveDataSourceSettings()
-      const name=typeof primary==='string'?rtcmBasename(path):primary.name
-      const input={source,name,path:window.ipcRenderer?path:undefined}
-      mixedFile.value=input
-      const windows=applications.value.find(app=>app.id===target)?.windowIds??currentWindows.value.map(w=>w.id)
-      const mixed=createMixedImport(input,{
-        checkpoints,sampleInterval:fileSampleInterval.value,
-        decodeRaw:target==='gnssraw'||windows.some(id=>id.startsWith('gnssraw-')),
-        showMessages:windows.includes('raw-messages'),onError:report
+      const name = typeof primary === 'string' ? rtcmBasename(path) : primary.name
+      const input = { source, name, path: window.ipcRenderer ? path : undefined }
+      mixedFile.value = input
+      const windows =
+        applications.value.find((app) => app.id === target)?.windowIds ??
+        currentWindows.value.map((w) => w.id)
+      const mixed = createMixedImport(input, {
+        checkpoints,
+        sampleInterval: fileSampleInterval.value,
+        decodeRaw: target === 'gnssraw' || windows.some((id) => id.startsWith('gnssraw-')),
+        showMessages: windows.includes('raw-messages'),
+        onError: report,
       })
-      await loadGnssTimelineSource(mode,mixed.read,'nmea',false,mixed)
-      if(generation!==workspaceDataGeneration||mixedFile.value!==input)return false
-      mixedReady.value=true
-      recentInputFilesStore.record({path,name,sizeBytes:source.size})
+      await loadGnssTimelineSource(mode, mixed.read, 'nmea', false, mixed)
+      if (generation !== workspaceDataGeneration || mixedFile.value !== input) return false
+      mixedReady.value = true
+      recentInputFilesStore.record({ path, name, sizeBytes: source.size })
       return true
-    }catch(error){
-      if(generation!==workspaceDataGeneration)return false
+    } catch (error) {
+      if (generation !== workspaceDataGeneration) return false
       clearMixedGnss()
       fileTimeline.clearTimeline()
       clearGnssData()
       clearFlowConsole()
       report(error)
       return false
-    }finally{
-      if(generation===workspaceDataGeneration)fileInputLoading.value=false
+    } finally {
+      if (generation === workspaceDataGeneration) fileInputLoading.value = false
     }
   }
 
@@ -1521,9 +1657,12 @@ export function useDevice() {
     fileInputLoading.value = true
     const captureTimeS = filePath.value === path ? Date.parse(rtcmSppCaptureTime.value) / 1000 : NaN
     const [primary = path, ...companions] = inputs
-    const nameOf = (item: File | string) => typeof item === 'string' ? rtcmBasename(item) : item.name
+    const nameOf = (item: File | string) =>
+      typeof item === 'string' ? rtcmBasename(item) : item.name
     const name = nameOf(primary)
-    const tag = companions.find((item) => nameOf(item).toLowerCase() === `${name.toLowerCase()}.tag`)
+    const tag = companions.find(
+      (item) => nameOf(item).toLowerCase() === `${name.toLowerCase()}.tag`,
+    )
     const navigation = companions.filter((item) => isRnxFileName(nameOf(item)))
     try {
       if (globalDevice.value.type === 'serial' || globalDevice.value.type === 'network')
@@ -1558,9 +1697,12 @@ export function useDevice() {
               },
               onChunk,
               onProgress,
-              rawMessages ? (bytes) => {
-                if (generation === workspaceDataGeneration) addRtcmMessages(rawMessages.push(bytes))
-              } : undefined,
+              rawMessages
+                ? (bytes) => {
+                    if (generation === workspaceDataGeneration)
+                      addRtcmMessages(rawMessages.push(bytes))
+                  }
+                : undefined,
             )
             if (!result.epochs) throw new Error(t('data.sppNoObservations'))
             fixes = result.fixes
@@ -1579,17 +1721,20 @@ export function useDevice() {
       recentInputFilesStore.record({
         path,
         name,
-        paths: inputs.length > 1 && inputs.every((item) => typeof item === 'string')
-          ? inputs as string[]
-          : undefined,
+        paths:
+          inputs.length > 1 && inputs.every((item) => typeof item === 'string')
+            ? (inputs as string[])
+            : undefined,
         sizeBytes,
       })
     } catch (error) {
       if (generation !== workspaceDataGeneration) return
       fileTimeline.clearTimeline()
-      ElMessage.error(t('data.dataLoadFailed', {
-        error: error instanceof Error ? error.message : String(error),
-      }))
+      ElMessage.error(
+        t('data.dataLoadFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
     } finally {
       if (generation === workspaceDataGeneration) fileInputLoading.value = false
     }
@@ -1605,11 +1750,23 @@ export function useDevice() {
     if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length > 0) {
       const files = Array.from(event.dataTransfer.files)
       const mode = dataSourceSettings.file.format
-      const inspected = await Promise.all(files.map(async (file) => {
-        const bytes = new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer())
-        const detected = inspectFormat(bytes, file.name, mode)
-        return { file, bytes, detected, format: mode === 'auto' ? (detected?.candidate || detected?.disabled ? 'raw' : detected?.format ?? 'raw') : mode }
-      }))
+      const inspected = await Promise.all(
+        files.map(async (file) => {
+          const bytes = new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer())
+          const detected = inspectFormat(bytes, file.name, mode)
+          return {
+            file,
+            bytes,
+            detected,
+            format:
+              mode === 'auto'
+                ? detected?.candidate || detected?.disabled
+                  ? 'raw'
+                  : (detected?.format ?? 'raw')
+                : mode,
+          }
+        }),
+      )
       if (generation !== workspaceDataGeneration) return
       if (globalDevice.value.type === 'serial' || globalDevice.value.type === 'network') {
         try {
@@ -1621,19 +1778,22 @@ export function useDevice() {
         }
         if (generation !== workspaceDataGeneration) return
       }
-      if(files.length===1&&inspected[0].format==='nmea-rtcm3'){
-        const primary=files[0]
-        const path=window.electronAPI?.getPathForFile?.(primary)||primary.name
-        selectedFiles.value=[primary]
-        selectedPaths.value=[]
-        selectedFilePath.value=path
-        detectedFormats.file=inspected[0].detected
-        formatAttempted.file=true
-        await loadMixedSelection(path,primary,'loaded')
+      if (files.length === 1 && inspected[0].format === 'nmea-rtcm3') {
+        const primary = files[0]
+        const path = window.electronAPI?.getPathForFile?.(primary) || primary.name
+        selectedFiles.value = [primary]
+        selectedPaths.value = []
+        selectedFilePath.value = path
+        detectedFormats.file = inspected[0].detected
+        formatAttempted.file = true
+        await loadMixedSelection(path, primary, 'loaded')
         return
       }
       clearMixedGnss()
-      const sppIndex = sppSelectionIndex(files.map((file) => file.name), inspected.map((item) => item.format))
+      const sppIndex = sppSelectionIndex(
+        files.map((file) => file.name),
+        inspected.map((item) => item.format),
+      )
       if (sppIndex >= 0) {
         const primary = files[sppIndex]
         const path = window.electronAPI?.getPathForFile(primary) || primary.name
@@ -1649,8 +1809,16 @@ export function useDevice() {
       // LiDAR MCAP 录像优先分发（避免被文本分支误吞）；一次拖入多个分片时合并为单会话加载
       const mcapFiles = inspected.filter((item) => item.format === 'mcap').map((item) => item.file)
       // GNSS-Raw 文件（RTCM 单文件 / RINEX obs+nav 组合）按名字识别，合并一次加载
-      const gnssRawFiles = inspected.filter((item) => item.format === 'rtcm3' || item.format === 'rinex').map((item) => item.file)
-      if (new Set(inspected.filter((item) => item.format === 'rtcm3' || item.format === 'rinex').map((item) => item.format)).size > 1) {
+      const gnssRawFiles = inspected
+        .filter((item) => item.format === 'rtcm3' || item.format === 'rinex')
+        .map((item) => item.file)
+      if (
+        new Set(
+          inspected
+            .filter((item) => item.format === 'rtcm3' || item.format === 'rinex')
+            .map((item) => item.format),
+        ).size > 1
+      ) {
         ElMessage.warning(t('app.toolbar.fileSelectionMixed'))
         return
       }
@@ -1661,8 +1829,19 @@ export function useDevice() {
         try {
           detectedFormats.file = detected
           formatAttempted.file = true
-          if (mode !== 'auto' && detected && detected.format !== mode && mode !== 'raw' && mode !== 'regex') {
-            ElMessage.warning(t('data.formatMismatch', { selected: FORMAT_LABELS[mode], detected: FORMAT_LABELS[detected.format] }))
+          if (
+            mode !== 'auto' &&
+            detected &&
+            detected.format !== mode &&
+            mode !== 'raw' &&
+            mode !== 'regex'
+          ) {
+            ElMessage.warning(
+              t('data.formatMismatch', {
+                selected: FORMAT_LABELS[mode],
+                detected: FORMAT_LABELS[detected.format],
+              }),
+            )
           }
           // 根据文件类型进行不同处理
           if (format === 'mcap') {
@@ -1686,12 +1865,18 @@ export function useDevice() {
             filePath.value = droppedPath
             dataSourceSettings.activeSource = 'file'
             saveDataSourceSettings()
-            const ok = await gnssRaw.loadFromFiles(gnssRawFiles, format === 'rtcm3' ? 'rtcm' : 'rnx')
+            const ok = await gnssRaw.loadFromFiles(
+              gnssRawFiles,
+              format === 'rtcm3' ? 'rtcm' : 'rnx',
+            )
             if (generation !== workspaceDataGeneration) return
             if (ok) continue
             throw new Error(gnssRaw.errorText.value)
           }
-          if (format !== 'raw' || !bytes.some((byte) => byte === 0 || byte < 9 || (byte > 13 && byte < 32))) {
+          if (
+            format !== 'raw' ||
+            !bytes.some((byte) => byte === 0 || byte < 9 || (byte > 13 && byte < 32))
+          ) {
             // 处理文本文件
             const droppedPath = window.electronAPI?.getPathForFile(file) || file.name
             selectedFiles.value = [file]
@@ -1710,9 +1895,7 @@ export function useDevice() {
             dataSourceSettings.activeSource = 'file'
             saveDataSourceSettings()
 
-            if (
-              isGnssSolutionParser(activeDataParser.value)
-            ) {
+            if (isGnssSolutionParser(activeDataParser.value)) {
               await filePlaybackService.stop()
               if (generation !== workspaceDataGeneration) return
               await loadGnssTimelineFile(file, 'loaded')
@@ -1721,8 +1904,16 @@ export function useDevice() {
 
             await handleTextFile(file)
           } else {
-            initFlowConsole(Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(' '))
-            ElMessage.warning(detected?.disabled ? t('data.formatDisabled', { format: FORMAT_LABELS[detected.format] }) : t('data.formatBinaryPreview'))
+            initFlowConsole(
+              Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(
+                ' ',
+              ),
+            )
+            ElMessage.warning(
+              detected?.disabled
+                ? t('data.formatDisabled', { format: FORMAT_LABELS[detected.format] })
+                : t('data.formatBinaryPreview'),
+            )
           }
         } catch (error) {
           if (generation !== workspaceDataGeneration) return
@@ -1835,16 +2026,22 @@ export function useDevice() {
 
     if (!friendlyName || !baudRate || !dataBits || !stopBits || !parity) return ''
 
-    const port = serialPorts.value.find(entry => entry.path === friendlyName)?.path
-      ?? extractSerialPortPath(friendlyName)
+    const port =
+      serialPorts.value.find((entry) => entry.path === friendlyName)?.path ??
+      extractSerialPortPath(friendlyName)
     if (!port) return ''
     if (globalDevice.value.type === 'serial' && globalDevice.value.connected === true) {
       const device = globalDevice.value
       if (
-        device.path === port && device.baudRate === Number(baudRate) &&
-        device.dataBits === Number(dataBits) && device.stopBits === Number(stopBits) &&
-        device.parity === parity && device.rts === rts && device.dtr === dtr
-      ) return port
+        device.path === port &&
+        device.baudRate === Number(baudRate) &&
+        device.dataBits === Number(dataBits) &&
+        device.stopBits === Number(stopBits) &&
+        device.parity === parity &&
+        device.rts === rts &&
+        device.dtr === dtr
+      )
+        return port
     }
     await closeCurrDevice()
     if (generation !== workspaceDataGeneration) return ''
@@ -1923,7 +2120,9 @@ export function useDevice() {
   // 使用带 scope 记忆的原生对话框: 数据接入的上次目录独立于其它模块记忆。
   const selectTargetFile = async () => {
     const generation = workspaceDataGeneration
-    const solutionParserSelected = dataSourceSettings.file.format !== 'auto' && isGnssSolutionParser(dataSourceSettings.file.parser)
+    const solutionParserSelected =
+      dataSourceSettings.file.format !== 'auto' &&
+      isGnssSolutionParser(dataSourceSettings.file.parser)
     const acceptGnssText = activeDataModes.value.includes('gnss') || solutionParserSelected
     // Web 构建没有原生对话框：退回隐藏的 input[type=file]，选择语义保持一致。
     if (!window.electronAPI?.openFileDialog) {
@@ -1942,7 +2141,10 @@ export function useDevice() {
         const kinds = await detectSelectionKinds(files, [])
         const allMcap = kinds.every((kind) => kind === 'mcap')
         const allRnx = kinds.every((kind) => kind === 'rinex')
-        const sppIndex = sppSelectionIndex(files.map((file) => file.name), kinds)
+        const sppIndex = sppSelectionIndex(
+          files.map((file) => file.name),
+          kinds,
+        )
         if (files.length > 1 && !allMcap && !allRnx && sppIndex < 0) {
           ElMessage.warning(t('app.toolbar.fileSelectionMixed'))
           return
@@ -2185,7 +2387,8 @@ export function useDevice() {
             globalDevice.value.connecting = false
             globalDevice.value.connected = true
             activeDataTransport.activate('serial', connectionId)
-            if(serialService.inbox.activate(connectionId))ElMessage.warning(t('data.openBufferOverflow'))
+            if (serialService.inbox.activate(connectionId))
+              ElMessage.warning(t('data.openBufferOverflow'))
           })
           .catch((error) => {
             if (attempt !== serialOpenAttempt || globalDevice.value !== device) return
@@ -2244,7 +2447,9 @@ export function useDevice() {
       detectedFormats[source] = undefined
     }
     if (logRecordingActive.value) void toggleLogRecording()
-    void closing.catch((error) => ElMessage.error(error instanceof Error ? error.message : String(error)))
+    void closing.catch((error) =>
+      ElMessage.error(error instanceof Error ? error.message : String(error)),
+    )
   }
 
   const closeCurrDevice = (): Promise<void> => {
@@ -2273,17 +2478,19 @@ export function useDevice() {
     } else return Promise.resolve()
 
     device.connecting = false
-    pendingDeviceClose = closing.then(() => {
-      if (globalDevice.value !== device) return
-      if (device.type === 'serial' || device.type === 'network') {
-        finishStreamDetection()
-        device.connected=false
-        activeDataTransport.clear(device.type)
-        stopLiveGnssHistory()
-      }
-    }).finally(() => {
-      pendingDeviceClose = undefined
-    })
+    pendingDeviceClose = closing
+      .then(() => {
+        if (globalDevice.value !== device) return
+        if (device.type === 'serial' || device.type === 'network') {
+          finishStreamDetection()
+          device.connected = false
+          activeDataTransport.clear(device.type)
+          stopLiveGnssHistory()
+        }
+      })
+      .finally(() => {
+        pendingDeviceClose = undefined
+      })
     return pendingDeviceClose
   }
 
@@ -2299,7 +2506,7 @@ export function useDevice() {
     const generation = workspaceDataGeneration
     if (!window.ipcRenderer || !file.path) throw new Error(t('app.handoff.loadUnavailable'))
     const format = file.format
-    if (format!=='nmea-rtcm3'&&!isTextFormat(format)) throw new Error('INVALID_HANDOFF_FORMAT')
+    if (format !== 'nmea-rtcm3' && !isTextFormat(format)) throw new Error('INVALID_HANDOFF_FORMAT')
     if (logRecordingActive.value) {
       ElMessage.warning(t('app.handoff.recordingActive'))
       return false
@@ -2360,9 +2567,13 @@ export function useDevice() {
       if (previousDevice.type === 'file' && previousDevice.path) {
         const reader: GnssTimelineReader = (onChunk, onProgress) =>
           textFileStreamService.read(previousDevice.path!, { onChunk, onProgress })
-        if(effectiveFormat('file')==='nmea-rtcm3'){
-          await loadMixedSelection(previousDevice.path,previousSelectedFiles[0]??previousDevice.path,'loaded')
-        }else if (isGnssSolutionParser(activeDataParser.value)) {
+        if (effectiveFormat('file') === 'nmea-rtcm3') {
+          await loadMixedSelection(
+            previousDevice.path,
+            previousSelectedFiles[0] ?? previousDevice.path,
+            'loaded',
+          )
+        } else if (isGnssSolutionParser(activeDataParser.value)) {
           await loadGnssTimelinePath(previousDevice.path, 'loaded')
         } else if (isTextFormat(previousSettings.file.format)) {
           await loadTextTimelineSource(reader)
@@ -2381,7 +2592,7 @@ export function useDevice() {
     fileStartOffset.value = 0
     dataSourceSettings.activeSource = 'file'
     dataSourceSettings.file.format = format
-    dataSourceSettings.file.parser = format==='nmea-rtcm3'?'nmea':format
+    dataSourceSettings.file.parser = format === 'nmea-rtcm3' ? 'nmea' : format
     if (format === 'regex' && file.regexPattern) {
       dataSourceSettings.file.regexPattern = file.regexPattern
     }
@@ -2392,9 +2603,10 @@ export function useDevice() {
 
     try {
       clearMixedGnss()
-      if(format==='nmea-rtcm3'){
-        if(!await loadMixedSelection(file.path,file.path,'loaded',targetAppId))throw new Error('HANDOFF_LOAD_FAILED')
-      }else if (loader === 'gnss') {
+      if (format === 'nmea-rtcm3') {
+        if (!(await loadMixedSelection(file.path, file.path, 'loaded', targetAppId)))
+          throw new Error('HANDOFF_LOAD_FAILED')
+      } else if (loader === 'gnss') {
         await loadGnssTimelinePath(file.path, 'loaded')
       } else {
         const target = applications.value.find((application) => application.id === targetAppId)
@@ -2407,9 +2619,8 @@ export function useDevice() {
             definition.funcMode === 'motor',
         )
         await loadTextTimelineSource(
-          (onChunk, onProgress) =>
-            textFileStreamService.read(file.path, { onChunk, onProgress }),
-          { projectFlow,mode:'loaded',readCheckpoints: checkpointReader(file.path) },
+          (onChunk, onProgress) => textFileStreamService.read(file.path, { onChunk, onProgress }),
+          { projectFlow, mode: 'loaded', readCheckpoints: checkpointReader(file.path) },
         )
       }
       if (generation !== workspaceDataGeneration) return false
@@ -2435,10 +2646,8 @@ export function useDevice() {
     return loadSingleFileHandoff(file, 'gnss')
   }
 
-  const loadTextFileHandoff = async (
-    file: AppHandoffFile,
-    targetAppId: string,
-  ): Promise<boolean> => loadSingleFileHandoff(file, 'text', targetAppId)
+  const loadTextFileHandoff = async (file: AppHandoffFile, targetAppId: string): Promise<boolean> =>
+    loadSingleFileHandoff(file, 'text', targetAppId)
 
   /**
    * 提交输入表单
@@ -2447,13 +2656,24 @@ export function useDevice() {
     const source = activeTab.value
     if (source === 'file' && filePath.value.trim()) {
       const path = filePath.value.trim()
-      const file = selectedFilePath.value === path ? selectedFile.value ?? undefined : undefined
+      const file = selectedFilePath.value === path ? (selectedFile.value ?? undefined) : undefined
       const detected = await detectSelectedFile(file, path)
       if (generation !== workspaceDataGeneration) return
       const chosen = dataSourceSettings.file.format
-      if(effectiveFormat('file')!=='nmea-rtcm3')clearMixedGnss()
-      if (chosen !== 'auto' && chosen !== 'raw' && chosen !== 'regex' && detected && detected.format !== chosen)
-        ElMessage.warning(t('data.formatMismatch', { selected: FORMAT_LABELS[chosen], detected: FORMAT_LABELS[detected.format] }))
+      if (effectiveFormat('file') !== 'nmea-rtcm3') clearMixedGnss()
+      if (
+        chosen !== 'auto' &&
+        chosen !== 'raw' &&
+        chosen !== 'regex' &&
+        detected &&
+        detected.format !== chosen
+      )
+        ElMessage.warning(
+          t('data.formatMismatch', {
+            selected: FORMAT_LABELS[chosen],
+            detected: FORMAT_LABELS[detected.format],
+          }),
+        )
       if (globalDevice.value.type === 'serial' || globalDevice.value.type === 'network')
         await closeCurrDevice()
       if (generation !== workspaceDataGeneration) return
@@ -2500,15 +2720,15 @@ export function useDevice() {
       const files = selectedFilePath.value === path ? selectedFiles.value : []
       const pathList = selectedFilePath.value === path ? selectedPaths.value : []
       const format = effectiveFormat('file')
-      if(format==='nmea-rtcm3'&&path){
-        dataSourceChangesCommitted=true
-        showInputDialog.value=false
-        await loadMixedSelection(path,files[0]??path,fileTimeTag.value?'replay':'loaded')
+      if (format === 'nmea-rtcm3' && path) {
+        dataSourceChangesCommitted = true
+        showInputDialog.value = false
+        await loadMixedSelection(path, files[0] ?? path, fileTimeTag.value ? 'replay' : 'loaded')
         return
       }
       if (format === 'rtcm3' && useRtcmSppHere() && path) {
         const recent = recentInputFilesStore.list().find((item) => item.path === path)
-        const inputs = files.length ? files : pathList.length ? pathList : recent?.paths ?? [path]
+        const inputs = files.length ? files : pathList.length ? pathList : (recent?.paths ?? [path])
         dataSourceChangesCommitted = true
         showInputDialog.value = false
         await loadRtcmSppSelection(path, inputs, fileTimeTag.value ? 'replay' : 'loaded')
@@ -2527,8 +2747,12 @@ export function useDevice() {
             const ok =
               files.length > 0
                 ? await gnssRaw.loadFromFiles(files, format === 'rtcm3' ? 'rtcm' : 'rnx')
-                : await gnssRaw.loadFromPaths(pathList.length > 1 ? pathList : [path], format === 'rtcm3' ? 'rtcm' : 'rnx')
-            if (!ok && generation === workspaceDataGeneration) throw new Error(gnssRaw.errorText.value)
+                : await gnssRaw.loadFromPaths(
+                    pathList.length > 1 ? pathList : [path],
+                    format === 'rtcm3' ? 'rtcm' : 'rnx',
+                  )
+            if (!ok && generation === workspaceDataGeneration)
+              throw new Error(gnssRaw.errorText.value)
           } catch (error) {
             if (generation !== workspaceDataGeneration) return
             ElMessage.error(
@@ -2539,8 +2763,16 @@ export function useDevice() {
         return
       }
     }
-    if (source === 'file' && effectiveFormat('file') === 'raw' && fileProbeBytes.some((byte) => byte === 0 || byte < 9 || (byte > 13 && byte < 32))) {
-      initFlowConsole(Array.from(fileProbeBytes, (byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(' '))
+    if (
+      source === 'file' &&
+      effectiveFormat('file') === 'raw' &&
+      fileProbeBytes.some((byte) => byte === 0 || byte < 9 || (byte > 13 && byte < 32))
+    ) {
+      initFlowConsole(
+        Array.from(fileProbeBytes, (byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(
+          ' ',
+        ),
+      )
       ElMessage.warning(t('data.formatBinaryPreview'))
       dataSourceChangesCommitted = true
       dataSourceSettings.activeSource = 'file'

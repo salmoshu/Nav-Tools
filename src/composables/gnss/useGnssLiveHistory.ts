@@ -14,8 +14,8 @@ interface LiveHistoryOptions {
   messages: ConsoleState
   timeline: FileTimeline
   generation(): number
-  maxTextLength?:number
-  maxMessageRows?:number
+  maxTextLength?: number
+  maxMessageRows?: number
   yieldToUi?: () => Promise<void>
 }
 
@@ -30,7 +30,7 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
   let generation = -1
   let receiving = false
   let revision = 0
-  const retained=new RetainedText(options.maxTextLength,options.maxMessageRows)
+  const retained = new RetainedText(options.maxTextLength, options.maxMessageRows)
   let stopping: Promise<boolean> | undefined
 
   function resetText(): void {
@@ -82,9 +82,9 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
   function append(text: string): void {
     if (!receiving || !captureTextMessages || !text) return
     observeClear()
-    const history=data.statusEpochHistory.value
-    retained.append(text,history.length ? history.getTimestamp(history.length-1) : 0)
-    if(retained.truncated) messages.historyTruncated.value=true
+    const history = data.statusEpochHistory.value
+    retained.append(text, history.length ? history.getTimestamp(history.length - 1) : 0)
+    if (retained.truncated) messages.historyTruncated.value = true
   }
 
   function stop(): Promise<boolean> {
@@ -100,7 +100,7 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
     data.attitude.setLive(false)
     if (!data.statusEpochHistory.value.length) return Promise.resolve(false)
 
-    const {chunks:source,length:total,headers,truncated,anchor}=retained.snapshot()
+    const { chunks: source, length: total, headers, truncated, anchor } = retained.snapshot()
     const valid = () => token === revision && runGeneration === options.generation()
     const indexMessages = async (): Promise<boolean> => {
       timeline.beginIndexing()
@@ -108,22 +108,26 @@ export function createGnssLiveHistory(options: LiveHistoryOptions) {
       messages.beginFileReplayMessages()
       const clock = new NumericEpochStore(['ROW'])
       const positionParser = new RtkSolutionParser()
-      for(const header of headers) positionParser.addLine(header)
-      messages.historyTruncated.value=truncated
+      for (const header of headers) positionParser.addLine(header)
+      messages.historyTruncated.value = truncated
       const startTimestamp = data.statusEpochHistory.value.getTimestamp(0)
-      let lastElapsed = truncated ? Math.max(0,anchor-startTimestamp):0
+      let lastElapsed = truncated ? Math.max(0, anchor - startTimestamp) : 0
       messages.setFileReplayElapsedResolver((line) => {
         const nmea = line.match(/^\s*\$..(?:GGA|RMC|GST|ZDA),(\d{6}(?:\.\d+)?),/)
-        const position = nmea ? null : positionParser.addLine(line) ?? positionParser.lastGap
+        const position = nmea ? null : (positionParser.addLine(line) ?? positionParser.lastGap)
         const clockText = nmea?.[1]
-        const validClock = nmeaClockMs(clockText)!==null && validateNmeaChecksum(line.trim())
+        const validClock = nmeaClockMs(clockText) !== null && validateNmeaChecksum(line.trim())
         const time = validClock ? clockText : position?.time
         if (time) {
           const index = clock.append(time, { ROW: 0 }, { replaceLast: true })
-          const first=clock.getTimestamp(0)
-          const near=anchor||startTimestamp
-          const dateOffset = first < MS_PER_DAY ? Math.round((near-first)/MS_PER_DAY)*MS_PER_DAY : 0
-          lastElapsed = Math.max(lastElapsed,first+dateOffset-startTimestamp+clock.getElapsedTime(index))
+          const first = clock.getTimestamp(0)
+          const near = anchor || startTimestamp
+          const dateOffset =
+            first < MS_PER_DAY ? Math.round((near - first) / MS_PER_DAY) * MS_PER_DAY : 0
+          lastElapsed = Math.max(
+            lastElapsed,
+            first + dateOffset - startTimestamp + clock.getElapsedTime(index),
+          )
         }
         return lastElapsed
       })

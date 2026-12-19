@@ -1,11 +1,7 @@
 // GNSS-Raw 分析层：列式数据集 -> 各面板视图模型。纯函数，供面板与单测复用。
 // 分析维度对齐 gnss-test 的 obs_quality（可见性/GF 漂移/伪距噪声/SNR）
 // 与 eph_update（iode 异常/译码失败/星历过期）两个主题。
-import {
-  GNSS_SYS,
-  type GnssRawDataset,
-  type GnssSatSeries,
-} from './types'
+import { GNSS_SYS, type GnssRawDataset, type GnssSatSeries } from './types'
 
 export const CLIGHT = 299792458
 
@@ -364,8 +360,7 @@ export function ephValidityS(isGlo: boolean, fitH: number): number {
 }
 
 export function analyzeEphemeris(dataset: GnssRawDataset, flapWindowS = 3600): EphAnalysis {
-  const endS =
-    dataset.epochTimes.length > 0 ? dataset.epochTimes[dataset.epochTimes.length - 1] : 0
+  const endS = dataset.epochTimes.length > 0 ? dataset.epochTimes[dataset.epochTimes.length - 1] : 0
   const bySat = new Map<string, typeof dataset.ephEvents>()
   for (const event of dataset.ephEvents) {
     const key = `${event.sys}:${event.prn}`

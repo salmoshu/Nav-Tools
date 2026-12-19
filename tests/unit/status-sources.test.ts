@@ -1,11 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getStatusSources, registerStatusSource, unregisterStatusSource, type StatusSourceDefinition } from '../../src/core/status/registry'
+import {
+  getStatusSources,
+  registerStatusSource,
+  unregisterStatusSource,
+  type StatusSourceDefinition,
+} from '../../src/core/status/registry'
 import { createStatusSource } from '../../src/core/status/createStatusSource'
 import { aggregateStatusSources } from '../../src/core/status/aggregate'
 
-function source(id: string, label: string, moduleIds: string[], status: Record<string, unknown>): StatusSourceDefinition {
+function source(
+  id: string,
+  label: string,
+  moduleIds: string[],
+  status: Record<string, unknown>,
+): StatusSourceDefinition {
   const set = new Set(moduleIds)
-  return createStatusSource({ id, label, match: ids => [...set].some(m => ids.has(m)), status: () => status })
+  return createStatusSource({
+    id,
+    label,
+    match: (ids) => [...set].some((m) => ids.has(m)),
+    status: () => status,
+  })
 }
 
 afterEach(() => {
@@ -17,7 +32,7 @@ describe('registry', () => {
   it('按注册顺序保存数据源', () => {
     registerStatusSource(source('a', 'A', ['x'], {}))
     registerStatusSource(source('b', 'B', ['x'], {}))
-    expect(getStatusSources().map(s => s.id)).toEqual(['a', 'b'])
+    expect(getStatusSources().map((s) => s.id)).toEqual(['a', 'b'])
   })
 
   it('同 id 重复注册替换旧定义并保持原位置（HMR 幂等）', () => {
@@ -25,7 +40,7 @@ describe('registry', () => {
     registerStatusSource(source('b', 'B', ['x'], {}))
     registerStatusSource(source('a', 'A', ['x'], { v: 2 }))
     const list = getStatusSources()
-    expect(list.map(s => s.id)).toEqual(['a', 'b'])
+    expect(list.map((s) => s.id)).toEqual(['a', 'b'])
     expect(list[0].getStatus()).toEqual({ v: 2 })
   })
 
@@ -69,7 +84,9 @@ describe('aggregateStatusSources', () => {
     registerStatusSource(source('flow', 'Flow', ['flow', 'motor'], { v: 1 }))
     // camera 应用（terminal 面板 moduleId=general）不应点亮 Flow 源
     expect(aggregateStatusSources(getStatusSources(), new Set(['general']))).toEqual({})
-    expect(aggregateStatusSources(getStatusSources(), new Set(['general', 'motor']))).toEqual({ v: 1 })
+    expect(aggregateStatusSources(getStatusSources(), new Set(['general', 'motor']))).toEqual({
+      v: 1,
+    })
   })
 })
 
@@ -77,7 +94,9 @@ describe('createStatusSource', () => {
   it('开发期对布尔字段警告一次', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const definition = createStatusSource({
-      id: 'x', label: 'X', match: () => true,
+      id: 'x',
+      label: 'X',
+      match: () => true,
       status: () => ({ on: true, v: 1 }),
     })
     definition.getStatus()
@@ -89,7 +108,9 @@ describe('createStatusSource', () => {
   it('无布尔字段时不警告', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const definition = createStatusSource({
-      id: 'x', label: 'X', match: () => true,
+      id: 'x',
+      label: 'X',
+      match: () => true,
       status: () => ({ v: 1, name: 'ok' }),
     })
     definition.getStatus()

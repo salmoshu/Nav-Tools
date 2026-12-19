@@ -149,7 +149,9 @@ describe('CommandBlockAssembler', () => {
 
   it('accepts ST-terminated markers', () => {
     const assembler = new CommandBlockAssembler()
-    assembler.feed(`${osc('A', '', ST)}$ x\r${osc('C', '', ST)}ok${osc('D', '1', ST)}${osc('A', '', ST)}`)
+    assembler.feed(
+      `${osc('A', '', ST)}$ x\r${osc('C', '', ST)}ok${osc('D', '1', ST)}${osc('A', '', ST)}`,
+    )
     const blocks = assembler.getBlocks()
     expect(blocks).toHaveLength(1)
     expect(blocks[0].exitCode).toBe(1)
@@ -192,12 +194,13 @@ describe('normalizeTerminalLayout', () => {
 
   it('overwrites on carriage return so progress rewrites keep only the final state', () => {
     // apt 风格:\r 同行重写(ConPTY 透传 CR)
-    expect(normalizeTerminalLayout('Reading package lists... 0%\rReading package lists... Done\n'))
-      .toBe('Reading package lists... Done')
-    // 真实捕获:进度循环 Progress: [ n%]\r 反复重写
     expect(
-      normalizeTerminalLayout('Progress: [ 1%]\rProgress: [ 2%]\rProgress: [ 3%]\r\r\n'),
-    ).toBe('Progress: [ 3%]')
+      normalizeTerminalLayout('Reading package lists... 0%\rReading package lists... Done\n'),
+    ).toBe('Reading package lists... Done')
+    // 真实捕获:进度循环 Progress: [ n%]\r 反复重写
+    expect(normalizeTerminalLayout('Progress: [ 1%]\rProgress: [ 2%]\rProgress: [ 3%]\r\r\n')).toBe(
+      'Progress: [ 3%]',
+    )
     // 无 EL 时较短的重写保留旧行尾部——与真实终端一致
     expect(normalizeTerminalLayout('aaaa bbbb\rxy\n')).toBe('xyaa bbbb')
   })

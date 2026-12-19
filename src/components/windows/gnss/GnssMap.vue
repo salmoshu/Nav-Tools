@@ -378,8 +378,13 @@ function emitViewChangeWithState(synchronized: boolean): void {
     (EARTH_CIRCUMFERENCE_METERS * Math.max(0.05, Math.cos((center.lat * Math.PI) / 180))) /
     Math.pow(2, map.getZoom() + 8)
   const view = props.viewSync
-  const offset = view ? createLocalFrame({latitude:view.anchorLatitude,longitude:view.anchorLongitude,height:0})
-    .project({latitude:center.lat,longitude:center.lng,height:0}) : undefined
+  const offset = view
+    ? createLocalFrame({
+        latitude: view.anchorLatitude,
+        longitude: view.anchorLongitude,
+        height: 0,
+      }).project({ latitude: center.lat, longitude: center.lng, height: 0 })
+    : undefined
   const centerE = view && offset ? view.anchorE + offset[0] : undefined
   const centerN = view && offset ? view.anchorN + offset[1] : undefined
   emit('view-change', {
@@ -408,10 +413,13 @@ function syncViewFromDeviation(): void {
     return
   }
 
-  const geodeticCenter = enuToLlh(view.centerE-view.anchorE, view.centerN-view.anchorN,0,
-    {latitude:view.anchorLatitude,longitude:view.anchorLongitude,height:0})
+  const geodeticCenter = enuToLlh(view.centerE - view.anchorE, view.centerN - view.anchorN, 0, {
+    latitude: view.anchorLatitude,
+    longitude: view.anchorLongitude,
+    height: 0,
+  })
   if (!geodeticCenter) return
-  const {latitude:centerLatitude,longitude:centerLongitude} = geodeticCenter
+  const { latitude: centerLatitude, longitude: centerLongitude } = geodeticCenter
   const widthPixels = Math.max(1, view.widthPixels || map.getSize().x)
   const centerLatitudeRadians = (centerLatitude * Math.PI) / 180
   const metersPerPixel = view.spanMeters / widthPixels

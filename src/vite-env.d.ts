@@ -95,10 +95,17 @@ interface Window {
     downloadUpdate: () => Promise<void>
     quitAndInstall: () => Promise<void>
     setUpdaterPrefs: (prefs: import('./core/update/UpdaterService').UpdaterPrefs) => void
-    binaryFileInfo: (path:string)=>Promise<{size:number;lastModified:number}>
-    binaryFileRead: (path:string,offset:number,length:number,lastModified:number)=>Promise<ArrayBuffer>
+    binaryFileInfo: (path: string) => Promise<{ size: number; lastModified: number }>
+    binaryFileRead: (
+      path: string,
+      offset: number,
+      length: number,
+      lastModified: number,
+    ) => Promise<ArrayBuffer>
     lidarMcapListFamily: (path: string) => Promise<string[]>
-    gnssSppFileInfo: (path: string) => Promise<{ size: number; lastModified: number; tag?: ArrayBuffer }>
+    gnssSppFileInfo: (
+      path: string,
+    ) => Promise<{ size: number; lastModified: number; tag?: ArrayBuffer }>
     gnssSppFileRead: (path: string, offset: number, length: number) => Promise<ArrayBuffer>
     dataFormatReadHead: (path: string) => Promise<ArrayBuffer>
     rtkPostRun: (
@@ -124,7 +131,10 @@ interface Window {
     ) => Promise<import('./core/gnsslib/RtkNavi').RtkNaviStatus>
     rtkNaviStop: (runId: string) => Promise<import('./core/gnsslib/RtkNavi').RtkNaviStatus>
     rtkNaviStatus: () => Promise<import('./core/gnsslib/RtkNavi').RtkNaviStatus>
-    rtkNaviChooseOutput: (defaultPath?: string, format?: import('./core/gnsslib/StarRtkOgConfig').StarRtkSolutionFormat) => Promise<string | null>
+    rtkNaviChooseOutput: (
+      defaultPath?: string,
+      format?: import('./core/gnsslib/StarRtkOgConfig').StarRtkSolutionFormat,
+    ) => Promise<string | null>
     takeGnssLaunch?: () => Promise<import('./core/handoff/AppHandoff').GnssLaunch | undefined>
     appHandoffCreateSolutionSnapshot?: (
       request: import('./core/handoff/AppHandoff').AppHandoffSnapshotRequest,

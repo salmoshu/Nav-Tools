@@ -1,6 +1,12 @@
 import { ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import type { CameraCalibrationConfig, CameraCalibrationStartResult } from '../../src/core/camera/CameraCalibrationTypes'
-import { CalibrationTargetCountError, type CameraCalibrationService } from './services/CameraCalibrationService'
+import type {
+  CameraCalibrationConfig,
+  CameraCalibrationStartResult,
+} from '../../src/core/camera/CameraCalibrationTypes'
+import {
+  CalibrationTargetCountError,
+  type CameraCalibrationService,
+} from './services/CameraCalibrationService'
 import type { CameraMeasurementAccessStore } from './services/CameraMeasurementAccessStore'
 import type { CameraMeasurementAccess } from './services/CameraSshMeasurementChannel'
 
@@ -30,46 +36,48 @@ function resolveCameraAccess(
 export function registerCameraCalibrationIpc(
   service: CameraCalibrationService,
   accessStore: CameraMeasurementAccessStore,
-  requireControlOwner: (event:IpcMainInvokeEvent)=>unknown,
-): ()=>void {
-  let owner: WebContents|undefined
-  const checkOwner=(sender:WebContents)=>{
-    if(owner && owner!==sender) throw new Error('请在启动观测的窗口操作')
+  requireControlOwner: (event: IpcMainInvokeEvent) => unknown,
+): () => void {
+  let owner: WebContents | undefined
+  const checkOwner = (sender: WebContents) => {
+    if (owner && owner !== sender) throw new Error('请在启动观测的窗口操作')
   }
   service.configure((state) => {
-    if(owner && !owner.isDestroyed())owner.send('camera-calibration-state',state)
+    if (owner && !owner.isDestroyed()) owner.send('camera-calibration-state', state)
   })
-  ipcMain.handle('camera-calibration-snapshot', (event) => owner && event.sender!==owner ? null : service.snapshot())
+  ipcMain.handle('camera-calibration-snapshot', (event) =>
+    owner && event.sender !== owner ? null : service.snapshot(),
+  )
   ipcMain.handle('camera-calibration-access', () => accessStore.load())
   function release() {
-    const sender=owner
-    if(!sender)return
-    owner=undefined
-    sender.removeListener('destroyed',release)
-    sender.removeListener('render-process-gone',release)
-    service.close(sender.id,true)
+    const sender = owner
+    if (!sender) return
+    owner = undefined
+    sender.removeListener('destroyed', release)
+    sender.removeListener('render-process-gone', release)
+    service.close(sender.id, true)
   }
-  for(const action of ['observe','reconnect'] as const) {
-    ipcMain.handle('camera-calibration-'+action, async (event, request:unknown)=>{
-      const sender=event.sender
+  for (const action of ['observe', 'reconnect'] as const) {
+    ipcMain.handle('camera-calibration-' + action, async (event, request: unknown) => {
+      const sender = event.sender
       checkOwner(sender)
       requireControlOwner(event)
-      const access=resolveCameraAccess(request,accessStore)
-      if(!owner) {
-        owner=sender
-        sender.once('destroyed',release)
-        sender.once('render-process-gone',release)
+      const access = resolveCameraAccess(request, accessStore)
+      if (!owner) {
+        owner = sender
+        sender.once('destroyed', release)
+        sender.once('render-process-gone', release)
       }
       try {
-        const state=await service[action](sender.id,access)
-        if(owner===sender && !sender.isDestroyed() && state.ssh?.state==='streaming'){
-          const hasPassword=accessStore.save(access)
-          return {...state,hasPassword}
+        const state = await service[action](sender.id, access)
+        if (owner === sender && !sender.isDestroyed() && state.ssh?.state === 'streaming') {
+          const hasPassword = accessStore.save(access)
+          return { ...state, hasPassword }
         }
-        if(owner===sender && !state.observing) release()
+        if (owner === sender && !state.observing) release()
         return state
-      } catch(error) {
-        if(owner===sender && !service.snapshot().observing)release()
+      } catch (error) {
+        if (owner === sender && !service.snapshot().observing) release()
         throw error
       }
     })
@@ -95,8 +103,8 @@ export function registerCameraCalibrationIpc(
   })
   ipcMain.handle('camera-calibration-close', (event) => {
     checkOwner(event.sender)
-    const state=service.close(event.sender.id)
-    if(!state.observing)release()
+    const state = service.close(event.sender.id)
+    if (!state.observing) release()
     return state
   })
   ipcMain.handle('camera-calibration-restore', (event) => {
@@ -105,5 +113,8 @@ export function registerCameraCalibrationIpc(
   })
   const timer = setInterval(() => service.tick(), 250)
   timer.unref()
-  return ()=>{clearInterval(timer);release()}
+  return () => {
+    clearInterval(timer)
+    release()
+  }
 }

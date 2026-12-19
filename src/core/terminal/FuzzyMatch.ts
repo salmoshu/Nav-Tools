@@ -63,11 +63,7 @@ function matchItem(query: string, text: string): { positions: number[]; score: n
  * @param items 候选项;假定已按时间先后排列(索引大 = 较新),较新的同分靠前
  * @param limit 最多返回条数
  */
-export function fuzzySearch<T>(
-  query: string,
-  items: T[],
-  limit = 20,
-): FuzzyMatch<T>[] {
+export function fuzzySearch<T>(query: string, items: T[], limit = 20): FuzzyMatch<T>[] {
   // 空查询:按「最新在前」原样返回,匹配刚打开搜索时的浏览习惯
   if (!query) {
     return items

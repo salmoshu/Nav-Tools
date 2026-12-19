@@ -23,14 +23,20 @@ export interface RosStampedMessage {
 export function messageHeader(value: unknown): RosHeader | undefined {
   if (!isObject(value)) return undefined
   const header = value.header ?? value.stamp
-  return isObject(header) ? header as RosHeader : undefined
+  return isObject(header) ? (header as RosHeader) : undefined
 }
 
 /** 保留整数纳秒，避免把相邻采样戳合并成一个浮点数。 */
 export function headerStampNs(header: RosHeader | undefined): bigint | undefined {
   const stamp = header?.stamp
-  if (!stamp || !Number.isInteger(stamp.sec) || !Number.isInteger(stamp.nanosec) ||
-      stamp.nanosec < 0 || stamp.nanosec >= 1_000_000_000) return undefined
+  if (
+    !stamp ||
+    !Number.isInteger(stamp.sec) ||
+    !Number.isInteger(stamp.nanosec) ||
+    stamp.nanosec < 0 ||
+    stamp.nanosec >= 1_000_000_000
+  )
+    return undefined
   return BigInt(stamp.sec) * 1_000_000_000n + BigInt(stamp.nanosec)
 }
 
@@ -62,11 +68,19 @@ export interface PolygonStampedMessage extends RosStampedMessage {
 }
 
 export interface PathMessage extends RosStampedMessage {
-  poses: ArrayLike<{ pose: { position: { x: number; y: number; z: number }; orientation: { x: number; y: number; z: number; w: number } } }>
+  poses: ArrayLike<{
+    pose: {
+      position: { x: number; y: number; z: number }
+      orientation: { x: number; y: number; z: number; w: number }
+    }
+  }>
 }
 
 export interface PoseStampedMessage extends RosStampedMessage {
-  pose: { position: { x: number; y: number; z: number }; orientation: { x: number; y: number; z: number; w: number } }
+  pose: {
+    position: { x: number; y: number; z: number }
+    orientation: { x: number; y: number; z: number; w: number }
+  }
 }
 
 /** Zero poses clears the live pedestrian; one pose is position-only (no heading). */
@@ -96,7 +110,12 @@ export interface OdometryMessage extends RosStampedMessage {
       orientation: { x: number; y: number; z: number; w: number }
     }
   }
-  twist: { twist: { linear: { x: number; y: number; z: number }; angular: { x: number; y: number; z: number } } }
+  twist: {
+    twist: {
+      linear: { x: number; y: number; z: number }
+      angular: { x: number; y: number; z: number }
+    }
+  }
 }
 
 export interface TwistMessage {
@@ -152,12 +171,21 @@ export function asPoseStamped(value: unknown): PoseStampedMessage | undefined {
 
 export function asPoseArray(value: unknown): PoseArrayMessage | undefined {
   if (!isObject(value) || !Array.isArray(value.poses) || value.poses.length > 1) return undefined
-  if (!value.poses.every((pose: unknown) => {
-    if (!isObject(pose) || !isObject(pose.position)) return false
-    const { x, y, z } = pose.position
-    return typeof x === 'number' && Number.isFinite(x) &&
-      typeof y === 'number' && Number.isFinite(y) && typeof z === 'number' && Number.isFinite(z)
-  })) return undefined
+  if (
+    !value.poses.every((pose: unknown) => {
+      if (!isObject(pose) || !isObject(pose.position)) return false
+      const { x, y, z } = pose.position
+      return (
+        typeof x === 'number' &&
+        Number.isFinite(x) &&
+        typeof y === 'number' &&
+        Number.isFinite(y) &&
+        typeof z === 'number' &&
+        Number.isFinite(z)
+      )
+    })
+  )
+    return undefined
   return value as unknown as PoseArrayMessage
 }
 
@@ -200,9 +228,10 @@ export function asTfMessage(value: unknown): TfMessage | undefined {
  * LaserScan → 雷达系下 xy 平铺数组。无效点（非有限值或超出量程）剔除。
  * 同时返回强度数组（与有效点一一对应；消息无强度字段时为 undefined）。
  */
-export function laserScanToXY(
-  scan: LaserScanMessage,
-): { xy: Float32Array; intensity: Float32Array | undefined } {
+export function laserScanToXY(scan: LaserScanMessage): {
+  xy: Float32Array
+  intensity: Float32Array | undefined
+} {
   const ranges = scan.ranges
   const useIntensity = !!scan.intensities && scan.intensities.length > 0
   const xy: number[] = []
@@ -218,7 +247,10 @@ export function laserScanToXY(
     xy.push(range * Math.cos(angle), range * Math.sin(angle))
     if (useIntensity) intensity.push(scan.intensities![i])
   }
-  return { xy: Float32Array.from(xy), intensity: useIntensity ? Float32Array.from(intensity) : undefined }
+  return {
+    xy: Float32Array.from(xy),
+    intensity: useIntensity ? Float32Array.from(intensity) : undefined,
+  }
 }
 
 const FLOAT32_TYPE = 7
@@ -236,7 +268,7 @@ export function pointCloud2ToXYZ(cloud: PointCloud2Message): Float32Array {
   const pointStep = cloud.point_step > 0 ? cloud.point_step : 12
   const width = Number(cloud.width) || 0
   const height = Number(cloud.height) || 0
-  const pointCount = Math.max(0, Math.floor((width * height) || cloud.data.length / pointStep))
+  const pointCount = Math.max(0, Math.floor(width * height || cloud.data.length / pointStep))
   const out = new Float32Array(pointCount * 3)
   const view = toDataView(cloud.data)
   if (!view) return out
@@ -302,7 +334,11 @@ export function normalizeOccupancyCells(
 }
 
 /** 栅格 origin（Pose，odom 系）→ 平面位姿。 */
-export function occupancyOriginPose(grid: OccupancyGridMessage): { x: number; y: number; yaw: number } {
+export function occupancyOriginPose(grid: OccupancyGridMessage): {
+  x: number
+  y: number
+  yaw: number
+} {
   const origin = grid.info.origin
   return {
     x: origin.position?.x ?? 0,
@@ -319,9 +355,13 @@ export function quaternionToYaw(q: { x: number; y: number; z: number; w: number 
 }
 
 /** Odometry → base_link 在 odom 系下的位姿。 */
-export function odometryToPose(
-  odom: OdometryMessage,
-): { x: number; y: number; yaw: number; v: number; w: number } {
+export function odometryToPose(odom: OdometryMessage): {
+  x: number
+  y: number
+  yaw: number
+  v: number
+  w: number
+} {
   const position = odom.pose.pose.position
   const orientation = odom.pose.pose.orientation
   const twist = odom.twist?.twist

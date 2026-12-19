@@ -148,7 +148,14 @@ export interface SceneFrameData {
 /** 绘图面板的预提取时间序列（加载时一次性构建）。 */
 export interface LidarPlotSeries {
   cmd: { t: Float64Array; v: Float64Array; w: Float64Array }
-  odom: { t: Float64Array; x: Float64Array; y: Float64Array; yaw: Float64Array; v: Float64Array; w: Float64Array }
+  odom: {
+    t: Float64Array
+    x: Float64Array
+    y: Float64Array
+    yaw: Float64Array
+    v: Float64Array
+    w: Float64Array
+  }
   scores: {
     t: Float64Array
     planMs: Float64Array

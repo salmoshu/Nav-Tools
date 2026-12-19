@@ -284,14 +284,18 @@
             :title="logExpanded ? t('common.iap.collapseLog') : t('common.iap.expandLog')"
             @click="logExpanded = !logExpanded"
           >
-            <el-icon class="iap-log-chevron" :class="{ expanded: logExpanded }"><ArrowDown /></el-icon>
+            <el-icon class="iap-log-chevron" :class="{ expanded: logExpanded }"
+              ><ArrowDown
+            /></el-icon>
             <strong>{{ t('common.iap.log') }}</strong>
           </button>
           <el-button size="small" text @click="logs = []">{{ t('common.iap.clearLog') }}</el-button>
         </div>
         <div class="iap-log-collapse" :class="{ expanded: logExpanded }">
           <div class="iap-log-collapse-inner">
-            <pre ref="logElement" class="iap-log">{{ logs.join('\n') || t('common.iap.waiting') }}</pre>
+            <pre ref="logElement" class="iap-log">{{
+              logs.join('\n') || t('common.iap.waiting')
+            }}</pre>
           </div>
         </div>
       </section>
@@ -464,12 +468,16 @@ async function importTemplates(): Promise<void> {
 async function startUpgrade(): Promise<void> {
   try {
     logs.value = []
-    await window.ipcRenderer.invoke('iap-upgrade-start', {
-      filePath: firmwarePath.value,
-      fileName: firmwareName.value,
-      protocolName: selectedTemplate.value?.name || t('common.iap.customProtocol'),
-      config: cloneIapConfig(config),
-    }, activeDataTransport.connectionId)
+    await window.ipcRenderer.invoke(
+      'iap-upgrade-start',
+      {
+        filePath: firmwarePath.value,
+        fileName: firmwareName.value,
+        protocolName: selectedTemplate.value?.name || t('common.iap.customProtocol'),
+        config: cloneIapConfig(config),
+      },
+      activeDataTransport.connectionId,
+    )
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
   }

@@ -125,8 +125,12 @@ const terminalCredentialService = new TerminalCredentialService(
 configureDialogDirectoryMemory(app.getPath('userData'))
 registerTerminalIpc(terminalService, terminalCredentialService)
 const cameraMeasurementStore = new CameraMeasurementAccessStore(app.getPath('userData'))
-const disposeCalibration=registerCameraCalibrationIpc(cameraCalibrationService, cameraMeasurementStore,bindCameraControl)
-const cameraScriptInjector=new CameraScriptInjector()
+const disposeCalibration = registerCameraCalibrationIpc(
+  cameraCalibrationService,
+  cameraMeasurementStore,
+  bindCameraControl,
+)
+const cameraScriptInjector = new CameraScriptInjector()
 registerCameraScriptIpc(cameraScriptInjector, cameraMeasurementStore)
 registerLidarIpc()
 registerGnssRawIpc()
@@ -576,23 +580,25 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-const shutdown=new ShutdownCoordinator({
+const shutdown = new ShutdownCoordinator({
   串口和网络: shutdownPrimary,
-  录制:()=>logRecordingService.stopAll(),
-  注入:()=>dataInjectionService.stop(),
-  固件升级:()=>iapUpgradeService.cancelAndWait(),
-  终端:()=>terminalService.closeAll(),
-  回放:()=>filePlaybackService.stopAll(),
-  文本文件:()=>textFileStreamService.closeAll(),
-  视频:()=>cameraStreamService.stopAll(),
-  相机脚本:()=>cameraScriptInjector.stop(),
-  相机测量:()=>{
+  录制: () => logRecordingService.stopAll(),
+  注入: () => dataInjectionService.stop(),
+  固件升级: () => iapUpgradeService.cancelAndWait(),
+  终端: () => terminalService.closeAll(),
+  回放: () => filePlaybackService.stopAll(),
+  文本文件: () => textFileStreamService.closeAll(),
+  视频: () => cameraStreamService.stopAll(),
+  相机脚本: () => cameraScriptInjector.stop(),
+  相机测量: () => {
     disposeCalibration()
     return stopCameraMeasurement()
   },
-  窗口:()=>{for(const id of resizeIntervals.keys())stopWindowResize(id)},
+  窗口: () => {
+    for (const id of resizeIntervals.keys()) stopWindowResize(id)
+  },
 })
-app.on('before-quit',(event)=>shutdown.beforeQuit(event,()=>app.quit()))
+app.on('before-quit', (event) => shutdown.beforeQuit(event, () => app.quit()))
 
 app.on('activate', () => {
   const allWindows = BrowserWindow.getAllWindows()

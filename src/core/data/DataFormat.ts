@@ -1,4 +1,4 @@
-import {sniffMixedGnss} from './MixedGnss'
+import { sniffMixedGnss } from './MixedGnss'
 import { detectGnssTextParser } from './GnssTextFormat'
 import { splitCsvLine } from './TextRecordParser'
 import { validateNmeaChecksum } from './NmeaStreamParser'
@@ -22,7 +22,7 @@ export const FORMAT_LABELS: Record<DataFormat, string> = {
   raw: 'Raw',
   regex: 'Regex',
   rtcm3: 'RTCM3',
-  'nmea-rtcm3':'NMEA + RTCM3',
+  'nmea-rtcm3': 'NMEA + RTCM3',
   rinex: 'RINEX',
   nmea: 'NMEA',
   'rtklib-pos': 'RTKLIB POS',
@@ -67,8 +67,9 @@ export function detectDataFormat(
   const magic = [0x89, 0x4d, 0x43, 0x41, 0x50, 0x30, 0x0d, 0x0a]
   if (bytes.length >= magic.length && magic.every((value, i) => bytes[i] === value))
     return has('mcap') ? found('mcap') : undefined
-  if (sniffMixedGnss(bytes))return has('nmea-rtcm3')?found('nmea-rtcm3'):undefined
-  if (/\.(?:nmea&rtcm3?|rtcm3?&nmea)$/i.test(name)&&has('nmea-rtcm3'))return found('nmea-rtcm3','extension')
+  if (sniffMixedGnss(bytes)) return has('nmea-rtcm3') ? found('nmea-rtcm3') : undefined
+  if (/\.(?:nmea&rtcm3?|rtcm3?&nmea)$/i.test(name) && has('nmea-rtcm3'))
+    return found('nmea-rtcm3', 'extension')
   if (sniffRtcm(bytes, bytes.length)) return has('rtcm3') ? found('rtcm3') : undefined
   if (sniffRnx(bytes)) return has('rinex') ? found('rinex') : undefined
 

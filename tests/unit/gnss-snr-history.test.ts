@@ -3,11 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useNmea } from '@/composables/gnss/useNmea'
 import { calculateNmeaChecksum } from '@/core/data/NmeaStreamParser'
-import {
-  SnrHistoryStore,
-  formatSnrEpochLabel,
-  snrHistoryKey,
-} from '@/core/gnss/SnrHistoryStore'
+import { SnrHistoryStore, formatSnrEpochLabel, snrHistoryKey } from '@/core/gnss/SnrHistoryStore'
 import { assignSnrSeriesColors, shiftHexLightness } from '@/core/gnss/SnrSeriesColors'
 
 function withChecksum(sentenceWithoutChecksum: string): string {

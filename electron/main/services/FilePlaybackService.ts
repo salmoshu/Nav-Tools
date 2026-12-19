@@ -61,7 +61,10 @@ export function parseRtklibTimeTag(
     throw new Error(`RTKLIB 时间戳文件头无效: ${tagPath}`)
   }
 
-  const bytes = tag.subarray(0, 60).toString('ascii').match(/^TIMETAG RTKLIB Nav-Tools end(32|64)/)?.[1]
+  const bytes = tag
+    .subarray(0, 60)
+    .toString('ascii')
+    .match(/^TIMETAG RTKLIB Nav-Tools end(32|64)/)?.[1]
   if (bytes) filePositionBytes = bytes === '64' ? 8 : 4
   const entries: TimeTagEntry[] = []
   const recordSize = 4 + filePositionBytes
@@ -104,7 +107,7 @@ export function buildReplayCheckpoints(
   if (positions === 'end') {
     const points = entries.map(({ tick, position }) => ({ tick, position }))
     const last = points[points.length - 1]
-    if (last.position < fileSize) points.push({tick:last.tick, position:fileSize})
+    if (last.position < fileSize) points.push({ tick: last.tick, position: fileSize })
     return points
   }
   const checkpoints = entries.map((entry, index) => ({
@@ -122,7 +125,7 @@ export function buildReplayCheckpoints(
 // Nav-Bridge uses the position where the next timed interval starts.
 function checkpointsForFile(tag: Buffer, entries: TimeTagEntry[], size: number, tagPath: string) {
   validateTimeTagPositions(entries, size, tagPath)
-  const own = tag.subarray(0,60).toString('ascii').startsWith('TIMETAG RTKLIB Nav-Tools')
+  const own = tag.subarray(0, 60).toString('ascii').startsWith('TIMETAG RTKLIB Nav-Tools')
   return buildReplayCheckpoints(entries, size, own ? 'end' : 'start')
 }
 
@@ -209,7 +212,7 @@ export class FilePlaybackService {
 
   private async run(session: PlaybackSession): Promise<void> {
     const decoder = new StringDecoder('utf8')
-    const {checkpoints} = session
+    const { checkpoints } = session
     const startedAt = Date.now()
     let position = 0
     let checkpointIndex = 0

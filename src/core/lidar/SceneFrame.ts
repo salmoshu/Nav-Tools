@@ -65,8 +65,10 @@ export function buildSceneFrameData(
   const transforms = RecordedTransforms.forDocument(doc)
   const hasPlannerState = doc.topicInfo(LIDAR_TOPICS.plannerState) !== undefined
   const legacyTiming = !transforms.hasDynamicTf && !hasPlannerState
-  if (legacyTiming) warnings.push('旧录像缺少动态 TF：历史回退使用当前里程计，缓存几何的采样世界锚点不可靠')
-  if (!hasPlannerState) warnings.push('缺少 /planner_state：逐帧停止原因、输入新鲜度与执行状态不可确认')
+  if (legacyTiming)
+    warnings.push('旧录像缺少动态 TF：历史回退使用当前里程计，缓存几何的采样世界锚点不可靠')
+  if (!hasPlannerState)
+    warnings.push('缺少 /planner_state：逐帧停止原因、输入新鲜度与执行状态不可确认')
 
   // ——— 车体位姿与雷达外参 ———
   const odomEntry = frame.entries.get(LIDAR_TOPICS.odom)
@@ -103,7 +105,11 @@ export function buildSceneFrameData(
 
   const baseToWorld = (xy: Float32Array): Float32Array =>
     hasOdom ? transformXY(xy, odomX!, odomY!, odomYaw!) : xy
-  const toWorld = (xy: Float32Array, entry: CurrentMessage, legacyFrame: string): Float32Array | undefined => {
+  const toWorld = (
+    xy: Float32Array,
+    entry: CurrentMessage,
+    legacyFrame: string,
+  ): Float32Array | undefined => {
     const exact = transforms.toWorld(xy, entry.message, entry.logTimeNs)
     if (exact) return exact
     if (!legacyTiming) {
@@ -113,7 +119,8 @@ export function buildSceneFrameData(
     const frameId = messageHeader(entry.message)?.frame_id ?? legacyFrame
     if (frameId === 'odom_est') return xy
     if (frameId === 'base_link') return baseToWorld(xy)
-    if (frameId === 'laser') return baseToWorld(transformXY(xy, laserOffsetX, laserOffsetY, laserYaw))
+    if (frameId === 'laser')
+      return baseToWorld(transformXY(xy, laserOffsetX, laserOffsetY, laserYaw))
     warnings.push(`${entry.topic} 未知坐标系 ${frameId}，几何已隐藏`)
     return undefined
   }
@@ -209,14 +216,21 @@ export function buildSceneFrameData(
   // observation. Unlike trajectories, a nav_hold frame may still observe a person.
   let targetXY: { x: number; y: number } | undefined
   const targetEntry = frame.entries.get(LIDAR_TOPICS.target)
-  if (targetEntry && (!hasPlannerState ||
-      targetEntry.logTimeNs === frame.entries.get(LIDAR_TOPICS.plannerState)?.logTimeNs)) {
+  if (
+    targetEntry &&
+    (!hasPlannerState ||
+      targetEntry.logTimeNs === frame.entries.get(LIDAR_TOPICS.plannerState)?.logTimeNs)
+  ) {
     const target = asPoseArray(targetEntry.message)
     if (!target) warnings.push('/target 消息结构异常，行人位置已隐藏')
     else if (target.poses.length === 1) {
       const { x, y } = target.poses[0].position
       // /target is new-format only: never apply the legacy nearest-odom fallback.
-      const world = transforms.toWorld(Float32Array.of(x, y), targetEntry.message, targetEntry.logTimeNs)
+      const world = transforms.toWorld(
+        Float32Array.of(x, y),
+        targetEntry.message,
+        targetEntry.logTimeNs,
+      )
       if (world) targetXY = { x: world[0], y: world[1] }
       else warnings.push('/target 缺少对应 Header 采样时间的精确 TF，行人位置已隐藏')
     }
@@ -259,22 +273,27 @@ export function buildSceneFrameData(
   for (const topic of [LIDAR_TOPICS.localMap, LIDAR_TOPICS.localMapPath]) {
     const entry = frame.entries.get(topic)
     if (entry && (stateEvent === undefined || entry.logTimeNs !== stateEvent)) {
-      warnings.push(`${topic} 缓存数据：事件年龄 ${Math.max(0, (frame.timeNs - entry.logTimeNs) / 1e6).toFixed(1)} ms`)
+      warnings.push(
+        `${topic} 缓存数据：事件年龄 ${Math.max(0, (frame.timeNs - entry.logTimeNs) / 1e6).toFixed(1)} ms`,
+      )
     }
   }
   if (bestEntry && hasPlannerState && bestEntry.logTimeNs !== planEvent) {
     warnings.push('旧帧 DWA 轨迹已隐藏；当前 /planner_state 未提供同帧观测')
   } else if (bestEntry && !hasPlannerState && bestEntry.logTimeNs < frame.timeNs) {
-    warnings.push(`/traj_best 历史数据：事件年龄 ${((frame.timeNs - bestEntry.logTimeNs) / 1e6).toFixed(1)} ms`)
+    warnings.push(
+      `/traj_best 历史数据：事件年龄 ${((frame.timeNs - bestEntry.logTimeNs) / 1e6).toFixed(1)} ms`,
+    )
   }
 
   // ——— 里程计轨迹（估计位姿的历史） ———
   let odomTrailXY: Float32Array | undefined
   if (odomEntry) {
     const startNs = doc.startNs
-    odomTrailXY = options.trailSeries && startNs !== undefined
-      ? trailFromSeries(options.trailSeries, frame.timeNs - startNs, trailMaxPoints)
-      : buildTrail(doc, odomEntry.index, trailMaxPoints)
+    odomTrailXY =
+      options.trailSeries && startNs !== undefined
+        ? trailFromSeries(options.trailSeries, frame.timeNs - startNs, trailMaxPoints)
+        : buildTrail(doc, odomEntry.index, trailMaxPoints)
   }
 
   return {
@@ -306,7 +325,10 @@ export function buildSceneFrameData(
 
 /** 里程计历史轨迹：0..currentIndex 降采样取点（odom_est 系）。 */
 function buildTrail(doc: McapDocument, currentIndex: number, maxPoints: number): Float32Array {
-  const total = Math.max(0, Math.min(currentIndex + 1, doc.topicInfo(LIDAR_TOPICS.odom)?.messageCount ?? 0))
+  const total = Math.max(
+    0,
+    Math.min(currentIndex + 1, doc.topicInfo(LIDAR_TOPICS.odom)?.messageCount ?? 0),
+  )
   if (total === 0) return new Float32Array(0)
   const stride = Math.max(1, Math.ceil(total / Math.max(1, maxPoints)))
   const points: number[] = []

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach,beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   buildOpenComponentArg,
   parseOpenComponentArg,
@@ -24,7 +24,9 @@ describe('parseOpenComponentArg', () => {
 
   it('returns undefined for unknown or missing ids', () => {
     expect(parseOpenComponentArg(['Nav-Tools.exe'])).toBeUndefined()
-    expect(parseOpenComponentArg(['Nav-Tools.exe', '--open-component=no-such-panel'])).toBeUndefined()
+    expect(
+      parseOpenComponentArg(['Nav-Tools.exe', '--open-component=no-such-panel']),
+    ).toBeUndefined()
     expect(parseOpenComponentArg(['Nav-Tools.exe', '--open-component='])).toBeUndefined()
   })
 
@@ -35,11 +37,13 @@ describe('parseOpenComponentArg', () => {
 })
 
 describe('writeIcoFromPngDataUrl', () => {
-  let tempDir:string
-  beforeEach(async()=>{tempDir=await fs.mkdtemp(path.join(os.tmpdir(),'nav-tools-ico-test-'))})
+  let tempDir: string
+  beforeEach(async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'nav-tools-ico-test-'))
+  })
 
   afterEach(async () => {
-    if(tempDir)await fs.rm(tempDir, { recursive: true, force: true })
+    if (tempDir) await fs.rm(tempDir, { recursive: true, force: true })
   })
 
   it('writes a single-frame PNG-compressed ICO container', async () => {

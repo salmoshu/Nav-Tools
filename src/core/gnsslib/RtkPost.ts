@@ -265,7 +265,8 @@ export function defaultRtkPostOutputPath(
 }
 
 export function rtkPostRequiresBase(
-  request: Pick<RtkPostSettings, 'engine' | 'options' | 'rtklibExParameters'> & StarRtkOgConfigFields,
+  request: Pick<RtkPostSettings, 'engine' | 'options' | 'rtklibExParameters'> &
+    StarRtkOgConfigFields,
 ): boolean {
   if (request.engine === 'starrtk') {
     try {
@@ -286,7 +287,8 @@ export function rtkPostRequiresBase(
 
 function starRtkPostPaths(request: RtkPostSettings) {
   const { runtime, passthrough, parameters } = inspectStarRtkOgConfig(
-    request.starRtkConfigContent ?? '', 'postprocess',
+    request.starRtkConfigContent ?? '',
+    'postprocess',
   )
   const relative = !starRtkIsSinglePoint({ ...parameters, ...request.starRtkParameters })
   const rover = optionalPath(request.roverObsPath) || runtime.rover
@@ -300,17 +302,27 @@ function starRtkPostPaths(request: RtkPostSettings) {
   if (!isStarRtkProfileFormat(request.options?.outputFormat)) {
     throw new Error('StarRTK-OG 输出格式无效')
   }
-  const format = request.starRtkUseProfileFormat ? parameters['out-solformat'] : request.options.outputFormat
-  validateStarRtkMovingBase({ ...parameters, ...request.starRtkParameters }, !!format?.startsWith('moving-base'))
+  const format = request.starRtkUseProfileFormat
+    ? parameters['out-solformat']
+    : request.options.outputFormat
+  validateStarRtkMovingBase(
+    { ...parameters, ...request.starRtkParameters },
+    !!format?.startsWith('moving-base'),
+  )
   // Any positional argument makes OG ignore *all* profile inputs. Only supply a
   // complete replacement set when the user selected different input files.
   const fromProfile = (file: string | undefined, original: string | undefined) =>
-    !file || file === original ||
+    !file ||
+    file === original ||
     (!!original && file === fileFromGnssProfile(request.starRtkConfigPath ?? '', original))
-  const nativeInputs = navigation.length <= 1 && fromProfile(rover, runtime.rover) &&
-    fromProfile(base, runtime.base) && fromProfile(navigation[0], runtime.navigation)
-  const futureInputs = ['inputs', 'rover', 'navigation', 'base', 'pos1-posmode']
-    .some((key) => passthrough.has(key))
+  const nativeInputs =
+    navigation.length <= 1 &&
+    fromProfile(rover, runtime.rover) &&
+    fromProfile(base, runtime.base) &&
+    fromProfile(navigation[0], runtime.navigation)
+  const futureInputs = ['inputs', 'rover', 'navigation', 'base', 'pos1-posmode'].some((key) =>
+    passthrough.has(key),
+  )
   if (nativeInputs && (futureInputs || (rover && (!relative || base) && navigation.length))) {
     return { inputs: [], output }
   }
@@ -422,12 +434,17 @@ function appendRtkPostTimeArgs(args: string[], options: RtkPostOptions): void {
 
 export function buildStarRtkPostConfig(request: RtkPostSettings): string {
   const source = request.starRtkConfigContent ?? ''
-  const keepFormat = request.starRtkUseProfileFormat ??
+  const keepFormat =
+    request.starRtkUseProfileFormat ??
     inspectStarRtkOgConfig(source, 'postprocess').passthrough.has('out-solformat')
-  return mergeStarRtkOgConfig(source, {
-    ...request.starRtkParameters,
-    ...(keepFormat ? {} : { 'out-solformat': request.options.outputFormat }),
-  }, 'postprocess')
+  return mergeStarRtkOgConfig(
+    source,
+    {
+      ...request.starRtkParameters,
+      ...(keepFormat ? {} : { 'out-solformat': request.options.outputFormat }),
+    },
+    'postprocess',
+  )
 }
 
 export class RtkPostSolutionParser {
@@ -494,7 +511,9 @@ export class RtkPostSolutionParser {
       const quality = validQuality(fields[6])
       return quality === null ? null : nmeaQualityToRtkQuality(quality)
     }
-    return this.coordinateParser.addLine(line)?.quality ?? this.coordinateParser.lastGap?.quality ?? null
+    return (
+      this.coordinateParser.addLine(line)?.quality ?? this.coordinateParser.lastGap?.quality ?? null
+    )
   }
 }
 

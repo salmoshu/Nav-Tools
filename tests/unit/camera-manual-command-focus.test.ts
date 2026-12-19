@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-const cameraParametersSource = readFileSync('src/components/windows/common/CameraParameters.vue', 'utf8')
+const cameraParametersSource = readFileSync(
+  'src/components/windows/common/CameraParameters.vue',
+  'utf8',
+)
 
 describe('v1.7.13 camera manual command focus restore', () => {
   it('keeps the command textarea focusable after Ctrl+Enter send', () => {

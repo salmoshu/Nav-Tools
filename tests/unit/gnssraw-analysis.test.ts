@@ -212,7 +212,12 @@ describe('computeGfSeries', () => {
   it('returns null when frequency unknown or dual carrier missing', () => {
     const builder = new GnssRawDatasetBuilder(() => 0)
     builder.push([
-      makeEpoch(100, [makeSat(GNSS_SYS.GPS, 1, [{ code: 1, l: 1e6 }, { code: 2, l: 8e5 }])]),
+      makeEpoch(100, [
+        makeSat(GNSS_SYS.GPS, 1, [
+          { code: 1, l: 1e6 },
+          { code: 2, l: 8e5 },
+        ]),
+      ]),
     ])
     expect(computeGfSeries(builder.result().sats['1:1'])).toBeNull()
   })
@@ -303,15 +308,11 @@ describe('computeSnrPerSat', () => {
 
   it('drops NaN/zero SNR samples and skips empty slots', () => {
     const builder = new GnssRawDatasetBuilder(stubCodeFreq)
-    builder.push([
-      makeEpoch(100, [makeSat(GNSS_SYS.GPS, 1, [{ code: 1, snr: 42 }, { code: 2 }])]),
-    ])
+    builder.push([makeEpoch(100, [makeSat(GNSS_SYS.GPS, 1, [{ code: 1, snr: 42 }, { code: 2 }])])])
     builder.push([
       makeEpoch(101, [makeSat(GNSS_SYS.GPS, 1, [{ code: 1, snr: Number.NaN }, { code: 2 }])]),
     ])
-    builder.push([
-      makeEpoch(102, [makeSat(GNSS_SYS.GPS, 1, [{ code: 1, snr: 46 }, { code: 2 }])]),
-    ])
+    builder.push([makeEpoch(102, [makeSat(GNSS_SYS.GPS, 1, [{ code: 1, snr: 46 }, { code: 2 }])])])
     const rows = computeSnrPerSat(builder.result())
     // slot0 只有 2 个有效样本(0 与 NaN 剔除);slot1 全为 0 -> 整槽跳过
     expect(rows).toHaveLength(1)

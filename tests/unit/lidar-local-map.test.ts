@@ -30,9 +30,18 @@ const BASE = 1_000_000_000n
 /** 车体在 odom (10,0) 朝 +x；栅格 origin (2,3) yaw=90°，4×3、0.5m；A* 路径两个点。 */
 async function buildLocalMapDoc(options: { shortData?: boolean } = {}): Promise<McapDocument> {
   const cells = [
-    100, 0, -1, 65, // 第一行：占据 / 空闲 / 未知 / 阈值占据
-    64, 1, -128, 0, // 第二行：阈值下空闲 / 空闲 / 未知 / 空闲
-    100, 100, 0, -1,
+    100,
+    0,
+    -1,
+    65, // 第一行：占据 / 空闲 / 未知 / 阈值占据
+    64,
+    1,
+    -128,
+    0, // 第二行：阈值下空闲 / 空闲 / 未知 / 空闲
+    100,
+    100,
+    0,
+    -1,
   ]
   const localMap: BagChannelInput = {
     topic: '/local_map',
@@ -58,7 +67,15 @@ async function buildLocalMapDoc(options: { shortData?: boolean } = {}): Promise<
     topic: '/local_map_path',
     schemaName: 'nav_msgs/msg/Path',
     schemaText: SCHEMA_PATH,
-    messages: [{ logTimeNs: BASE, message: makePath('odom_est', 0, 0, [[1, 1], [2.5, 1.5]]) }],
+    messages: [
+      {
+        logTimeNs: BASE,
+        message: makePath('odom_est', 0, 0, [
+          [1, 1],
+          [2.5, 1.5],
+        ]),
+      },
+    ],
   }
   const odom: BagChannelInput = {
     topic: '/odom_est',
@@ -101,9 +118,18 @@ describe('OccupancyGrid → LocalMapView', () => {
     expect(cells).toBeInstanceOf(Uint8Array)
     expect(cells.length).toBe(12)
     expect([...cells]).toEqual([
-      CELL_OCCUPIED, CELL_FREE, CELL_UNKNOWN, CELL_OCCUPIED,
-      CELL_FREE, CELL_FREE, CELL_UNKNOWN, CELL_FREE,
-      CELL_OCCUPIED, CELL_OCCUPIED, CELL_FREE, CELL_UNKNOWN,
+      CELL_OCCUPIED,
+      CELL_FREE,
+      CELL_UNKNOWN,
+      CELL_OCCUPIED,
+      CELL_FREE,
+      CELL_FREE,
+      CELL_UNKNOWN,
+      CELL_FREE,
+      CELL_OCCUPIED,
+      CELL_OCCUPIED,
+      CELL_FREE,
+      CELL_UNKNOWN,
     ])
   })
 
@@ -143,7 +169,12 @@ describe('normalizeOccupancyCells / asOccupancyGrid 边界', () => {
   it('normalizeOccupancyCells：阈值 65，负数一律未知', () => {
     const cells = normalizeOccupancyCells([0, 64, 65, 100, -1, -128], 3, 2)
     expect([...cells!]).toEqual([
-      CELL_FREE, CELL_FREE, CELL_OCCUPIED, CELL_OCCUPIED, CELL_UNKNOWN, CELL_UNKNOWN,
+      CELL_FREE,
+      CELL_FREE,
+      CELL_OCCUPIED,
+      CELL_OCCUPIED,
+      CELL_UNKNOWN,
+      CELL_UNKNOWN,
     ])
     expect(normalizeOccupancyCells([0, 1], 3, 2)).toBeUndefined()
     expect(normalizeOccupancyCells([], 0, 0)).toBeUndefined()
@@ -152,8 +183,18 @@ describe('normalizeOccupancyCells / asOccupancyGrid 边界', () => {
   it('asOccupancyGrid：缺 info/data 或尺寸非法时拒绝', () => {
     expect(asOccupancyGrid(undefined)).toBeUndefined()
     expect(asOccupancyGrid({})).toBeUndefined()
-    expect(asOccupancyGrid({ info: { resolution: 0.5, width: 2, height: 2, origin: { position: { x: 0, y: 0, z: 0 } } }, data: 'nope' })).toBeUndefined()
-    expect(asOccupancyGrid({ info: { resolution: 0, width: 2, height: 2, origin: { position: { x: 0, y: 0, z: 0 } } }, data: [0, 0, 0, 0] })).toBeUndefined()
+    expect(
+      asOccupancyGrid({
+        info: { resolution: 0.5, width: 2, height: 2, origin: { position: { x: 0, y: 0, z: 0 } } },
+        data: 'nope',
+      }),
+    ).toBeUndefined()
+    expect(
+      asOccupancyGrid({
+        info: { resolution: 0, width: 2, height: 2, origin: { position: { x: 0, y: 0, z: 0 } } },
+        data: [0, 0, 0, 0],
+      }),
+    ).toBeUndefined()
     const grid = makeOccupancyGrid('odom_est', 0, 0, 0.5, 2, 2, { x: 1, y: -1 }, [0, 0, 0, 0])
     expect(asOccupancyGrid(grid)).toBeDefined()
     expect(occupancyOriginPose(asOccupancyGrid(grid)!)).toEqual({ x: 1, y: -1, yaw: 0 })
@@ -210,7 +251,9 @@ describe('parseDwaScores：local_map 嵌套组字段', () => {
   })
 
   it('组存在但缺子键时缺省给默认值', () => {
-    const scores = parseDwaScores(baseJson + groupJson([[LOCAL_MAP_SCORE_KEYS.navHold, true]]) + '}')
+    const scores = parseDwaScores(
+      baseJson + groupJson([[LOCAL_MAP_SCORE_KEYS.navHold, true]]) + '}',
+    )
     expect(scores!.local_map).toEqual({
       blk: false,
       nav_hold: true,

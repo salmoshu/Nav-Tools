@@ -1,6 +1,6 @@
 // RTCM 二进制流文件获取与识别：Electron 走主进程 IPC，Web 降级 File API。
 // 扩展名之外提供内容嗅探——实际采样（如 RTCM_test）可能没有扩展名。
-import {openBinarySource,readBytes,type BinarySource} from '../file/BinarySource'
+import { openBinarySource, readBytes, type BinarySource } from '../file/BinarySource'
 import { classifyRinexFile as classifyRinexFileContent } from './RinexFileAccess'
 import type { GnssRawKind } from './types'
 
@@ -13,7 +13,7 @@ export interface LoadedRtcmBytes {
   path?: string
   sizeBytes: number
   head: Uint8Array
-  source:BinarySource
+  source: BinarySource
 }
 
 /** 常见 RTCM 扩展名（不含无扩展名采样，交给内容嗅探） */
@@ -116,7 +116,10 @@ export function sniffRtcm(bytes: Uint8Array, probeBytes = 8192, minFrames = 2): 
     }
     const len = ((bytes[i + 1] & 0x03) << 8) | bytes[i + 2]
     const frameEnd = i + 3 + len + 3
-    if (frameEnd > limit) { i++; continue } // 噪声中的伪帧头可能出现在有效帧之前
+    if (frameEnd > limit) {
+      i++
+      continue
+    } // 噪声中的伪帧头可能出现在有效帧之前
     const crc = crc24q(bytes, i, 3 + len)
     const expected = (bytes[frameEnd - 3] << 16) | (bytes[frameEnd - 2] << 8) | bytes[frameEnd - 1]
     if (crc === expected) {
@@ -131,20 +134,20 @@ export function sniffRtcm(bytes: Uint8Array, probeBytes = 8192, minFrames = 2): 
 
 /** 从本地路径读取（仅 Electron）。 */
 export async function readRtcmFromPath(path: string): Promise<LoadedRtcmBytes> {
-  const source=await openBinarySource(path)
-  const head=await readBytes(source,0,Math.min(8192,source.size))
-  return {name:rtcmBasename(path),path,sizeBytes:source.size,source,head}
+  const source = await openBinarySource(path)
+  const head = await readBytes(source, 0, Math.min(8192, source.size))
+  return { name: rtcmBasename(path), path, sizeBytes: source.size, source, head }
 }
 
 /** 浏览器 File 对象（拖拽 / input[type=file] / Web 构建共用）。 */
 export async function readRtcmFromFile(file: File): Promise<LoadedRtcmBytes> {
-  const source=await openBinarySource(file)
-  const head=await readBytes(source,0,Math.min(8192,source.size))
+  const source = await openBinarySource(file)
+  const head = await readBytes(source, 0, Math.min(8192, source.size))
   const path =
     typeof window !== 'undefined' && window.electronAPI?.getPathForFile
       ? window.electronAPI.getPathForFile(file)
       : undefined
-  return {name:file.name,path:path||undefined,sizeBytes:source.size,source,head}
+  return { name: file.name, path: path || undefined, sizeBytes: source.size, source, head }
 }
 
 export function rtcmBasename(path: string): string {

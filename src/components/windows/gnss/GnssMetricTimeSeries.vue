@@ -712,7 +712,8 @@ function drawAxes(): void {
       context.fillStyle = colors.textMuted
       context.textAlign = tick === 0 ? 'left' : tick === xTickCount ? 'right' : 'center'
       context.textBaseline = 'top'
-      if (!props.hideTimeLabels) context.fillText(store.formatTime(index), x, layout.top + plotHeight + 9)
+      if (!props.hideTimeLabels)
+        context.fillText(store.formatTime(index), x, layout.top + plotHeight + 9)
     }
 
     if (selectionTimeMs.value !== null) {
@@ -737,7 +738,9 @@ function drawAxes(): void {
           const x = layout.left + plotWidth * ratio
           const cursorColor =
             primaryVisible.value && primaryIndex >= 0
-              ? primarySeriesColor(normalizeFixStatusQuality(store.getValue('QUALITY', primaryIndex)))
+              ? primarySeriesColor(
+                  normalizeFixStatusQuality(store.getValue('QUALITY', primaryIndex)),
+                )
               : props.referenceColor
           context.strokeStyle = cursorColor
           context.lineWidth = 1.5

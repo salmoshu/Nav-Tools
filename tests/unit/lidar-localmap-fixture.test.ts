@@ -38,8 +38,6 @@ function frameAt(doc: McapDocument, timeNs: number): CurrentFrame {
 }
 
 describe('真实车端样例 localmap-sample.mcap 联调校验', () => {
-  
-
   it('/local_map 多条可解：结构完整、data 长度 == width*height、值域 int8 合法', async () => {
     const doc = await loadDoc()
     const count = doc.topicInfo(LIDAR_TOPICS.localMap)!.messageCount

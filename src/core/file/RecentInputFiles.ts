@@ -23,7 +23,9 @@ export class RecentInputFiles {
 
   public list(): RecentInputFile[] {
     this.migrateLegacy()
-    return this.storage.read<RecentInputFile[]>(RECENT_KEY, [], isRecentFileArray).slice(0, MAX_ENTRIES)
+    return this.storage
+      .read<RecentInputFile[]>(RECENT_KEY, [], isRecentFileArray)
+      .slice(0, MAX_ENTRIES)
   }
 
   public record(entry: { path: string; name: string; sizeBytes: number; paths?: string[] }): void {
@@ -52,7 +54,9 @@ export class RecentInputFiles {
       const existing = byPath.get(item.path)
       if (!existing || item.openedAt > existing.openedAt) byPath.set(item.path, item)
     }
-    const merged = [...byPath.values()].sort((a, b) => b.openedAt - a.openedAt).slice(0, MAX_ENTRIES)
+    const merged = [...byPath.values()]
+      .sort((a, b) => b.openedAt - a.openedAt)
+      .slice(0, MAX_ENTRIES)
     this.storage.write(RECENT_KEY, merged)
     this.storage.remove(LEGACY_MCAP_KEY)
   }

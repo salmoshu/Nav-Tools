@@ -65,8 +65,10 @@
         <div class="control-group">
           <span class="control-label">{{ t('gnss.signal.satelliteScope') }}</span>
           <el-select
-v-model="satelliteScope" :aria-label="t('gnss.signal.satelliteScope')"
-            class="constellation-select">
+            v-model="satelliteScope"
+            :aria-label="t('gnss.signal.satelliteScope')"
+            class="constellation-select"
+          >
             <el-option :label="t('gnss.signal.allSatellites')" value="all" />
             <el-option :label="t('gnss.signal.usedSatellites')" value="used" />
           </el-select>
@@ -557,7 +559,8 @@ function updateChartData() {
 
   // 过滤数据
   let filteredData = satelliteSnrData.value.filter(
-    (satellite) => satellite.positionKnown !== false && (satelliteScope.value === 'all' || satellite.usedInFix),
+    (satellite) =>
+      satellite.positionKnown !== false && (satelliteScope.value === 'all' || satellite.usedInFix),
   )
 
   // 按星座过滤

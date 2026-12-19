@@ -18,7 +18,12 @@
           </small>
         </span>
       </div>
-      <el-button type="text" class="remove-btn" :title="t('app.statusbar.removeCard')" @click="showStatusBar = false">
+      <el-button
+        type="text"
+        class="remove-btn"
+        :title="t('app.statusbar.removeCard')"
+        @click="showStatusBar = false"
+      >
         <el-icon><Close /></el-icon>
       </el-button>
     </div>
@@ -71,7 +76,9 @@
                 <!-- 只为自定义属性显示删除按钮 -->
                 <template
                   v-if="
-                    flowStore.customStatusConfigs.some((config) => config.fieldName === element[0]) &&
+                    flowStore.customStatusConfigs.some(
+                      (config) => config.fieldName === element[0],
+                    ) &&
                     (!flowData.value ||
                       typeof flowData.value !== 'object' ||
                       !('rawDataKeys' in flowData.value) ||
@@ -83,8 +90,8 @@
                     type="text"
                     size="small"
                     :title="t('app.statusbar.delete')"
-                  class="delete-status-btn"
-                  @click="deleteCustomStatus(element[0])"
+                    class="delete-status-btn"
+                    @click="deleteCustomStatus(element[0])"
                   >
                     <el-icon><Delete /></el-icon>
                   </el-button>
@@ -95,7 +102,9 @@
         </template>
       </draggable>
       <div v-if="!hasMonitorStatus" class="status-empty">
-        <span class="status-empty-icon"><el-icon><DataAnalysis /></el-icon></span>
+        <span class="status-empty-icon"
+          ><el-icon><DataAnalysis /></el-icon
+        ></span>
         <strong>{{ t('app.statusbar.emptyTitle') }}</strong>
         <small>{{ t('app.statusbar.emptyHint') }}</small>
       </div>
@@ -143,12 +152,14 @@
     <!-- 可用字段列表 -->
     <div class="dialog-content">
       <div class="available-fields">
-          <div class="status-section-heading">
+        <div class="status-section-heading">
           <div>
             <h4>{{ t('app.statusbar.availableFields') }}</h4>
             <p>{{ t('app.statusbar.clickField') }}</p>
           </div>
-          <el-tag size="small" type="info">{{ t('app.statusbar.fieldCount', { v: availableFields.length }) }}</el-tag>
+          <el-tag size="small" type="info">{{
+            t('app.statusbar.fieldCount', { v: availableFields.length })
+          }}</el-tag>
         </div>
         <div v-if="availableFields.length > 0" class="fields-list">
           <div
@@ -174,7 +185,11 @@
           label-position="top"
           @submit.prevent
         >
-          <el-form-item :label="t('app.statusbar.fieldName')" prop="fieldName" :disabled="isEditMode">
+          <el-form-item
+            :label="t('app.statusbar.fieldName')"
+            prop="fieldName"
+            :disabled="isEditMode"
+          >
             <!-- 编辑模式 -->
             <el-input
               v-if="isEditMode"
@@ -518,15 +533,19 @@ const resetDialog = () => {
 
 const deleteCustomStatus = (fieldName: string) => {
   // 弹出确认对话框
-  ElMessageBox.confirm(t('app.statusbar.deleteConfirm', { v: fieldName }), t('app.statusbar.deleteConfirmTitle'), {
-    confirmButtonText: t('app.confirm'),
-    confirmButtonClass: 'el-button--danger',
-    cancelButtonText: t('app.cancel'),
-    type: 'warning',
-    customClass: 'app-message-box',
-    closeOnClickModal: true,
-    closeOnPressEscape: true,
-  })
+  ElMessageBox.confirm(
+    t('app.statusbar.deleteConfirm', { v: fieldName }),
+    t('app.statusbar.deleteConfirmTitle'),
+    {
+      confirmButtonText: t('app.confirm'),
+      confirmButtonClass: 'el-button--danger',
+      cancelButtonText: t('app.cancel'),
+      type: 'warning',
+      customClass: 'app-message-box',
+      closeOnClickModal: true,
+      closeOnPressEscape: true,
+    },
+  )
     .then(() => {
       flowStore.removeCustomStatus(fieldName)
     })
@@ -751,9 +770,13 @@ const snapToEdge = () => {
  * 公式编辑
  */
 import { setMonacoFieldWords } from '@/composables/useStatusManager'
-watch(availableFields, (newFields) => {
-  setMonacoFieldWords(newFields)
-}, { immediate: true })
+watch(
+  availableFields,
+  (newFields) => {
+    setMonacoFieldWords(newFields)
+  },
+  { immediate: true },
+)
 
 function createCodeEditor1() {
   createCodeEditor()
@@ -790,12 +813,11 @@ onUnmounted(() => {
   position: fixed;
   box-sizing: border-box;
   color: var(--app-text);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--el-color-primary) 4%, var(--app-surface)) 0,
-      var(--app-surface) 150px
-    );
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--el-color-primary) 4%, var(--app-surface)) 0,
+    var(--app-surface) 150px
+  );
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -838,12 +860,11 @@ onUnmounted(() => {
   color: var(--app-text);
   cursor: grab;
   padding: 0 10px 0 12px;
-  background:
-    linear-gradient(
-      135deg,
-      color-mix(in srgb, var(--el-color-primary) 10%, var(--app-surface)) 0%,
-      var(--app-surface-muted) 75%
-    );
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--el-color-primary) 10%, var(--app-surface)) 0%,
+    var(--app-surface-muted) 75%
+  );
   border-bottom: 1px solid var(--app-border);
   width: 100%;
   box-sizing: border-box;

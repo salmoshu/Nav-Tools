@@ -1,7 +1,10 @@
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { POWERSHELL_PROMPT_INTEGRATION, TerminalService } from '../../electron/main/services/TerminalService'
+import {
+  POWERSHELL_PROMPT_INTEGRATION,
+  TerminalService,
+} from '../../electron/main/services/TerminalService'
 import { createNodeTerminalServiceHost } from '../../electron/main/services/TerminalServiceHost'
 import { sshConnectionKey, type SshConnectionProfile } from '@/core/terminal/TerminalTypes'
 

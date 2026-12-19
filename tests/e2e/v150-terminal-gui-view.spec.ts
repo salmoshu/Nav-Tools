@@ -5,14 +5,17 @@ const BEL = String.fromCharCode(7)
 const osc133 = (letter: string, params = '') =>
   `${ESC}]133;${letter}${params ? `;${params}` : ''}${BEL}`
 
-function seedTerminalApp(page: import('@playwright/test').Page, options: {
-  appId: string
-  paneId: string
-  session: Record<string, unknown>
-  presentation?: 'gui'
-  scrollback: string
-  directoryEntries?: Array<Record<string, unknown>>
-}) {
+function seedTerminalApp(
+  page: import('@playwright/test').Page,
+  options: {
+    appId: string
+    paneId: string
+    session: Record<string, unknown>
+    presentation?: 'gui'
+    scrollback: string
+    directoryEntries?: Array<Record<string, unknown>>
+  },
+) {
   const { appId, paneId, session, presentation, scrollback, directoryEntries = [] } = options
   const application = {
     id: appId,
@@ -104,9 +107,7 @@ test('renders command blocks in GUI view and toggles back to the terminal view',
   await expect(guiView).toHaveCount(0)
   await expect(page.locator('.xterm-host')).toBeVisible()
   await expect
-    .poll(() =>
-      page.evaluate(() => localStorage.getItem('nav-tools:terminal-layout:v3') || ''),
-    )
+    .poll(() => page.evaluate(() => localStorage.getItem('nav-tools:terminal-layout:v3') || ''))
     .toContain('"presentation":"terminal"')
 })
 
@@ -204,15 +205,14 @@ test('submits commands from the GUI input bar and recalls them with arrow keys',
   await expect(input).toHaveValue('')
   await expect
     .poll(() =>
-      page.evaluate(
-        () =>
-          (
-            window as unknown as {
-              __ipcInvokeLog?: Array<{ channel: string; payload: unknown }>
-            }
-          )
-            .__ipcInvokeLog?.filter((call) => call.channel === 'terminal-session-write')
-            .map((call) => call.payload),
+      page.evaluate(() =>
+        (
+          window as unknown as {
+            __ipcInvokeLog?: Array<{ channel: string; payload: unknown }>
+          }
+        ).__ipcInvokeLog
+          ?.filter((call) => call.channel === 'terminal-session-write')
+          .map((call) => call.payload),
       ),
     )
     .toEqual([{ sessionId: 'gui-input-session', data: 'echo hello\r' }])
@@ -258,15 +258,14 @@ test('opens a context menu on command blocks and shows scroll-to-bottom after sc
   await expect(menu).toHaveCount(0)
   await expect
     .poll(() =>
-      page.evaluate(
-        () =>
-          (
-            window as unknown as {
-              __ipcInvokeLog?: Array<{ channel: string; payload: unknown }>
-            }
-          )
-            .__ipcInvokeLog?.filter((call) => call.channel === 'clipboard-write-text')
-            .map((call) => call.payload),
+      page.evaluate(() =>
+        (
+          window as unknown as {
+            __ipcInvokeLog?: Array<{ channel: string; payload: unknown }>
+          }
+        ).__ipcInvokeLog
+          ?.filter((call) => call.channel === 'clipboard-write-text')
+          .map((call) => call.payload),
       ),
     )
     .toEqual([output.replace(/\r\n/g, '\n')])
@@ -281,7 +280,9 @@ test('opens a context menu on command blocks and shows scroll-to-bottom after sc
   await expect(scrollButton).toBeVisible()
   await scrollButton.click()
   await expect(scrollButton).toBeHidden()
-  const maxScrollTop = await blocks.evaluate((element) => element.scrollHeight - element.clientHeight)
+  const maxScrollTop = await blocks.evaluate(
+    (element) => element.scrollHeight - element.clientHeight,
+  )
   await expect(blocks).toHaveJSProperty('scrollTop', maxScrollTop)
 })
 

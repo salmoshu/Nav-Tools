@@ -363,12 +363,14 @@ describe('NMEA GNSS status extraction', () => {
       total: 4,
       complete: true,
     })
-    expect(nmea.satelliteSnrData.value).toEqual(expect.arrayContaining([
-      expect.objectContaining({ prn: 3, constellation: 'GPS' }),
-      expect.objectContaining({ prn: 3, constellation: 'QZSS', snr: 40 }),
-      expect.objectContaining({ prn: 10, constellation: 'QZSS', snr: 38 }),
-      expect.objectContaining({ prn: 2, constellation: 'QZSS', snr: 43 }),
-    ]))
+    expect(nmea.satelliteSnrData.value).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ prn: 3, constellation: 'GPS' }),
+        expect.objectContaining({ prn: 3, constellation: 'QZSS', snr: 40 }),
+        expect.objectContaining({ prn: 10, constellation: 'QZSS', snr: 38 }),
+        expect.objectContaining({ prn: 2, constellation: 'QZSS', snr: 43 }),
+      ]),
+    )
     expect(useGnssStore().status.satsVisible).toBe('4')
   })
 
@@ -433,21 +435,31 @@ describe('NMEA GNSS status extraction', () => {
     const nmea = useNmea()
     const gga = (time: string) =>
       `$GPGGA,${time},3110.7353943,N,12124.3158362,E,1,01,1.0,5.754,M,10.841,M,,`
-    nmea.processRawData([
-      '$GPGSV,1,1,01,05,45,120,41,1',
-      '$GPGSV,1,1,01,05,,,50,4',
-      gga('091214'),
-      '$GPGSV,1,1,01,05,46,122,49,4',
-      gga('091215'),
-    ].map(withChecksum).join('\n') + '\n')
+    nmea.processRawData(
+      [
+        '$GPGSV,1,1,01,05,45,120,41,1',
+        '$GPGSV,1,1,01,05,,,50,4',
+        gga('091214'),
+        '$GPGSV,1,1,01,05,46,122,49,4',
+        gga('091215'),
+      ]
+        .map(withChecksum)
+        .join('\n') + '\n',
+    )
 
     expect(nmea.satelliteEpochHistory.value.getSample(0).total).toBe(1)
     expect(nmea.satelliteSnrData.value[0].signals?.map(({ id }) => id)).toEqual(['nmea:4'])
     nmea.applyTimelineEpoch(0)
     const [satellite] = nmea.satelliteSnrData.value
     expect(satellite).toMatchObject({ elevation: 45, azimuth: 120, snr: 50 })
-    expect(satellite.signals?.map(({ band, snr }) => [band, snr])).toEqual([['L1', 41], ['L2', 50]])
-    expect(nmea.snrHistory.value.getSeries('GPS-5/nmea:1').map(({ snr }) => snr)).toEqual([41, null])
+    expect(satellite.signals?.map(({ band, snr }) => [band, snr])).toEqual([
+      ['L1', 41],
+      ['L2', 50],
+    ])
+    expect(nmea.snrHistory.value.getSeries('GPS-5/nmea:1').map(({ snr }) => snr)).toEqual([
+      41,
+      null,
+    ])
     expect(nmea.snrHistory.value.getSeries('GPS-5/nmea:4').map(({ snr }) => snr)).toEqual([50, 49])
   })
 

@@ -33,9 +33,27 @@ async function buildSampleDoc(): Promise<McapDocument> {
     schemaText: SCHEMA_PATH,
     // 板上形态：同一次规划的多条候选 = 同戳多条消息
     messages: [
-      { logTimeNs: BASE_NS, message: makePath('base_link', 100, 0, [[0, 0], [1, 0]]) },
-      { logTimeNs: BASE_NS, message: makePath('base_link', 100, 0, [[0, 0], [0.5, 0.5]]) },
-      { logTimeNs: BASE_NS + 200_000_000n, message: makePath('base_link', 102, 0, [[0, 0], [2, 0]]) },
+      {
+        logTimeNs: BASE_NS,
+        message: makePath('base_link', 100, 0, [
+          [0, 0],
+          [1, 0],
+        ]),
+      },
+      {
+        logTimeNs: BASE_NS,
+        message: makePath('base_link', 100, 0, [
+          [0, 0],
+          [0.5, 0.5],
+        ]),
+      },
+      {
+        logTimeNs: BASE_NS + 200_000_000n,
+        message: makePath('base_link', 102, 0, [
+          [0, 0],
+          [2, 0],
+        ]),
+      },
     ],
   }
   const cmds: BagChannelInput = {
@@ -72,7 +90,8 @@ describe('McapDocument', () => {
 
   it('解码 LaserScan 为结构化对象（TypedArray ranges）', async () => {
     const doc = await buildSampleDoc()
-    const message = doc.decodeByIndex('/scan_raw', 1) as { angle_min: number; ranges: Float32Array } | undefined
+    const message = doc.decodeByIndex('/scan_raw', 1) as
+      { angle_min: number; ranges: Float32Array } | undefined
     expect(message).toBeDefined()
     expect(message!.ranges).toBeInstanceOf(Float32Array)
     expect([...message!.ranges]).toEqual([1, 2, 3])

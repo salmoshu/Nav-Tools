@@ -144,7 +144,9 @@ export interface FileTreeDownloadAggregate {
   error?: string
 }
 
-export function aggregateFileTreeDownloads(queue: FileTreeDownloadQueue): FileTreeDownloadAggregate {
+export function aggregateFileTreeDownloads(
+  queue: FileTreeDownloadQueue,
+): FileTreeDownloadAggregate {
   let runningCount = 0
   let successCount = 0
   let failedCount = 0
@@ -311,10 +313,13 @@ export function formatTransferPair(transferred: number, total: number): Transfer
   const MB = 1024 * 1024
   const GB = 1024 * 1024 * 1024
   const scale =
-    total < KB ? { scale: 1, unit: 'B' }
-    : total < MB ? { scale: KB, unit: 'KB' }
-    : total < GB ? { scale: MB, unit: 'MB' }
-    : { scale: GB, unit: 'GB' }
+    total < KB
+      ? { scale: 1, unit: 'B' }
+      : total < MB
+        ? { scale: KB, unit: 'KB' }
+        : total < GB
+          ? { scale: MB, unit: 'MB' }
+          : { scale: GB, unit: 'GB' }
   return {
     transferred: (transferred / scale.scale).toFixed(1),
     total: (total / scale.scale).toFixed(1),
@@ -354,4 +359,3 @@ export function fileTreeRingIndeterminateDasharray(radius: number = FILE_TREE_RI
 export function formatTransferPairText(pair: TransferBytesPair): string {
   return `${pair.transferred}/${pair.total} ${pair.unit}`
 }
-

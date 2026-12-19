@@ -318,8 +318,7 @@ export class CanvasTrajectoryRenderer implements TrajectoryRenderer {
     // 细灰连线：先画线，质量分色圆点覆盖其上（与 WebGL 路径一致的点线形态）。
     // 当前处于数据坐标 transform，线宽需按 x 向缩放换算回像素（等比例视口下 sx==sy）
     if (this.points.length >= 2) {
-      const scaleX =
-        (this.cssWidth / (this.viewport.maxX - this.viewport.minX)) * this.dpr
+      const scaleX = (this.cssWidth / (this.viewport.maxX - this.viewport.minX)) * this.dpr
       this.ctx.strokeStyle = TRACK_LINE_COLOR_CSS
       this.ctx.lineWidth = Math.max(0.1, (TRACK_LINE_WIDTH_PX * this.dpr) / Math.abs(scaleX))
       this.ctx.lineJoin = 'round'

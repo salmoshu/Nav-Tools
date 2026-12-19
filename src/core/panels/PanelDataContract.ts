@@ -9,9 +9,9 @@ export interface PanelDataContract {
 }
 
 const ALL_FORMATS: readonly DataFormat[] = ['raw', 'regex', ...DETECTABLE_FORMATS]
-const GNSS_FORMATS: readonly DataFormat[] = ['nmea', 'rtklib-pos','nmea-rtcm3']
+const GNSS_FORMATS: readonly DataFormat[] = ['nmea', 'rtklib-pos', 'nmea-rtcm3']
 const RECORD_FORMATS: readonly DataFormat[] = ['json', 'csv', 'regex']
-const GNSSRAW_FORMATS: readonly DataFormat[] = ['rtcm3', 'rinex','nmea-rtcm3']
+const GNSSRAW_FORMATS: readonly DataFormat[] = ['rtcm3', 'rinex', 'nmea-rtcm3']
 
 function consumer(pipeline: PanelDataPipeline, formats: readonly DataFormat[]): PanelDataContract {
   return { role: 'consumer', pipeline, formats }
@@ -23,7 +23,7 @@ export const PANEL_DATA_CONTRACTS: Readonly<Record<string, PanelDataContract>> =
   'flow-deviation': consumer('records', RECORD_FORMATS),
   'gnss-deviation': consumer('gnss', GNSS_FORMATS),
   'gnss-signals': consumer('gnss', GNSS_FORMATS),
-  'sky-plot': consumer('gnss', ['nmea','nmea-rtcm3']),
+  'sky-plot': consumer('gnss', ['nmea', 'nmea-rtcm3']),
   'gnssraw-frames': consumer('gnssraw', GNSSRAW_FORMATS),
   'gnssraw-visibility': consumer('gnssraw', GNSSRAW_FORMATS),
   'gnssraw-gf': consumer('gnssraw', GNSSRAW_FORMATS),
@@ -67,7 +67,7 @@ export function defaultFormatsForPanels(windowIds: readonly string[]): Detectabl
     formats.add('json')
     formats.add('csv')
   }
-  if(pipelines.has('gnss')||pipelines.has('gnssraw'))formats.add('nmea-rtcm3')
+  if (pipelines.has('gnss') || pipelines.has('gnssraw')) formats.add('nmea-rtcm3')
   if (pipelines.has('gnss')) {
     formats.add('nmea')
     formats.add('rtklib-pos')

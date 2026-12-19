@@ -5,7 +5,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildTextTimeline } from '@/core/file/TextEpochStore'
-import { FilePlaybackService, parseRtklibTimeTag } from '../../electron/main/services/FilePlaybackService'
+import {
+  FilePlaybackService,
+  parseRtklibTimeTag,
+} from '../../electron/main/services/FilePlaybackService'
 import {
   createRtklibTimeTagHeader,
   LogRecordingService,
@@ -27,11 +30,11 @@ describe('LogRecordingService', () => {
     const service = new LogRecordingService()
     await service.start(1, filePath, { isDestroyed: () => false, send() {} })
     const input = new Uint8Array([0x41, 0xff, 0x42, 0, 0xd3, 0x80])
-    service.write(1,input)
+    service.write(1, input)
     input.fill(0)
-    service.write(2,Buffer.from('other window'))
+    service.write(2, Buffer.from('other window'))
     await Promise.all([service.stop(1), service.stopAll()])
-    expect([...await readFile(filePath)]).toEqual([0x41, 0xff, 0x42, 0, 0xd3, 0x80])
+    expect([...(await readFile(filePath))]).toEqual([0x41, 0xff, 0x42, 0, 0xd3, 0x80])
   })
 
   it('replays the receive clock, even when all disk writes happen after all packets arrive', async () => {
@@ -40,16 +43,25 @@ describe('LogRecordingService', () => {
     const filePath = path.join(directory, 'capture.log')
     let clock = 100
     const service = new LogRecordingService(() => clock)
-    await service.start(1,filePath,{ isDestroyed:()=>false, send(){} })
-    for (const [elapsed,line] of [[0,'甲\r\n'],[1000,'b\n'],[3000,'c\n']] as const) {
-      clock=100+elapsed
-      service.write(1,Buffer.from(line))
+    await service.start(1, filePath, { isDestroyed: () => false, send() {} })
+    for (const [elapsed, line] of [
+      [0, '甲\r\n'],
+      [1000, 'b\n'],
+      [3000, 'c\n'],
+    ] as const) {
+      clock = 100 + elapsed
+      service.write(1, Buffer.from(line))
     }
-    clock=60_000
+    clock = 60_000
     await service.stop(1)
-    const checkpoints=await new FilePlaybackService().readCheckpoints({path:filePath})
-    const {store}=buildTextTimeline(await readFile(filePath,'utf8'),{parser:'raw',sampleIntervalMs:1,isCsv:false,checkpoints:checkpoints!})
-    expect([0,1,2].map(i=>store.getElapsedTime(i))).toEqual([0,1000,3000])
+    const checkpoints = await new FilePlaybackService().readCheckpoints({ path: filePath })
+    const { store } = buildTextTimeline(await readFile(filePath, 'utf8'), {
+      parser: 'raw',
+      sampleIntervalMs: 1,
+      isCsv: false,
+      checkpoints: checkpoints!,
+    })
+    expect([0, 1, 2].map((i) => store.getElapsedTime(i))).toEqual([0, 1000, 3000])
   })
 
   it('creates the same RTKLIB time-tag header used by Nav-Bridge', () => {

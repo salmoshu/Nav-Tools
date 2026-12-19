@@ -292,9 +292,9 @@ realtime:
     const { parameters, passthrough, runtime } = inspectStarRtkOgConfig(source, 'postprocess')
     expect(parameters).toEqual({ 'pos3-max-gap': '30' })
     expect(runtime).toEqual({ rover: 'rover.obs' })
-    expect(passthrough).toEqual(new Set([
-      'extension.v3', 'pos3-spp-mode', 'pos3-snrmask_L1', 'pos3-weights', 'data',
-    ]))
+    expect(passthrough).toEqual(
+      new Set(['extension.v3', 'pos3-spp-mode', 'pos3-snrmask_L1', 'pos3-weights', 'data']),
+    )
     expect(mergeStarRtkOgConfig(source, parameters)).toBe(source)
     expect(mergeStarRtkOgRuntimeOptions(source, runtime, 'postprocess')).toBe(source)
     expect(restoreStarRtkOgConfigContent(source)).toBe(source)
@@ -302,7 +302,8 @@ realtime:
     expect(updated).toContain('12345678901234567890')
     expect(updated).toContain('# keep this override')
     expect(parse(updated).postprocess.spp).toEqual({
-      ...parse(source).postprocess.spp, 'pos3-max-gap': 20,
+      ...parse(source).postprocess.spp,
+      'pos3-max-gap': 20,
     })
     expect(parseStarRtkOgConfig(updated, 'realtime')['pos3-spp-mode']).toBe('rwls')
     expect(parse(updated).realtime).toEqual(parse(source).realtime)
@@ -316,13 +317,20 @@ realtime:
       '  streams: { inpstr1-type: future, inpstr1-path: { source: new } }',
       '',
     ].join('\n')
-    expect(buildStarRtkPostConfig({
-      ...createDefaultRtkPostSettings(), starRtkConfigContent: source,
-    })).toBe(source)
+    expect(
+      buildStarRtkPostConfig({
+        ...createDefaultRtkPostSettings(),
+        starRtkConfigContent: source,
+      }),
+    ).toBe(source)
     const live = { ...createDefaultRtkNaviSettings(), inputs: [], starRtkConfigContent: source }
     expect(buildStarRtkRealtimeConfig(live)).toBe(source)
     expect(buildStarRtkRtcmArgs(live, 'future.yaml', 'preview.pos')).toEqual([
-      'rtcm', '-k', 'future.yaml', '-o', 'preview.pos',
+      'rtcm',
+      '-k',
+      'future.yaml',
+      '-o',
+      'preview.pos',
     ])
   })
 

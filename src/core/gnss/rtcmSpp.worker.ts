@@ -28,7 +28,11 @@ async function process(command: SppCommand): Promise<SppBatch> {
     }
   }
   const batch: SppBatch = {
-    nmea: '', observations: [], epochs: 0, fixes: 0, captureTimeS: decoder.captureTimeS(),
+    nmea: '',
+    observations: [],
+    epochs: 0,
+    fixes: 0,
+    captureTimeS: decoder.captureTimeS(),
   }
   for (const event of events) {
     if (event.kind !== 'spp') continue

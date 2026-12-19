@@ -32,10 +32,7 @@ export class RtkPostProgressTracker {
   private readonly direction: number
   private readonly span: RtkPostTimeSpan | undefined
 
-  public constructor(
-    span: RtkPostTimeSpan | undefined,
-    options: RtkPostOptions,
-  ) {
+  public constructor(span: RtkPostTimeSpan | undefined, options: RtkPostOptions) {
     this.direction = options.mode === 0 ? 0 : options.solutionType
     const start = span?.start ?? parseCalendarTime(options.startTime)
     const end = span?.end ?? parseCalendarTime(options.endTime)
@@ -49,7 +46,9 @@ export class RtkPostProgressTracker {
   }
 
   public update(line: string): RtkPostProgress | null {
-    const processingTime = line.match(/^processing\s*:\s*(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)/i)?.[1]
+    const processingTime = line.match(
+      /^processing\s*:\s*(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)/i,
+    )?.[1]
     if (!processingTime) return null
     const time = parseCalendarTime(processingTime)
     if (time === undefined) return null

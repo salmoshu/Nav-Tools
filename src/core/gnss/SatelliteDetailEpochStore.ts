@@ -195,7 +195,8 @@ export class SatelliteDetailEpochStore {
     let descriptionId = this.descriptionIds.get(key)
     if (descriptionId === undefined) {
       descriptionId = this.signalDescriptions.length
-      if (descriptionId > 0xffff) throw new RangeError('satellite signal description table exhausted')
+      if (descriptionId > 0xffff)
+        throw new RangeError('satellite signal description table exhausted')
       const { snr, ...description } = signal
       this.signalDescriptions.push(description)
       this.descriptionIds.set(key, descriptionId)
@@ -216,7 +217,10 @@ export class SatelliteDetailEpochStore {
     for (let index = offset; index < offset + count; index++) {
       const chunk = this.signalChunks[Math.floor(index / DETAIL_CHUNK_SIZE)]
       const local = index % DETAIL_CHUNK_SIZE
-      signals.push({ ...this.signalDescriptions[chunk.descriptionIds[local]], snr: chunk.snrs[local] })
+      signals.push({
+        ...this.signalDescriptions[chunk.descriptionIds[local]],
+        snr: chunk.snrs[local],
+      })
     }
     return signals
   }

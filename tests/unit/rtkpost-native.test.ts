@@ -57,10 +57,16 @@ describe.skipIf(!exExecutable || !exFixtures)('RTKLIB-EX native engine integrati
       },
     })
     expect(result.ok, result.error ?? result.log).toBe(true)
-    const gga = (await readFile(outputPath, 'utf8')).split(/\r?\n/).filter((line) => /^\$..GGA,/.test(line))
+    const gga = (await readFile(outputPath, 'utf8'))
+      .split(/\r?\n/)
+      .filter((line) => /^\$..GGA,/.test(line))
     expect(gga.length).toBeGreaterThan(0)
     expect(gga.every(validateNmeaChecksum)).toBe(true)
-    expect(result.solution).toMatchObject({ format: 'nmea', epochs: gga.length, single: gga.length })
+    expect(result.solution).toMatchObject({
+      format: 'nmea',
+      epochs: gga.length,
+      single: gga.length,
+    })
   })
 })
 

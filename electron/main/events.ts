@@ -1,7 +1,11 @@
 import fs from 'node:fs'
 import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { LogRecordingService } from './services/LogRecordingService'
-import { PrimaryConnection, type PrimarySession, type Transport } from './services/PrimaryConnection'
+import {
+  PrimaryConnection,
+  type PrimarySession,
+  type Transport,
+} from './services/PrimaryConnection'
 import { idleInjectionStatus } from '../../src/core/data/DataInjection'
 import { EMPTY_IAP_SNAPSHOT } from '../../src/core/iap/IapUpgrade'
 import { SerialPortService, type SerialPortOptions } from './services/SerialPortService'
@@ -24,7 +28,10 @@ import {
 import { CameraCalibrationService } from './services/CameraCalibrationService'
 import { CameraSshMeasurementChannel } from './services/CameraSshMeasurementChannel'
 import { chooseOpenFiles } from './dialogs'
-import { ReadParamsSniffer, type CameraParamSnapshot } from '../../src/core/camera/CameraParamReadback'
+import {
+  ReadParamsSniffer,
+  type CameraParamSnapshot,
+} from '../../src/core/camera/CameraParamReadback'
 import { CameraResponseFramer } from '../../src/core/camera/CameraResponseFramer'
 
 const serialService = new SerialPortService()
@@ -58,27 +65,30 @@ function forwardPrimaryBytes(source: Transport, data: Uint8Array): void {
   if (active?.transport !== source) return
   logRecordingService.write(active.owner.id, data)
   dataInjectionService.receivePrimary(data)
-  active.owner.send('source-data-bytes', source, data,active.connectionId)
+  active.owner.send('source-data-bytes', source, data, active.connectionId)
 }
 serialService.onRawData((data) => forwardPrimaryBytes('serial', data))
 networkService.onRawData((data) => forwardPrimaryBytes('network', data))
 
 async function stopPrimary(session: PrimarySession): Promise<void> {
-  const upgrading=iapUpgradeService.cancelAndWait()
+  const upgrading = iapUpgradeService.cancelAndWait()
   const recording = logRecordingService.stop(session.owner.id)
-  const stopping = dataInjectionService.stop().catch((error) => console.error('停止注入失败', error))
+  const stopping = dataInjectionService
+    .stop()
+    .catch((error) => console.error('停止注入失败', error))
   if (session.transport === 'serial') {
     await serialService.close({ path: session.path })
   } else {
-    calibrationSession=undefined
+    calibrationSession = undefined
     controlResponseFramer?.reset()
     controlResponseFramer = undefined
     if (readbackSniffer) settleReadback(undefined, new Error('控制连接已断开'))
     cameraCalibrationService.stopForControlLinkChange('控制连接已断开，设备参数需人工核实')
     await networkService.close()
   }
-  await Promise.all([stopping,recording,upgrading])
-  if (!session.owner.isDestroyed()) session.owner.send('data-injection-status', idleInjectionStatus())
+  await Promise.all([stopping, recording, upgrading])
+  if (!session.owner.isDestroyed())
+    session.owner.send('data-injection-status', idleInjectionStatus())
 }
 
 export function requireRecordingSource(event: IpcMainInvokeEvent, connectionId: number): void {
@@ -91,7 +101,11 @@ export function shutdownPrimary(): Promise<void> {
   return primary.shutdown()
 }
 
-function startDataInjection(event: IpcMainInvokeEvent, settings: DataInjectionSettings, connectionId: number) {
+function startDataInjection(
+  event: IpcMainInvokeEvent,
+  settings: DataInjectionSettings,
+  connectionId: number,
+) {
   const session = primary.current
   if (!session) throw new Error('请先在本窗口连接数据源 A')
   primary.require(event.sender, session.transport, connectionId)
@@ -116,28 +130,35 @@ async function sendCameraControlCommand(
 }
 
 const measurementChannel = new CameraSshMeasurementChannel()
-let cameraStreamServiceRef: { listActive(): Array<{ url: string; ownerWindowId: number }> } | undefined
+let cameraStreamServiceRef:
+  { listActive(): Array<{ url: string; ownerWindowId: number }> } | undefined
 
 /** index.ts 注入相机流服务引用, 供连接总览查询 RTSP 会话状态 */
-export function setCameraStreamServiceRef(ref: { listActive(): Array<{ url: string; ownerWindowId: number }> }): void {
+export function setCameraStreamServiceRef(ref: {
+  listActive(): Array<{ url: string; ownerWindowId: number }>
+}): void {
   cameraStreamServiceRef = ref
 }
 
-let calibrationSession:PrimarySession|undefined
-export function bindCameraControl(event:IpcMainInvokeEvent){
-  calibrationSession=requireControlOwner(event)
+let calibrationSession: PrimarySession | undefined
+export function bindCameraControl(event: IpcMainInvokeEvent) {
+  calibrationSession = requireControlOwner(event)
 }
-export function stopCameraMeasurement(){
+export function stopCameraMeasurement() {
   return measurementChannel.stopAndVerify()
 }
-function calibrationControl(){
-  if(!calibrationSession || calibrationSession!==primary.current)throw new Error('相机控制连接已改变')
+function calibrationControl() {
+  if (!calibrationSession || calibrationSession !== primary.current)
+    throw new Error('相机控制连接已改变')
   return calibrationSession
 }
 
 const cameraCalibrationService = new CameraCalibrationService({
   now: () => performance.now(),
-  tcpTarget: () => calibrationSession && primary.current===calibrationSession ? networkService.getTcpTarget() : undefined,
+  tcpTarget: () =>
+    calibrationSession && primary.current === calibrationSession
+      ? networkService.getTcpTarget()
+      : undefined,
   writeParams: async (content) => {
     calibrationControl()
     await sendCameraControlCommand({ subCommand: 'set_params', content, contentFormat: 'text' })
@@ -146,7 +167,7 @@ const cameraCalibrationService = new CameraCalibrationService({
   writeCalibSwitch: async (enabled) => {
     const value = enabled ? 1 : 0
     // 自动写入也进入相机消息区；设备应答本身不带 1/0，无法从应答还原设置值。
-    calibrationControl().owner.send('camera-calibration-switch-write',value)
+    calibrationControl().owner.send('camera-calibration-switch-write', value)
     await sendCameraControlCommand({
       subCommand: 'set_calibParam',
       content: String(value),
@@ -195,7 +216,10 @@ async function readbackParams(): Promise<CameraParamSnapshot> {
     readbackSniffer = new ReadParamsSniffer()
     readbackSettled = resolve
     readbackFailed = reject
-    readbackTimer = setTimeout(() => settleReadback(undefined, new Error('回读超时：设备未响应 read_params')), 2500)
+    readbackTimer = setTimeout(
+      () => settleReadback(undefined, new Error('回读超时：设备未响应 read_params')),
+      2500,
+    )
     const framer = controlResponseFramer
     framer?.request('read_params')
     networkService.sendTcp(packet).catch((error) => {
@@ -222,7 +246,8 @@ export interface SendDataChunkRequest {
 }
 
 const eventsMap = {
-  'data-injection-mountpoints': (_event: IpcMainInvokeEvent, options: NtripCasterOptions) => fetchNtripMountpoints(options),
+  'data-injection-mountpoints': (_event: IpcMainInvokeEvent, options: NtripCasterOptions) =>
+    fetchNtripMountpoints(options),
   'data-injection-start': startDataInjection,
   'data-injection-stop': (event: IpcMainInvokeEvent, connectionId: number) => {
     const session = primary.current
@@ -231,7 +256,9 @@ const eventsMap = {
     return dataInjectionService.stop()
   },
   'data-injection-status': (event: IpcMainInvokeEvent) =>
-    primary.current?.owner.id === event.sender.id ? dataInjectionService.getStatus() : idleInjectionStatus(),
+    primary.current?.owner.id === event.sender.id
+      ? dataInjectionService.getStatus()
+      : idleInjectionStatus(),
   'data-injection-clear-target': (event: IpcMainInvokeEvent, connectionId: number) => {
     const session = primary.current
     if (session?.owner.id === event.sender.id && session.connectionId === connectionId)
@@ -270,7 +297,8 @@ function openSerialPort(event: IpcMainInvokeEvent, options: SerialPortOptions, f
     serialService.setDataFormat(format)
     return serialService.open(options, {
       onData: (data) => {
-        if (primary.current === session) session.owner.send('serial-data-to-renderer', data,session.connectionId)
+        if (primary.current === session)
+          session.owner.send('serial-data-to-renderer', data, session.connectionId)
       },
       onDisconnected: (path) => {
         if (primary.current !== session) return
@@ -281,10 +309,19 @@ function openSerialPort(event: IpcMainInvokeEvent, options: SerialPortOptions, f
   })
 }
 
-async function closeSerialPort(event: IpcMainInvokeEvent, options: SerialPortOptions, connectionId: number) {
+async function closeSerialPort(
+  event: IpcMainInvokeEvent,
+  options: SerialPortOptions,
+  connectionId: number,
+) {
   const session = primary.current
-  if (session?.owner.id === event.sender.id && session.transport === 'serial' &&
-      session.path === options.path && session.connectionId === connectionId) await primary.close(session)
+  if (
+    session?.owner.id === event.sender.id &&
+    session.transport === 'serial' &&
+    session.path === options.path &&
+    session.connectionId === connectionId
+  )
+    await primary.close(session)
 }
 
 function changeSerialDataFormat(event: IpcMainEvent, format: string, connectionId: number) {
@@ -294,36 +331,61 @@ function changeSerialDataFormat(event: IpcMainEvent, format: string, connectionI
   else networkService.setDataFormat(format)
 }
 
-function openNetworkConnection(event: IpcMainInvokeEvent, options: NetworkConnectionOptions, format = 'ascii',openToken?:string) {
+function openNetworkConnection(
+  event: IpcMainInvokeEvent,
+  options: NetworkConnectionOptions,
+  format = 'ascii',
+  openToken?: string,
+) {
   const label = `${options.protocol.toUpperCase()} ${options.host}:${options.port}`
-  return primary.open(event.sender, 'network', label, (session) => {
-    networkService.setDataFormat(format)
-    const framer = new CameraResponseFramer((text) => {
-      if (primary.current === session) session.owner.send('network-data-to-renderer', text,session.connectionId)
-    })
-    controlResponseFramer = framer
-    return networkService.open(options, {
-      onData: (data) => framer.push(data),
-      onDisconnected: (connection, reason) => {
-        if (primary.current !== session) return
-        primary.disconnected(session)
-        session.owner.send('network-disconnected', { ...connection, reason, connectionId: session.connectionId })
-      },
-    })
-  },openToken)
+  return primary.open(
+    event.sender,
+    'network',
+    label,
+    (session) => {
+      networkService.setDataFormat(format)
+      const framer = new CameraResponseFramer((text) => {
+        if (primary.current === session)
+          session.owner.send('network-data-to-renderer', text, session.connectionId)
+      })
+      controlResponseFramer = framer
+      return networkService.open(options, {
+        onData: (data) => framer.push(data),
+        onDisconnected: (connection, reason) => {
+          if (primary.current !== session) return
+          primary.disconnected(session)
+          session.owner.send('network-disconnected', {
+            ...connection,
+            reason,
+            connectionId: session.connectionId,
+          })
+        },
+      })
+    },
+    openToken,
+  )
 }
 
-async function cancelNetworkConnect(event: IpcMainInvokeEvent,openToken:string) {
+async function cancelNetworkConnect(event: IpcMainInvokeEvent, openToken: string) {
   const session = primary.current
   // The TCP handshake may have completed while its invoke result was still in flight.
-  if (openToken&&session?.transport === 'network' && session.owner.id === event.sender.id && session.openToken===openToken)
+  if (
+    openToken &&
+    session?.transport === 'network' &&
+    session.owner.id === event.sender.id &&
+    session.openToken === openToken
+  )
     await primary.close(session)
 }
 
 async function closeNetworkConnection(event: IpcMainInvokeEvent, connectionId: number) {
   const session = primary.current
-  if (session?.transport === 'network' && session.owner.id === event.sender.id &&
-      session.connectionId === connectionId) await primary.close(session)
+  if (
+    session?.transport === 'network' &&
+    session.owner.id === event.sender.id &&
+    session.connectionId === connectionId
+  )
+    await primary.close(session)
 }
 
 export function requireControlOwner(event: IpcMainInvokeEvent): PrimarySession {
@@ -348,11 +410,19 @@ function readCameraParams(event: IpcMainInvokeEvent) {
   })
 }
 
-async function sendDataChunk(event: IpcMainInvokeEvent, request: SendDataChunkRequest): Promise<void> {
+async function sendDataChunk(
+  event: IpcMainInvokeEvent,
+  request: SendDataChunkRequest,
+): Promise<void> {
   const { data, format, transport, connectionId } = request
   primary.require(event.sender, transport, connectionId)
-  if (typeof data !== 'string' || !data.length || (format !== 'ascii' && format !== 'hex') ||
-      (format === 'hex' && !/^(?:[0-9a-f]{2})+$/i.test(data))) throw new Error('无效的发送数据')
+  if (
+    typeof data !== 'string' ||
+    !data.length ||
+    (format !== 'ascii' && format !== 'hex') ||
+    (format === 'hex' && !/^(?:[0-9a-f]{2})+$/i.test(data))
+  )
+    throw new Error('无效的发送数据')
   if (transport === 'network') {
     await cameraCalibrationService.manual(() => {
       primary.require(event.sender, transport, connectionId)
@@ -364,7 +434,11 @@ async function sendDataChunk(event: IpcMainInvokeEvent, request: SendDataChunkRe
   }
 }
 
-async function startIapUpgrade(event: IpcMainInvokeEvent, request: IapUpgradeRequest, connectionId: number) {
+async function startIapUpgrade(
+  event: IpcMainInvokeEvent,
+  request: IapUpgradeRequest,
+  connectionId: number,
+) {
   primary.require(event.sender, 'serial', connectionId)
   await dataInjectionService.stop()
   primary.require(event.sender, 'serial', connectionId)
@@ -377,7 +451,9 @@ function cancelIapUpgrade(event: IpcMainInvokeEvent, connectionId: number) {
 }
 
 function getIapUpgradeSnapshot(event: IpcMainInvokeEvent) {
-  return primary.current?.owner.id === event.sender.id ? iapUpgradeService.getSnapshot() : EMPTY_IAP_SNAPSHOT
+  return primary.current?.owner.id === event.sender.id
+    ? iapUpgradeService.getSnapshot()
+    : EMPTY_IAP_SNAPSHOT
 }
 
 function openFileDialog(

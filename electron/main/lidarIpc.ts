@@ -14,9 +14,7 @@ export function registerLidarIpc(): void {
     try {
       const dir = path.dirname(filePath)
       const entries = await fsPromises.readdir(dir)
-      return collectPartFamily(entries, path.basename(filePath)).map((name) =>
-        path.join(dir, name),
-      )
+      return collectPartFamily(entries, path.basename(filePath)).map((name) => path.join(dir, name))
     } catch {
       return []
     }

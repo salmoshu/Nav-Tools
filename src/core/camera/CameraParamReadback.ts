@@ -16,7 +16,7 @@ export interface CameraParamSnapshot {
 }
 
 export const READ_PARAMS_PATTERN =
-  /^(\S+),\s*([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?)\s*$/;
+  /^(\S+),\s*([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?),([+-]?\d+(?:\.\d+)?)\s*$/
 
 export function parseReadParamsResponse(text: string): CameraParamSnapshot | undefined {
   const match = READ_PARAMS_PATTERN.exec(text.trim())
@@ -48,7 +48,7 @@ export class ReadParamsSniffer {
   }
 }
 
-const EPSILON = 0.002;
+const EPSILON = 0.002
 
 /** 三个数值项在浮点三位舍入容差内一致 */
 export function paramsMatch(a: CameraParamSnapshot, b: CameraParamSnapshot): boolean {

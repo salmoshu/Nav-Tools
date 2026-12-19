@@ -28,7 +28,7 @@ export class SerialPortService {
   private readonly errorListeners = new Set<(error: Error) => void>()
   private readonly disconnectedListeners = new Set<(path: string) => void>()
 
-  public async listPorts(): Promise<Array<{path:string;label:string}>> {
+  public async listPorts(): Promise<Array<{ path: string; label: string }>> {
     const ports = await SerialPort.list()
     return ports.map(({ path, friendlyName }) => ({ path, label: friendlyName || path }))
   }
@@ -193,12 +193,14 @@ export class SerialPortService {
     this.intentionalClose = port
     this.closing = new Promise<void>((resolve, reject) => {
       port.close((error) => (error ? reject(error) : resolve()))
-    }).then(() => {
-      if (this.currentPort === port) this.currentPort = undefined
-    }).finally(() => {
-      this.intentionalClose = undefined
-      this.closing = undefined
     })
+      .then(() => {
+        if (this.currentPort === port) this.currentPort = undefined
+      })
+      .finally(() => {
+        this.intentionalClose = undefined
+        this.closing = undefined
+      })
     return this.closing
   }
 }

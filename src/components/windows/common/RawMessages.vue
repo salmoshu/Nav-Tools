@@ -10,13 +10,31 @@
       <div class="console-controls">
         <!-- 左侧按钮组 -->
         <div class="left-controls panel-icon-actions">
-          <el-select v-if="solverSession" v-model="solverSession.channel.value" class="solver-message-channel panel-control-select" size="small" :aria-label="t('gnssLib.solver.messageChannel')">
+          <el-select
+            v-if="solverSession"
+            v-model="solverSession.channel.value"
+            class="solver-message-channel panel-control-select"
+            size="small"
+            :aria-label="t('gnssLib.solver.messageChannel')"
+          >
             <el-option :label="t('gnssLib.solver.solutionMessages')" value="solution" />
             <el-option :label="t('gnssLib.solver.logMessages')" value="log" />
           </el-select>
-          <button v-else type="button" class="data-parser-badge" :title="t('common.rawMessages.parserBadgeTitle')" @click="openParserConfig">
+          <button
+            v-else
+            type="button"
+            class="data-parser-badge"
+            :title="t('common.rawMessages.parserBadgeTitle')"
+            @click="openParserConfig"
+          >
             <el-icon aria-hidden="true"><DataAnalysis /></el-icon>
-            <strong>{{ mixedMessages?'NMEA + RTCM3': dataFormat === 'rtcm3' ? 'RTCM3' : parserLabel(activeDataParser) }}</strong>
+            <strong>{{
+              mixedMessages
+                ? 'NMEA + RTCM3'
+                : dataFormat === 'rtcm3'
+                  ? 'RTCM3'
+                  : parserLabel(activeDataParser)
+            }}</strong>
           </button>
           <el-select
             class="message-view-select panel-control-select"
@@ -26,16 +44,26 @@
             @update:model-value="setMessageViewMode"
           >
             <el-option value="raw" :label="t('common.rawMessages.rawView')" />
-            <el-option value="packet" :label="t('common.rawMessages.packetView')" :disabled="solverLog" />
-            <el-option value="message" :label="t('common.rawMessages.messageView')" :disabled="solverLog" />
+            <el-option
+              value="packet"
+              :label="t('common.rawMessages.packetView')"
+              :disabled="solverLog"
+            />
+            <el-option
+              value="message"
+              :label="t('common.rawMessages.messageView')"
+              :disabled="solverLog"
+            />
           </el-select>
-          
+
           <el-button
             v-if="!solverSession"
             class="panel-icon-action"
             size="small"
             :type="dataFilter ? 'success' : 'default'"
-            :title="dataFilter ? t('common.rawMessages.filterOff') : t('common.rawMessages.filterOn')"
+            :title="
+              dataFilter ? t('common.rawMessages.filterOff') : t('common.rawMessages.filterOn')
+            "
             :aria-label="t('common.rawMessages.filter')"
             :aria-pressed="dataFilter"
             :disabled="dataFormat === 'none'"
@@ -47,7 +75,11 @@
             class="panel-icon-action"
             size="small"
             :type="dataTimestamp ? 'success' : 'default'"
-            :title="dataTimestamp ? t('common.rawMessages.timestampOff') : t('common.rawMessages.timestampOn')"
+            :title="
+              dataTimestamp
+                ? t('common.rawMessages.timestampOff')
+                : t('common.rawMessages.timestampOn')
+            "
             :aria-label="t('common.rawMessages.time')"
             :aria-pressed="dataTimestamp"
             @click="toggleTimestamp"
@@ -59,7 +91,11 @@
             class="panel-icon-action"
             :type="dataAutoScroll ? 'success' : 'default'"
             size="small"
-            :title="dataAutoScroll ? t('common.rawMessages.scrollManual') : t('common.rawMessages.scrollAuto')"
+            :title="
+              dataAutoScroll
+                ? t('common.rawMessages.scrollManual')
+                : t('common.rawMessages.scrollAuto')
+            "
             :aria-label="t('common.rawMessages.scrollToBottom')"
             :aria-pressed="dataAutoScroll"
             @click="handleAutoScroll"
@@ -72,14 +108,18 @@
             class="message-encoding-action"
             size="small"
             :type="displayFormat === 'hex' ? 'success' : 'default'"
-            :title="displayFormat === 'hex' ? t('common.rawMessages.asciiDisplay') : t('common.rawMessages.hexDisplay')"
+            :title="
+              displayFormat === 'hex'
+                ? t('common.rawMessages.asciiDisplay')
+                : t('common.rawMessages.hexDisplay')
+            "
             :aria-pressed="displayFormat === 'hex'"
             @click="toggleDisplayFormat"
           >
             HEX
           </el-button>
         </div>
-        
+
         <!-- 右侧按钮组 -->
         <div class="right-controls panel-icon-actions">
           <el-button
@@ -87,8 +127,16 @@
             class="panel-icon-action"
             size="small"
             :type="showSearchBox ? 'primary' : 'text'"
-            :title="showSearchBox ? t('common.rawMessages.searchClose') : t('common.rawMessages.searchOpen')"
-            :aria-label="showSearchBox ? t('common.rawMessages.searchClose') : t('common.rawMessages.searchOpen')"
+            :title="
+              showSearchBox
+                ? t('common.rawMessages.searchClose')
+                : t('common.rawMessages.searchOpen')
+            "
+            :aria-label="
+              showSearchBox
+                ? t('common.rawMessages.searchClose')
+                : t('common.rawMessages.searchOpen')
+            "
             :aria-pressed="showSearchBox"
             @click="toggleSearch"
           >
@@ -119,8 +167,16 @@
             class="panel-icon-action"
             size="small"
             :type="isPaused ? 'text' : 'success'"
-            :title="isPaused ? t('common.rawMessages.resumeReceive') : t('common.rawMessages.pauseReceive')"
-            :aria-label="isPaused ? t('common.rawMessages.resumeReceive') : t('common.rawMessages.pauseReceive')"
+            :title="
+              isPaused
+                ? t('common.rawMessages.resumeReceive')
+                : t('common.rawMessages.pauseReceive')
+            "
+            :aria-label="
+              isPaused
+                ? t('common.rawMessages.resumeReceive')
+                : t('common.rawMessages.pauseReceive')
+            "
             :aria-pressed="isPaused"
             @click="togglePause"
           >
@@ -170,9 +226,20 @@
           </el-button>
         </div>
         <span v-if="searchQuery && !isSearching" class="search-info-text">
-          {{ t('common.rawMessages.searchResults', { count: searchResults.length, index: currentResultIndex + 1 }) }}
+          {{
+            t('common.rawMessages.searchResults', {
+              count: searchResults.length,
+              index: currentResultIndex + 1,
+            })
+          }}
         </span>
-        <el-button type="text" size="small" style="color: #909399; margin-left: 10px;" @click="clearSearch">{{ t('common.rawMessages.clear') }}</el-button>
+        <el-button
+          type="text"
+          size="small"
+          style="color: #909399; margin-left: 10px"
+          @click="clearSearch"
+          >{{ t('common.rawMessages.clear') }}</el-button
+        >
       </div>
     </div>
 
@@ -204,46 +271,55 @@
         <template v-if="csvView && csvColumns.length" #before>
           <div class="message-csv-header">
             <span v-if="dataTimestamp">{{ t('common.rawMessages.receivedTime') }}</span>
-            <span v-for="(column, index) in csvColumns" :key="index" :title="column">{{ column }}</span>
+            <span v-for="(column, index) in csvColumns" :key="index" :title="column">{{
+              column
+            }}</span>
           </div>
         </template>
         <template #default="{ item, index }">
-        <div
-          class="message-line"
-          :class="[getMessageClasses(item, index), {
-            'message-line--formatted': packetView,
-            'message-line--csv': csvView,
-            'message-line--inspecting': selectedRecord?.key === item.key,
-          }]"
-          :title="!packetView ? item.raw : undefined"
-        >
-          <button
-            v-if="packetView"
-            class="formatted-message-item"
-            type="button"
-            :aria-expanded="selectedRecord?.key === item.key"
-            @click="selectedRecord = selectedRecord?.key === item.key ? null : item"
+          <div
+            class="message-line"
+            :class="[
+              getMessageClasses(item, index),
+              {
+                'message-line--formatted': packetView,
+                'message-line--csv': csvView,
+                'message-line--inspecting': selectedRecord?.key === item.key,
+              },
+            ]"
+            :title="!packetView ? item.raw : undefined"
           >
-            <span v-if="dataTimestamp" class="timestamp">{{ item.timestamp.split(' [', 1)[0] }}</span>
-            <MessageRecordPreview
-              :text="textFor(item)"
-              :format="formatFor(item)"
-              :csv-columns="csvView ? csvColumns : undefined"
-              :regex="regexPattern"
-              :position-headers="positionHeaders"
-            />
-          </button>
-          <template v-else>
-            <span v-if="dataTimestamp" class="timestamp">{{ item.timestamp }}: </span>
-            <span
-              :class="[
-                (item.isValid && (mixedMessages || item.dataType === dataFormat)) ? 'valid-message' : 'invalid-message',
-                'message-content'
-              ]"
-              v-html="highlightSearch(item.raw, searchQuery)"
-            ></span>
-          </template>
-        </div>
+            <button
+              v-if="packetView"
+              class="formatted-message-item"
+              type="button"
+              :aria-expanded="selectedRecord?.key === item.key"
+              @click="selectedRecord = selectedRecord?.key === item.key ? null : item"
+            >
+              <span v-if="dataTimestamp" class="timestamp">{{
+                item.timestamp.split(' [', 1)[0]
+              }}</span>
+              <MessageRecordPreview
+                :text="textFor(item)"
+                :format="formatFor(item)"
+                :csv-columns="csvView ? csvColumns : undefined"
+                :regex="regexPattern"
+                :position-headers="positionHeaders"
+              />
+            </button>
+            <template v-else>
+              <span v-if="dataTimestamp" class="timestamp">{{ item.timestamp }}: </span>
+              <span
+                :class="[
+                  item.isValid && (mixedMessages || item.dataType === dataFormat)
+                    ? 'valid-message'
+                    : 'invalid-message',
+                  'message-content',
+                ]"
+                v-html="highlightSearch(item.raw, searchQuery)"
+              ></span>
+            </template>
+          </div>
         </template>
       </RecycleScroller>
     </div>
@@ -276,8 +352,16 @@
             v-model="inputMessage"
             class="message-input"
             size="default"
-            :placeholder="inputFormat === 'hex' ? t('common.rawMessages.inputHexPlaceholder') : t('common.rawMessages.inputAsciiPlaceholder')"
-            :aria-label="inputFormat === 'hex' ? t('common.rawMessages.inputHexPlaceholder') : t('common.rawMessages.inputAsciiPlaceholder')"
+            :placeholder="
+              inputFormat === 'hex'
+                ? t('common.rawMessages.inputHexPlaceholder')
+                : t('common.rawMessages.inputAsciiPlaceholder')
+            "
+            :aria-label="
+              inputFormat === 'hex'
+                ? t('common.rawMessages.inputHexPlaceholder')
+                : t('common.rawMessages.inputAsciiPlaceholder')
+            "
             :disabled="!deviceConnected || loopSendActive"
             @keyup.enter="handleSendMessage"
           >
@@ -318,7 +402,9 @@
               :class="{ active: addNewLine }"
               size="default"
               :disabled="inputFormat === 'hex' || !deviceConnected || loopSendActive"
-              :title="addNewLine ? t('common.rawMessages.newlineOn') : t('common.rawMessages.newlineOff')"
+              :title="
+                addNewLine ? t('common.rawMessages.newlineOn') : t('common.rawMessages.newlineOff')
+              "
               :aria-pressed="addNewLine"
               :aria-label="t('common.rawMessages.newline')"
               @click="addNewLine = !addNewLine"
@@ -353,14 +439,20 @@
                   :class="{ active: loopSendActive, danger: loopSendActive }"
                   size="default"
                   :disabled="(!inputMessage.trim() && !loopSendActive) || !serialConnected"
-                  :title="loopSendActive ? t('common.rawMessages.loopStop') : t('common.rawMessages.loopSend')"
+                  :title="
+                    loopSendActive
+                      ? t('common.rawMessages.loopStop')
+                      : t('common.rawMessages.loopSend')
+                  "
                   :aria-label="t('common.rawMessages.loopSend')"
                 >
                   <el-icon><Clock /></el-icon>
                 </el-button>
               </template>
               <div class="loop-send-settings">
-                <label for="serial-loop-frequency">{{ t('common.rawMessages.loopFrequency') }}</label>
+                <label for="serial-loop-frequency">{{
+                  t('common.rawMessages.loopFrequency')
+                }}</label>
                 <div class="loop-frequency-row">
                   <el-input-number
                     id="serial-loop-frequency"
@@ -376,7 +468,12 @@
                   <span>Hz</span>
                 </div>
                 <small v-if="loopMetrics" class="loop-metrics" role="status">
-                  {{ t('common.rawMessages.loopStats', { ...loopMetrics, hz: loopMetrics.hz.toFixed(1) }) }}
+                  {{
+                    t('common.rawMessages.loopStats', {
+                      ...loopMetrics,
+                      hz: loopMetrics.hz.toFixed(1),
+                    })
+                  }}
                 </small>
                 <el-button
                   size="small"
@@ -384,7 +481,11 @@
                   :disabled="!inputMessage.trim() || !serialConnected || !loopFrequencyValid"
                   @click="toggleLoopSend"
                 >
-                  {{ loopSendActive ? t('common.rawMessages.loopStop') : t('common.rawMessages.loopStart') }}
+                  {{
+                    loopSendActive
+                      ? t('common.rawMessages.loopStop')
+                      : t('common.rawMessages.loopStart')
+                  }}
                 </el-button>
               </div>
             </el-popover>
@@ -397,9 +498,13 @@
     <div class="console-footer">
       <span>{{ t('common.rawMessages.totalMessages', { count: totalCount }) }}</span>
       <span>&nbsp;|&nbsp;{{ t('common.rawMessages.validCount', { count: validMsgCount }) }}</span>
-      <span v-if="historyTruncated">&nbsp;|&nbsp;{{ t('common.rawMessages.historyTruncated') }}</span>
+      <span v-if="historyTruncated"
+        >&nbsp;|&nbsp;{{ t('common.rawMessages.historyTruncated') }}</span
+      >
       <span v-if="errorSummary">&nbsp;|&nbsp;{{ errorSummary }}</span>
-      <span v-if="messageRate > 0">&nbsp;|&nbsp;{{ messageRate }} {{ t('common.rawMessages.perSecond') }}</span>
+      <span v-if="messageRate > 0"
+        >&nbsp;|&nbsp;{{ messageRate }} {{ t('common.rawMessages.perSecond') }}</span
+      >
       <span v-if="isPaused">&nbsp;|&nbsp;{{ t('common.rawMessages.paused') }}</span>
     </div>
     <IapUpgradeDialog v-model="iapDialogVisible" />
@@ -410,11 +515,11 @@
 import { ref, shallowRef, computed, inject, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useNmea } from '@/composables/gnss/useNmea'
 import { gnssSolverSessionKey } from '@/composables/useGnssSolverSession'
-import { 
-  Filter, 
-  Clock, 
-  Bottom, 
-  Search, 
+import {
+  Filter,
+  Clock,
+  Bottom,
+  Search,
   Delete,
   VideoPause,
   VideoPlay,
@@ -429,7 +534,11 @@ import {
 import { ElMessage } from 'element-plus'
 import { activeDataTransport } from '@/core/device/ActiveDataTransport'
 import { SerialLoopSender, type SendMetrics } from '@/core/serial/SerialLoopSender'
-import { findTimelineMessageIndex, useConsole, type ConsoleMessage } from '@/composables/flow/useConsole'
+import {
+  findTimelineMessageIndex,
+  useConsole,
+  type ConsoleMessage,
+} from '@/composables/flow/useConsole'
 import { useFileTimeline } from '@/composables/useFileTimeline'
 import { useMessageSettings } from '@/composables/useMessageSettings'
 import { useDevice } from '@/hooks/useDevice'
@@ -441,7 +550,11 @@ import IapUpgradeDialog from './IapUpgradeDialog.vue'
 import MessageRecordPreview from './MessageRecordPreview.vue'
 import MessageInspectionPanel from './MessageInspectionPanel.vue'
 import MessageBrowser from './MessageBrowser.vue'
-import { inspectMessage, messageText, type InspectableMessageFormat } from '@/core/data/MessageViewModel'
+import {
+  inspectMessage,
+  messageText,
+  type InspectableMessageFormat,
+} from '@/core/data/MessageViewModel'
 import { splitCsvLine } from '@/core/data/TextRecordParser'
 
 // DOM引用
@@ -490,23 +603,29 @@ const {
 // 获取设备连接状态
 const { deviceConnected, activeDataParser, globalDevice } = useDevice()
 const { showMessageDividers, messageViewMode, setMessageViewMode } = useMessageSettings()
-const {parseErrors} = useNmea()
-const errorSummary = computed(()=>{
-  const errors=!solverSession && dataFormat.value==='nmea' ? parseErrors.value : null
-  const checksum=errors?.checksum??0
-  const malformed=errors?.malformed??0
-  const dropped=(errors?.dropped??0)+skippedLines.value
-  return checksum+malformed+dropped ? t('common.rawMessages.inputErrors',{checksum,malformed,dropped}) : ''
+const { parseErrors } = useNmea()
+const errorSummary = computed(() => {
+  const errors = !solverSession && dataFormat.value === 'nmea' ? parseErrors.value : null
+  const checksum = errors?.checksum ?? 0
+  const malformed = errors?.malformed ?? 0
+  const dropped = (errors?.dropped ?? 0) + skippedLines.value
+  return checksum + malformed + dropped
+    ? t('common.rawMessages.inputErrors', { checksum, malformed, dropped })
+    : ''
 })
 const solverLog = computed(() => solverSession?.channel.value === 'log')
 const recognizedFormat = computed<InspectableMessageFormat | 'none'>(() => {
   if (solverLog.value) return 'none'
   if (dataFormat.value !== 'none') return dataFormat.value
-  if (solverSession?.display.signals?.satelliteCountSource?.value === 'rtklib-pos') return 'rtklib-pos'
+  if (solverSession?.display.signals?.satelliteCountSource?.value === 'rtklib-pos')
+    return 'rtklib-pos'
   if (!solverSession && activeDataParser.value === 'rtklib-pos') return 'rtklib-pos'
-  return messages.value.slice(0, 24).find((message) => message.dataType !== 'none' && message.isValid)?.dataType ?? 'none'
+  return (
+    messages.value.slice(0, 24).find((message) => message.dataType !== 'none' && message.isValid)
+      ?.dataType ?? 'none'
+  )
 })
-const activeView = computed(() => solverLog.value ? 'raw' : messageViewMode.value)
+const activeView = computed(() => (solverLog.value ? 'raw' : messageViewMode.value))
 const packetView = computed(() => activeView.value === 'packet')
 const messageView = computed(() => activeView.value === 'message')
 const csvView = computed(() => packetView.value && recognizedFormat.value === 'csv')
@@ -532,7 +651,11 @@ const csvLayoutStyle = computed(() => ({
   '--message-csv-grid': `${dataTimestamp.value ? '103px ' : ''}repeat(${Math.max(1, csvColumns.value.length)}, minmax(110px, 1fr))`,
 }))
 const headerOffset = computed(() =>
-  csvView.value && csvSchema.value?.headerKey && csvSchema.value.headerKey === filteredMessages.value[0]?.key ? 1 : 0,
+  csvView.value &&
+  csvSchema.value?.headerKey &&
+  csvSchema.value.headerKey === filteredMessages.value[0]?.key
+    ? 1
+    : 0,
 )
 const visibleMessages = computed(() =>
   headerOffset.value ? filteredMessages.value.slice(headerOffset.value) : filteredMessages.value,
@@ -540,11 +663,14 @@ const visibleMessages = computed(() =>
 const selectedRecord = shallowRef<ConsoleMessage | null>(null)
 const selectedInspection = computed(() => {
   const record = selectedRecord.value
-  return record && inspectMessage(textFor(record), formatFor(record), {
-    csvColumns: csvColumns.value,
-    regex: regexPattern.value,
-    positionHeaders: positionHeaders.value,
-  })
+  return (
+    record &&
+    inspectMessage(textFor(record), formatFor(record), {
+      csvColumns: csvColumns.value,
+      regex: regexPattern.value,
+      positionHeaders: positionHeaders.value,
+    })
+  )
 })
 
 function formatFor(record: ConsoleMessage): InspectableMessageFormat | 'none' {
@@ -559,22 +685,41 @@ function textFor(record: ConsoleMessage): string {
 watch([recognizedFormat, activeView, () => solverSession?.channel.value], () => {
   selectedRecord.value = null
 })
-watch(totalCount, (count) => {
-  if (count === 0) selectedRecord.value = null
-}, { flush: 'sync' })
+watch(
+  totalCount,
+  (count) => {
+    if (count === 0) selectedRecord.value = null
+  },
+  { flush: 'sync' },
+)
 const fileTimeline = solverSession?.display.timeline ?? useFileTimeline()
 const timelineMessageIndex = computed(() => {
-  if (!fileTimeline.active.value || fileTimeline.indexing.value || dataFormat.value === 'rtcm3' || solverSession?.channel.value === 'log') return -1
+  if (
+    !fileTimeline.active.value ||
+    fileTimeline.indexing.value ||
+    dataFormat.value === 'rtcm3' ||
+    solverSession?.channel.value === 'log'
+  )
+    return -1
   const source = filteredMessages.value
   const index = findTimelineMessageIndex(source, fileTimeline.elapsedMilliseconds.value)
   const elapsed = source[index]?.fileElapsedMilliseconds
   // Untimed GSV fragments may follow a timed fix. Keep the selected row on the fix itself.
-  for (let candidate = index; candidate >= 0 && source[candidate].fileElapsedMilliseconds === elapsed; candidate--) {
-    if (/^\s*(?:\$..(?:GGA|RMC),|\d{4}[/-]\d{2}[/-]\d{2}\s|\d{1,4}\s+\d)/.test(source[candidate].raw)) return candidate
+  for (
+    let candidate = index;
+    candidate >= 0 && source[candidate].fileElapsedMilliseconds === elapsed;
+    candidate--
+  ) {
+    if (
+      /^\s*(?:\$..(?:GGA|RMC),|\d{4}[/-]\d{2}[/-]\d{2}\s|\d{1,4}\s+\d)/.test(source[candidate].raw)
+    )
+      return candidate
   }
   return index
 })
-const timelineMessageKey = computed(() => filteredMessages.value[timelineMessageIndex.value]?.key ?? '')
+const timelineMessageKey = computed(
+  () => filteredMessages.value[timelineMessageIndex.value]?.key ?? '',
+)
 
 // 点击解析徽标：打开数据接入弹框并短暂高亮数据格式配置
 // 注意：useDevice 状态非单例，必须经 emitter 由 ToolBar 自己的实例打开弹框
@@ -616,17 +761,21 @@ function toggleLoopSend(): void {
   }
   if (!serialConnected.value || !inputMessage.value.trim() || !loopFrequencyValid.value) return
   const connectionId = activeDataTransport.connectionId
-  loopSender.start(loopSendFrequency.value, () => {
-    if (activeDataTransport.connectionId !== connectionId || !serialConnected.value)
-      throw new Error(t('common.rawMessages.loopSerialRequired'))
-    return sendMessage(inputMessage.value.trim(), inputFormat.value, addNewLine.value)
-  }, (metrics, error) => {
-    loopMetrics.value = metrics
-    if (metrics.failed) {
-      stopLoopSend()
-      ElMessage.error(error instanceof Error ? error.message : String(error))
-    }
-  })
+  loopSender.start(
+    loopSendFrequency.value,
+    () => {
+      if (activeDataTransport.connectionId !== connectionId || !serialConnected.value)
+        throw new Error(t('common.rawMessages.loopSerialRequired'))
+      return sendMessage(inputMessage.value.trim(), inputFormat.value, addNewLine.value)
+    },
+    (metrics, error) => {
+      loopMetrics.value = metrics
+      if (metrics.failed) {
+        stopLoopSend()
+        ElMessage.error(error instanceof Error ? error.message : String(error))
+      }
+    },
+  )
   loopSendActive.value = loopSender.running
 }
 
@@ -649,22 +798,22 @@ const performSearch = () => {
     currentResultIndex.value = -1
     return
   }
-  
+
   isSearching.value = true
-  
+
   // 执行搜索（忽略空格）
   const searchText = searchQuery.value.toLowerCase().replace(/\s+/g, '')
-  const results = filteredMessages.value.filter(msg => {
+  const results = filteredMessages.value.filter((msg) => {
     const rawText = msg.raw.toLowerCase().replace(/\s+/g, '')
     const timestampText = msg.timestamp.toLowerCase().replace(/\s+/g, '')
     return rawText.includes(searchText) || timestampText.includes(searchText)
   })
-  
+
   searchResults.value = results
   currentResultIndex.value = results.length > 0 ? 0 : -1
-  
+
   isSearching.value = false
-  
+
   // 如果有搜索结果，自动滚动到第一条并居中显示
   if (results.length > 0 && currentResultIndex.value >= 0) {
     nextTick(() => {
@@ -678,26 +827,25 @@ const performSearch = () => {
 // 搜索导航
 const findNext = () => {
   if (searchResults.value.length === 0) return
-  
+
   currentResultIndex.value = (currentResultIndex.value + 1) % searchResults.value.length
   scrollToSearchResult()
 }
 
 const findPrev = () => {
   if (searchResults.value.length === 0) return
-  
-  currentResultIndex.value = currentResultIndex.value === 0 
-    ? searchResults.value.length - 1 
-    : currentResultIndex.value - 1
+
+  currentResultIndex.value =
+    currentResultIndex.value === 0 ? searchResults.value.length - 1 : currentResultIndex.value - 1
   scrollToSearchResult()
 }
 
 const scrollToSearchResult = () => {
   if (currentResultIndex.value < 0 || !searchResults.value[currentResultIndex.value]) return
-  
+
   const targetMessage = searchResults.value[currentResultIndex.value]
-  const targetIndex = filteredMessages.value.findIndex(msg => msg.key === targetMessage.key)
-  
+  const targetIndex = filteredMessages.value.findIndex((msg) => msg.key === targetMessage.key)
+
   if (targetIndex !== -1) {
     nextTick(() => {
       scrollToIndexWithCenter(targetIndex)
@@ -707,7 +855,7 @@ const scrollToSearchResult = () => {
 
 const scrollToIndexWithCenter = (index: number) => {
   if (!scrollerRef.value) return
-  
+
   try {
     const scroller = scrollerRef.value
     if (typeof scroller.scrollToItem === 'function') {
@@ -764,44 +912,46 @@ const getMessageClasses = (item: any, index?: number) => {
     'valid-message': item.isValid,
     'invalid-message': !item.isValid,
     'timeline-current': item.key === timelineMessageKey.value,
-    'search-match': searchQuery.value && item.raw.toLowerCase().includes(searchQuery.value.toLowerCase())
+    'search-match':
+      searchQuery.value && item.raw.toLowerCase().includes(searchQuery.value.toLowerCase()),
   }
-  
+
   // 添加数据类型类
   if (item.dataType === 'json') {
     classes['json'] = true
   } else if (item.dataType === 'nmea') {
     classes['nmea'] = true
   }
-  
+
   // 如果是当前搜索结果，添加高亮类
   if (index !== undefined && searchResults.value[currentResultIndex.value]?.key === item.key) {
     classes['current-search-result'] = true
   }
-  
+
   return classes
 }
 
 const highlightSearch = (text: string, query: string) => {
-  const html = (value: string) => value.replace(/[&<>]/g, (character) =>
-    character === '&' ? '&amp;' : character === '<' ? '&lt;' : '&gt;',
-  )
+  const html = (value: string) =>
+    value.replace(/[&<>]/g, (character) =>
+      character === '&' ? '&amp;' : character === '<' ? '&lt;' : '&gt;',
+    )
   if (!query) return html(text)
-  
+
   // 移除查询中的空格用于匹配
   const searchText = query.replace(/\s+/g, '')
   if (!searchText) return html(text)
-  
+
   // 在原始文本中查找匹配的字符序列，忽略中间的空格
   let lastIndex = 0
   let highlightedText = ''
-  
+
   // 逐个字符匹配，忽略空格
   for (let i = 0; i < text.length; i++) {
     let matchCount = 0
     let textIndex = i
     let searchIndex = 0
-    
+
     // 尝试匹配搜索文本
     while (textIndex < text.length && searchIndex < searchText.length) {
       if (text[textIndex] === ' ' || text[textIndex] === '\t') {
@@ -816,7 +966,7 @@ const highlightSearch = (text: string, query: string) => {
       }
       textIndex++
     }
-    
+
     // 如果完全匹配，高亮这部分内容
     if (matchCount === searchText.length) {
       const matchEnd = textIndex
@@ -826,10 +976,10 @@ const highlightSearch = (text: string, query: string) => {
       i = matchEnd - 1
     }
   }
-  
+
   // 添加剩余文本
   highlightedText += html(text.slice(lastIndex))
-  
+
   return highlightedText
 }
 
@@ -837,9 +987,10 @@ const highlightSearch = (text: string, query: string) => {
 watch(totalCount, (newCount) => {
   const now = Date.now()
   const timeDiff = now - lastRateCheck.value
-  
-  if (timeDiff >= 1000) { // 每秒更新一次
-    messageRate.value = Math.round((newCount - lastMessageCount.value) * 1000 / timeDiff)
+
+  if (timeDiff >= 1000) {
+    // 每秒更新一次
+    messageRate.value = Math.round(((newCount - lastMessageCount.value) * 1000) / timeDiff)
     lastMessageCount.value = newCount
     lastRateCheck.value = now
   }
@@ -851,13 +1002,13 @@ const handleKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Escape' && showSearchBox.value) {
     toggleSearch()
   }
-  
+
   // Ctrl+F 打开搜索
   if ((event.ctrlKey || event.metaKey) && event.key === 'f') {
     event.preventDefault()
     toggleSearch()
   }
-  
+
   // 搜索模式下的导航快捷键
   if (showSearchBox.value) {
     switch (event.key) {
@@ -878,9 +1029,9 @@ const handleKeydown = (event: KeyboardEvent) => {
 
 const handleAutoScroll = () => {
   if (!dataAutoScroll.value) {
-    handleScrollToBottom();
+    handleScrollToBottom()
   }
-  toggleAutoScroll();
+  toggleAutoScroll()
 }
 
 // 发送消息
@@ -894,25 +1045,26 @@ const handleSendMessage = async () => {
 }
 
 // 滚动到底部函数 - rAF 节流版本，避免高频消息下的强制布局风暴
-let scrollScheduled = false;
+let scrollScheduled = false
 const handleScrollToBottom = () => {
-  if (scrollScheduled) return;
-  if (!scrollerRef.value || visibleMessages.value.length === 0) return;
-  scrollScheduled = true;
+  if (scrollScheduled) return
+  if (!scrollerRef.value || visibleMessages.value.length === 0) return
+  scrollScheduled = true
   requestAnimationFrame(() => {
-    scrollScheduled = false;
-    if (!scrollerRef.value) return;
-    if (visibleMessages.value.length) scrollerRef.value.scrollToItem(visibleMessages.value.length - 1);
-  });
-};
+    scrollScheduled = false
+    if (!scrollerRef.value) return
+    if (visibleMessages.value.length)
+      scrollerRef.value.scrollToItem(visibleMessages.value.length - 1)
+  })
+}
 
 const scrollToTimelineMessage = () => {
-  if (!scrollerRef.value || filteredMessages.value.length === 0) return;
+  if (!scrollerRef.value || filteredMessages.value.length === 0) return
 
-  const targetIndex = timelineMessageIndex.value;
-  if (targetIndex < 0) return;
-  scrollerRef.value.scrollToItem(Math.max(0, targetIndex - headerOffset.value));
-};
+  const targetIndex = timelineMessageIndex.value
+  if (targetIndex < 0) return
+  scrollerRef.value.scrollToItem(Math.max(0, targetIndex - headerOffset.value))
+}
 
 // 监听搜索查询变化
 watch(searchQuery, () => {
@@ -929,16 +1081,18 @@ watch([() => visibleMessages.value.length, activeView], () => {
 })
 
 watch(
-  () => [
-    fileTimeline.elapsedMilliseconds.value,
-    fileTimeline.dragging.value,
-    fileTimeline.active.value,
-    fileTimeline.seekRevision.value,
-  ] as const,
+  () =>
+    [
+      fileTimeline.elapsedMilliseconds.value,
+      fileTimeline.dragging.value,
+      fileTimeline.active.value,
+      fileTimeline.seekRevision.value,
+    ] as const,
   (current, previous) => {
-    if (!fileTimeline.active.value || fileTimeline.indexing.value) return;
-    if (solverSession?.channel.value === 'log') return;
-    if (!dataAutoScroll.value && !fileTimeline.dragging.value && current[3] === previous?.[3]) return;
+    if (!fileTimeline.active.value || fileTimeline.indexing.value) return
+    if (solverSession?.channel.value === 'log') return
+    if (!dataAutoScroll.value && !fileTimeline.dragging.value && current[3] === previous?.[3])
+      return
     nextTick(() => {
       scrollToTimelineMessage()
     })
@@ -948,21 +1102,21 @@ watch(
 // 生命周期钩子
 onMounted(() => {
   if (!solverSession && !fileTimeline.active.value && !fileTimeline.indexing.value) {
-    clearConsole();
+    clearConsole()
   }
-  
+
   if (dataAutoScroll.value) {
     nextTick(() => {
       handleScrollToBottom()
     })
   }
 
-  if (solverSession) dataFormat.value = 'none';
-  
+  if (solverSession) dataFormat.value = 'none'
+
   // 添加滚动事件监听
   nextTick(() => {
     if (consoleRoot.value) {
-      consoleRoot.value.addEventListener('keydown', handleKeydown);
+      consoleRoot.value.addEventListener('keydown', handleKeydown)
     }
   })
 })
@@ -970,10 +1124,9 @@ onMounted(() => {
 onUnmounted(() => {
   stopLoopSend()
   if (consoleRoot.value) {
-    consoleRoot.value.removeEventListener('keydown', handleKeydown);
+    consoleRoot.value.removeEventListener('keydown', handleKeydown)
   }
 })
-
 </script>
 
 <style scoped>
@@ -1022,14 +1175,17 @@ onUnmounted(() => {
   width: 100%;
 }
 
-.left-controls, .right-controls {
+.left-controls,
+.right-controls {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--ui-space-sm);
 }
 
-.right-controls { margin-inline-start: auto; }
+.right-controls {
+  margin-inline-start: auto;
+}
 
 .message-view-select {
   flex: 0 0 88px;
@@ -1187,7 +1343,9 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.formatted-message-item .timestamp { flex: none; }
+.formatted-message-item .timestamp {
+  flex: none;
+}
 
 .message-line--csv .formatted-message-item {
   display: grid;
@@ -1232,9 +1390,15 @@ onUnmounted(() => {
   background-color: var(--app-hover);
 }
 
-.message-line.json { color: #096dd9; }
-.message-line.nmea { color: #13c2c2; }
-.message-line.error { color: #ff4d4f; }
+.message-line.json {
+  color: #096dd9;
+}
+.message-line.nmea {
+  color: #13c2c2;
+}
+.message-line.error {
+  color: #ff4d4f;
+}
 
 /* 有效和无效消息样式 - 参考FlowConsole实现 */
 .valid-message {
@@ -1493,5 +1657,4 @@ onUnmounted(() => {
 :deep(.el-select__placeholder) {
   font-size: 12px;
 }
-
 </style>

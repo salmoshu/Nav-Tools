@@ -58,9 +58,7 @@ describe('GNSS desktop launch', () => {
   })
 
   it('keeps up to four references in argument order', () => {
-    const references = Array.from({ length: 5 }, (_, index) =>
-      path.join(dir, `参考 ${index}.pos`),
-    )
+    const references = Array.from({ length: 5 }, (_, index) => path.join(dir, `参考 ${index}.pos`))
     for (const file of references) writeFileSync(file, 'POS')
     const launch = parseGnssLaunch([
       '--gnss-track=' + track,

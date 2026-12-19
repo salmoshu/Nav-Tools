@@ -13,7 +13,11 @@ import TerminalGuiView from '../../src/components/windows/common/TerminalGuiView
 
 /** 简易插值:具名参数直接拼接(key 本身不含占位符),让 toast 文案可被断言 */
 const translate: TerminalTranslate = (key, named) =>
-  named ? `${key}:${Object.values(named).map(value => String(value)).join(' | ')}` : key
+  named
+    ? `${key}:${Object.values(named)
+        .map((value) => String(value))
+        .join(' | ')}`
+    : key
 
 const Passthrough = defineComponent({
   setup(_, { slots }) {

@@ -196,10 +196,7 @@ import { Back, Close, FullScreen, InfoFilled } from '@element-plus/icons-vue'
 import PanelActionsMenu from './PanelActionsMenu.vue'
 import emitter from '@/hooks/useMitt'
 import { useLayoutManager } from '@/composables/useLayoutManager'
-import {
-  DEFAULT_PANEL_MIN_HEIGHT_ROWS,
-  expandPanel,
-} from '@/core/layout/PanelCollapse'
+import { DEFAULT_PANEL_MIN_HEIGHT_ROWS, expandPanel } from '@/core/layout/PanelCollapse'
 import type { LayoutItem } from '@/composables/useLayoutManager'
 import {
   showStatusBar,
@@ -262,11 +259,15 @@ const device = useDevice()
 // A lazy GNSS panel may mount after the main file has finished loading.
 const pendingGnssReferences = ref<GnssLaunch>()
 provide('pendingGnssReferences', pendingGnssReferences)
-watch(currentApplicationId, (next, previous) => {
-  pendingGnssReferences.value = undefined
-  if (next !== previous && !shouldPreserveDeviceForHandoff(previous, next))
-    device.removeCurrDevice({ clearWorkspace: true })
-}, { flush: 'sync' })
+watch(
+  currentApplicationId,
+  (next, previous) => {
+    pendingGnssReferences.value = undefined
+    if (next !== previous && !shouldPreserveDeviceForHandoff(previous, next))
+      device.removeCurrDevice({ clearWorkspace: true })
+  },
+  { flush: 'sync' },
+)
 
 const {
   layoutDraggableList,

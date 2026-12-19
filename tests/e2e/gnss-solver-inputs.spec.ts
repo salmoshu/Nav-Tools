@@ -51,14 +51,22 @@ test('keeps input and output paths unchanged when switching between engines', as
   }
 })
 
-test('links input directories for manual and selected Rover paths when enabled', async ({ page }) => {
+test('links input directories for manual and selected Rover paths when enabled', async ({
+  page,
+}) => {
   const panel = await openSolver(page, 'post')
   const link = panel.getByRole('switch', { name: 'Link input directories' })
   const linkControl = panel.locator('.input-files-title .el-switch')
   const roverRow = panel.locator('.file-row').filter({ hasText: 'RINEX OBS: Rover' })
   const rover = roverRow.locator('input')
-  const base = panel.locator('.file-row').filter({ hasText: 'RINEX OBS: Base station' }).locator('input')
-  const navigation = panel.locator('.file-row').filter({ hasText: 'NAV / CLK / SP3' }).locator('input')
+  const base = panel
+    .locator('.file-row')
+    .filter({ hasText: 'RINEX OBS: Base station' })
+    .locator('input')
+  const navigation = panel
+    .locator('.file-row')
+    .filter({ hasText: 'NAV / CLK / SP3' })
+    .locator('input')
 
   await expect(link).not.toBeChecked()
   await rover.fill('D:/manual/first.obs')
@@ -66,7 +74,9 @@ test('links input directories for manual and selected Rover paths when enabled',
   await expect(base).toHaveValue('/data/base.obs')
   await expect(navigation.first()).toHaveValue('/data/rover.nav')
 
-  const addNavigation = panel.getByRole('button', { name: /Add navigation or precise product file/ })
+  const addNavigation = panel.getByRole('button', {
+    name: /Add navigation or precise product file/,
+  })
   await addNavigation.click()
   await navigation.nth(1).fill('C:/shared/precise.sp3')
   await addNavigation.click()

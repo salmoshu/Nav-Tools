@@ -61,7 +61,12 @@ export function createRtklibTimeTagRecord(
 async function writeAll(handle: FileHandle, data: Buffer, position: number): Promise<void> {
   let offset = 0
   while (offset < data.length) {
-    const { bytesWritten } = await handle.write(data, offset, data.length - offset, position + offset)
+    const { bytesWritten } = await handle.write(
+      data,
+      offset,
+      data.length - offset,
+      position + offset,
+    )
     if (!bytesWritten) throw new Error('写入日志时未写入任何数据')
     offset += bytesWritten
   }
@@ -73,7 +78,12 @@ export class LogRecordingService {
 
   constructor(private readonly now: () => number = () => performance.now()) {}
 
-  public async start(ownerId: number, value: unknown, sender: RecordingSender, positionBytes: 4 | 8 = 4): Promise<{ok:true}> {
+  public async start(
+    ownerId: number,
+    value: unknown,
+    sender: RecordingSender,
+    positionBytes: 4 | 8 = 4,
+  ): Promise<{ ok: true }> {
     const filePath = typeof value === 'string' ? value.trim() : ''
     if (!filePath) throw new Error('日志保存路径不能为空')
     if (this.opening.has(ownerId) || this.sessions.has(ownerId)) throw new Error('已在录制日志')
@@ -86,7 +96,12 @@ export class LogRecordingService {
     }
   }
 
-  private async open(ownerId:number, filePath:string, sender: RecordingSender, positionBytes:4|8): Promise<{ok:true}> {
+  private async open(
+    ownerId: number,
+    filePath: string,
+    sender: RecordingSender,
+    positionBytes: 4 | 8,
+  ): Promise<{ ok: true }> {
     const dataHandle = await open(filePath, 'w')
     let tagHandle: FileHandle | undefined
     try {
@@ -96,9 +111,18 @@ export class LogRecordingService {
       await writeAll(tagHandle, header, 0)
       if (sender.isDestroyed()) throw new Error('录制窗口已关闭')
       const session: RecordingSession = {
-        ownerId, path: filePath, dataHandle, tagHandle, sender, positionBytes,
-        openedAt: this.now(), position: 0, tagPosition: TIME_TAG_RECORDS_OFFSET,
-        queue: Promise.resolve(), pendingBytes: 0, pendingChunks: 0,
+        ownerId,
+        path: filePath,
+        dataHandle,
+        tagHandle,
+        sender,
+        positionBytes,
+        openedAt: this.now(),
+        position: 0,
+        tagPosition: TIME_TAG_RECORDS_OFFSET,
+        queue: Promise.resolve(),
+        pendingBytes: 0,
+        pendingChunks: 0,
       }
       this.sessions.set(ownerId, session)
       this.sendStatus(session, 'recording')
@@ -157,14 +181,18 @@ export class LogRecordingService {
   }
 
   private finish(session: RecordingSession, notify: boolean, failure?: Error): Promise<void> {
-    return session.closing ??= session.queue.then(async () => {
-      const results = await Promise.allSettled([session.dataHandle.close(),session.tagHandle.close()])
+    return (session.closing ??= session.queue.then(async () => {
+      const results = await Promise.allSettled([
+        session.dataHandle.close(),
+        session.tagHandle.close(),
+      ])
       this.sessions.delete(session.ownerId)
-      const rejected = results.find(result=>result.status==='rejected')
-      const error = session.failure ?? failure ?? (rejected ? new Error(String(rejected.reason)) : undefined)
+      const rejected = results.find((result) => result.status === 'rejected')
+      const error =
+        session.failure ?? failure ?? (rejected ? new Error(String(rejected.reason)) : undefined)
       if (error) this.sendStatus(session, 'error', error.message)
       else if (notify) this.sendStatus(session, 'stopped')
-    })
+    }))
   }
 
   private sendStatus(

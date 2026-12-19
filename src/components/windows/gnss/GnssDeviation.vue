@@ -412,7 +412,9 @@
               <span>E {{ formatStatMeters(currentStats.rmsE) }}</span>
               <span>N {{ formatStatMeters(currentStats.rmsN) }}</span>
               <span>U {{ formatStatMeters(currentVerticalStats?.rmsU) }}</span>
-              <span :title="'HRMS = ' + formatStatMeters(currentStats.rms2dDoubled / 2)">2×H {{ formatStatMeters(currentStats.rms2dDoubled) }}</span>
+              <span :title="'HRMS = ' + formatStatMeters(currentStats.rms2dDoubled / 2)"
+                >2×H {{ formatStatMeters(currentStats.rms2dDoubled) }}</span
+              >
             </div>
           </div>
         </div>
@@ -647,7 +649,13 @@ import {
   fitDeviationPointsAroundCenter,
   GNSS_MIN_VISIBLE_SPAN_METERS,
 } from '@/core/deviation/DeviationViewport'
-import { formatDistance, formatStatMeters, formatScaleLabel, niceTickStep, renderDeviationAxis } from '@/core/deviation/DeviationAxis'
+import {
+  formatDistance,
+  formatStatMeters,
+  formatScaleLabel,
+  niceTickStep,
+  renderDeviationAxis,
+} from '@/core/deviation/DeviationAxis'
 import { EpochStatistics, EpochQualityCounts } from '@/core/deviation/EpochStatistics'
 import { MainTrackIndex, createTrackViews, DifferenceMetricIndex } from '@/core/gnss/TrackIndexes'
 import { createLocalFrame } from '@/core/gnss/LocalFrame'
@@ -896,10 +904,14 @@ const mainTrack = computed(() => {
   if (!referenceTrackCount.value) {
     mainIndex.clear()
     comparisonIndex.clear()
-    return {epochs:[] as TrackEpoch[],length:0,first:undefined}
+    return { epochs: [] as TrackEpoch[], length: 0, first: undefined }
   }
   void mapTrackPoints.value
-  return mainIndex.read(mapPositionEpochHistory,positionEpochHistory.value,statusEpochHistory?.value)
+  return mainIndex.read(
+    mapPositionEpochHistory,
+    positionEpochHistory.value,
+    statusEpochHistory?.value,
+  )
 })
 const hasMainTrack = computed(() => mapTrackPoints.value.length > 0)
 const availableReferenceTracks = computed(() =>
@@ -932,11 +944,19 @@ const referenceManagerItems = computed(() =>
 )
 
 const commonTrackOrigin = computed(() => mainTrack.value.first ?? referenceOrigin.value)
-const comparisons = computed(() =>
-  Object.fromEntries(referenceTrackKeys.map(key=>{
-    const file = referenceFileForTrack(key)
-    return [key,file ? comparisonIndex.compare(mainTrack.value.epochs,file.points,commonTrackOrigin.value) : null]
-  })) as Record<ReferenceTrackKey,TrackComparison|null>
+const comparisons = computed(
+  () =>
+    Object.fromEntries(
+      referenceTrackKeys.map((key) => {
+        const file = referenceFileForTrack(key)
+        return [
+          key,
+          file
+            ? comparisonIndex.compare(mainTrack.value.epochs, file.points, commonTrackOrigin.value)
+            : null,
+        ]
+      }),
+    ) as Record<ReferenceTrackKey, TrackComparison | null>,
 )
 const comparison = computed(() => comparisons.value[selectedReferenceKey.value])
 const comparisonActive = computed(() => referenceTrackCount.value > 0 && comparison.value !== null)
@@ -972,10 +992,11 @@ const referenceSpeedsKmh = computed<Record<ReferenceTrackKey, Array<number | nul
 }))
 const referenceSpeedKmh = computed(() => referenceSpeedsKmh.value[selectedReferenceKey.value])
 const fallbackSpeedSource = computed(() => {
-  if (!comparisonActive.value || speedEpochHistory.value.length || mainTrack.value.length < 2) return null
+  if (!comparisonActive.value || speedEpochHistory.value.length || mainTrack.value.length < 2)
+    return null
   return trackViews.speedStore(comparison.value!.trackA)
 })
-const selectedReferenceEpochs = computed(()=>comparison.value?.trackB)
+const selectedReferenceEpochs = computed(() => comparison.value?.trackB)
 const metricReferencePoints = computed<Record<MetricField, MetricOverlaySample[]>>(() => {
   const reference =
     comparisonActive.value && comparisonVisibility.value[selectedReferenceKey.value]
@@ -1019,11 +1040,17 @@ function metricReferenceTimeOffset(field: MetricField): number {
 }
 
 const differenceMetrics = new DifferenceMetricIndex()
-const differenceMetricSource = computed(()=>{
-  const tracks=comparison.value
-  const speeds=speedEpochHistory.value
-  return differenceMetrics.read(tracks?.differences??[],speeds,speeds.length?metricReferenceTimeOffset('SPEED'):0,
-    trackViews.speeds(tracks?.trackA??[]),referenceSpeedKmh.value,TRACK_TIME_TOLERANCE_MS)
+const differenceMetricSource = computed(() => {
+  const tracks = comparison.value
+  const speeds = speedEpochHistory.value
+  return differenceMetrics.read(
+    tracks?.differences ?? [],
+    speeds,
+    speeds.length ? metricReferenceTimeOffset('SPEED') : 0,
+    trackViews.speeds(tracks?.trackA ?? []),
+    referenceSpeedKmh.value,
+    TRACK_TIME_TOLERANCE_MS,
+  )
 })
 
 const metricDifferenceBindings = computed(() => ({
@@ -1031,7 +1058,7 @@ const metricDifferenceBindings = computed(() => ({
   differenceColor: differenceTrackColor,
   primaryLabel: trackLabel('difference'),
   sourceOverride: differenceMetricSource.value.store,
-  sourceRevision:differenceMetricSource.value.revision,
+  sourceRevision: differenceMetricSource.value.revision,
   selectedTimeMs: comparisonTargetTimeMs.value,
   onSelectEpoch: selectComparisonEpoch,
 }))
@@ -1102,7 +1129,7 @@ const metricReferenceBindings = computed(() => {
       referencePoints: metricReferencePoints.value.SPEED,
       referenceTimeOffset: metricReferenceTimeOffset('SPEED'),
       sourceOverride: fallbackSpeedSource.value,
-      sourceRevision:mainTrack.value.length,
+      sourceRevision: mainTrack.value.length,
     },
   }
 })
@@ -1535,16 +1562,21 @@ function clearReferenceTrack(): void {
   })
 }
 
-const renderedSeries = new Map<ComparisonTrackKey,{points:[number,number,number][], length:number}>()
+const renderedSeries = new Map<
+  ComparisonTrackKey,
+  { points: [number, number, number][]; length: number }
+>()
 function syncComparisonRenderer(): void {
   if (!comparisonRenderer) return
   for (const { key } of comparisonTracks) {
     comparisonRenderer.setSeriesVisible(key, comparisonVisibility.value[key])
     const points = comparisonActive.value ? comparisonPoints(key) : []
     const prev = renderedSeries.get(key)
-    if (!prev || prev.points!==points || prev.length>points.length) comparisonRenderer.setSeriesData(key,points)
-    else if(prev.length<points.length) comparisonRenderer.appendSeriesDataBatch(key,points.slice(prev.length))
-    renderedSeries.set(key,{points,length:points.length})
+    if (!prev || prev.points !== points || prev.length > points.length)
+      comparisonRenderer.setSeriesData(key, points)
+    else if (prev.length < points.length)
+      comparisonRenderer.appendSeriesDataBatch(key, points.slice(prev.length))
+    renderedSeries.set(key, { points, length: points.length })
   }
   comparisonRenderer.setPointSize(pointSize.value)
   const { xMin, xMax, yMin, yMax } = viewport.value
@@ -1566,15 +1598,12 @@ watch(currentApplicationId, () => {
   if (referenceTrackCount.value > 0) clearReferenceTrack()
 })
 
-watch(
-  [selectedReferenceFile, hasMainTrack],
-  ([file, hasMain], [previous]) => {
-    if (file !== previous || hasMain) clearReferenceTimeline(previous)
-    if (file && !hasMain && !fileTimeline.active.value) {
-      fileTimeline.attachTimeline(file.timeline, { mode: 'loaded' })
-    }
-  },
-)
+watch([selectedReferenceFile, hasMainTrack], ([file, hasMain], [previous]) => {
+  if (file !== previous || hasMain) clearReferenceTimeline(previous)
+  if (file && !hasMain && !fileTimeline.active.value) {
+    fileTimeline.attachTimeline(file.timeline, { mode: 'loaded' })
+  }
+})
 
 watch(referenceFiles, () => {
   nextTick(() => {
@@ -1691,7 +1720,11 @@ const mapViewState = computed<GnssMapViewSync | null>(() => {
       ? (selected?.latitude ?? null)
       : history.getValue('LATITUDE', index)
     if (longitude !== null && latitude !== null) {
-      const [e,n] = createLocalFrame({latitude:firstLatitude, longitude:firstLongitude,height:0}).project({latitude,longitude,height:0})
+      const [e, n] = createLocalFrame({
+        latitude: firstLatitude,
+        longitude: firstLongitude,
+        height: 0,
+      }).project({ latitude, longitude, height: 0 })
       centerE = e + panOffsetX
       centerN = n + panOffsetY
     }
@@ -1900,14 +1933,18 @@ function dataToScreenY(y: number): number {
   return axisCssHeight - ((y - yMin) / (yMax - yMin)) * axisCssHeight
 }
 
-function drawAxisLayer():void{
-  if(!axisCtx||!axisCanvasRef.value)return
-  const scale=renderDeviationAxis(axisCtx,{
-    width:axisCssWidth,height:axisCssHeight,axisDpr,colors:chartTheme.value,viewport:viewport.value
+function drawAxisLayer(): void {
+  if (!axisCtx || !axisCanvasRef.value) return
+  const scale = renderDeviationAxis(axisCtx, {
+    width: axisCssWidth,
+    height: axisCssHeight,
+    axisDpr,
+    colors: chartTheme.value,
+    viewport: viewport.value,
   })
-  if(layerMode.value==='grid'&&scale){
-    scaleBarLength.value=scale.barLength
-    scaleLabel.value=scale.label
+  if (layerMode.value === 'grid' && scale) {
+    scaleBarLength.value = scale.barLength
+    scaleLabel.value = scale.label
   }
 }
 
@@ -1915,11 +1952,16 @@ function drawAxisLayer():void{
 const epochStatistics = new EpochStatistics()
 const fullStats = computed(() => {
   const alternate = alternateTrack.value
-  return epochStatistics.read(alternate?.history ?? positionEpochHistory.value,alternate?'BASE_':'')
+  return epochStatistics.read(
+    alternate?.history ?? positionEpochHistory.value,
+    alternate ? 'BASE_' : '',
+  )
 })
-const currentStats = computed(() => comparisonActive.value
-  ? trackViews.stats(comparisonTrackEpochs(comparisonStatsKey.value)).horizontal()
-  : fullStats.value.horizontal)
+const currentStats = computed(() =>
+  comparisonActive.value
+    ? trackViews.stats(comparisonTrackEpochs(comparisonStatsKey.value)).horizontal()
+    : fullStats.value.horizontal,
+)
 const qualityTrackStats = computed(() => {
   const track = qualityTrack.value
   return track ? trackViews.stats(comparisonTrackEpochs(track)).horizontal() : null
@@ -1999,10 +2041,17 @@ const statusTimelineTimeMs = computed(() => {
 const currentTrackEpoch = computed(() => {
   if (!comparisonActive.value) {
     const history = positionEpochHistory.value
-    const index = fileTimeline.active.value ? history.findNearestElapsedTime(fileTimeline.elapsedFor(history)) : history.length-1
+    const index = fileTimeline.active.value
+      ? history.findNearestElapsedTime(fileTimeline.elapsedFor(history))
+      : history.length - 1
     if (index < 0 || !history.length) return undefined
-    return {timeLabel:antennaTimeLabel(history,index),east:history.getValue('E',index),
-      north:history.getValue('N',index),up:history.getValue('U',index),quality:history.getValue('QUALITY',index)}
+    return {
+      timeLabel: antennaTimeLabel(history, index),
+      east: history.getValue('E', index),
+      north: history.getValue('N', index),
+      up: history.getValue('U', index),
+      quality: history.getValue('QUALITY', index),
+    }
   }
   const track = qualityTrack.value
   if (!track) return undefined
@@ -2097,7 +2146,7 @@ const statusBarMessage = computed(() => {
   if (!comparing) {
     const history = positionEpochHistory.value
     if (!history.length || !currentStats.value) return t('gnss.deviation.statusUnavailable')
-    return `[1] ${antennaTimeLabel(history,0)} - ${antennaTimeLabel(history,history.length-1)} : N = ${currentStats.value.count}`
+    return `[1] ${antennaTimeLabel(history, 0)} - ${antennaTimeLabel(history, history.length - 1)} : N = ${currentStats.value.count}`
   }
   const points = qualityTrackEpochs.value
   if (points.length === 0) return t('gnss.deviation.statusUnavailable')
@@ -2599,9 +2648,13 @@ function updateDeviationCursor(x: number, y: number): void {
     cursorStatusMessage.value = `E: ${east.toFixed(4)} m, N: ${north.toFixed(4)} m`
     return
   }
-  const coords = enuToLlh(east,north,0,{latitude:firstLatitude,longitude:firstLongitude,height:reference?.height ?? 0})
+  const coords = enuToLlh(east, north, 0, {
+    latitude: firstLatitude,
+    longitude: firstLongitude,
+    height: reference?.height ?? 0,
+  })
   if (!coords) return
-  const {latitude,longitude}=coords
+  const { latitude, longitude } = coords
   cursorStatusMessage.value = `${Math.abs(latitude).toFixed(8)}°${latitude < 0 ? 'S' : 'N'}, ${Math.abs(longitude).toFixed(8)}°${longitude < 0 ? 'W' : 'E'}`
 }
 

@@ -132,25 +132,31 @@ describe('fix integrity across GNSS entry points', () => {
     expect(receiver.nmeaData.value.length).toBeLessThan(43201)
   }, 30000)
 
-  it.each([rmc('235959','290224'),line('GNZDA,235959,29,02,2024,00,00')])('aligns the first fix when the receiver supplies a matching date after GGA (%s)',date=>{
-    const rows=[gga('235959'),date,gga('000000')]
-    const receiver=useNmea()
-    receiver.processRawData(rows.join('\r\n'))
-    const expected=[Date.UTC(2024,1,29,23,59,59),Date.UTC(2024,2,1)]
-    expect(primary().map(p=>p.timeMs)).toEqual(expected)
-    expect(parseTrackFile(rows.join('\r\n'))!.points.map(p=>p.timeMs)).toEqual(expected)
-    const solver=new NmeaRtkSolutionParser()
-    const solutions=rows.map(row=>solver.addLine(row)?.solution).filter(Boolean)
-    expect(solutions.map(s=>s!.time)).toEqual(['2024/02/29 23:59:59.000','2024/03/01 00:00:00.000'])
-    expect(solutions[0]?.raw).toBe(rows[0])
-    const session=createGnssSolverSession()
-    session.begin('late-day','post')
-    session.append(rows.join('\r\n')+'\r\n')
-    expect(session.display.signals?.satelliteCountEpochHistory.value.length).toBe(2)
-  })
+  it.each([rmc('235959', '290224'), line('GNZDA,235959,29,02,2024,00,00')])(
+    'aligns the first fix when the receiver supplies a matching date after GGA (%s)',
+    (date) => {
+      const rows = [gga('235959'), date, gga('000000')]
+      const receiver = useNmea()
+      receiver.processRawData(rows.join('\r\n'))
+      const expected = [Date.UTC(2024, 1, 29, 23, 59, 59), Date.UTC(2024, 2, 1)]
+      expect(primary().map((p) => p.timeMs)).toEqual(expected)
+      expect(parseTrackFile(rows.join('\r\n'))!.points.map((p) => p.timeMs)).toEqual(expected)
+      const solver = new NmeaRtkSolutionParser()
+      const solutions = rows.map((row) => solver.addLine(row)?.solution).filter(Boolean)
+      expect(solutions.map((s) => s!.time)).toEqual([
+        '2024/02/29 23:59:59.000',
+        '2024/03/01 00:00:00.000',
+      ])
+      expect(solutions[0]?.raw).toBe(rows[0])
+      const session = createGnssSolverSession()
+      session.begin('late-day', 'post')
+      session.append(rows.join('\r\n') + '\r\n')
+      expect(session.display.signals?.satelliteCountEpochHistory.value.length).toBe(2)
+    },
+  )
 
-  it('rejects impossible ZDA dates and drops pending solutions on reset',()=>{
-    const solver=new NmeaRtkSolutionParser()
+  it('rejects impossible ZDA dates and drops pending solutions on reset', () => {
+    const solver = new NmeaRtkSolutionParser()
     expect(solver.addLine(gga('235959'))).toBeNull()
     expect(solver.addLine(line('GNZDA,235959,29,02,2023,00,00'))).toBeNull()
     solver.reset()

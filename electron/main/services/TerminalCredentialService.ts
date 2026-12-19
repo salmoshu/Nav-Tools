@@ -92,7 +92,8 @@ export class TerminalCredentialService {
         throw new Error('Invalid SSH credential storage')
       return parsed
     } catch (error) {
-      if (typeof error==='object'&&error!==null&&'code' in error&&error.code==='ENOENT') return { version: 1, credentials: {} }
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT')
+        return { version: 1, credentials: {} }
       throw error
     }
   }

@@ -27,7 +27,9 @@ function isSafeUrl(url: string): boolean {
 function renderInlinePlain(escaped: string): string {
   let out = escaped
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label: string, url: string) =>
-    isSafeUrl(url) ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>` : label,
+    isSafeUrl(url)
+      ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      : label,
   )
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
   out = out.replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<em>$2</em>')
@@ -85,7 +87,11 @@ export function renderMarkdownLite(source: string): string {
       continue
     }
     // 表格(当前行含 | 且下一行是分隔行)
-    if (trimmed.includes('|') && index + 1 < lines.length && isTableDivider(lines[index + 1].trim())) {
+    if (
+      trimmed.includes('|') &&
+      index + 1 < lines.length &&
+      isTableDivider(lines[index + 1].trim())
+    ) {
       const header = splitTableRow(line)
       index += 2
       const bodyRows: string[][] = []
@@ -100,7 +106,9 @@ export function renderMarkdownLite(source: string): string {
             `<tr>${row.map((cell) => `<td>${renderInline(escapeHtml(cell))}</td>`).join('')}</tr>`,
         )
         .join('')
-      html.push(`<table class="md-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`)
+      html.push(
+        `<table class="md-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`,
+      )
       continue
     }
     // 标题

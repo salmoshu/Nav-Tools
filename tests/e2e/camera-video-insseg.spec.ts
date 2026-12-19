@@ -81,9 +81,12 @@ test('starts observation with video and shows person fields or an empty connecti
           const { port1, port2 } = new MessageChannel()
           videoPort = port1
           port1.onmessage = ({ data }) => {
-            if (data === 'presented') emit('camera-stream-status', { sessionId: id, status: 'playing' })
+            if (data === 'presented')
+              emit('camera-stream-status', { sessionId: id, status: 'playing' })
           }
-          window.postMessage({ type: 'camera-stream-port', sessionId: id, mode: 'jpeg' }, '*', [port2])
+          window.postMessage({ type: 'camera-stream-port', sessionId: id, mode: 'jpeg' }, '*', [
+            port2,
+          ])
           const frame = document.createElement('canvas')
           frame.width = 64
           frame.height = 32
@@ -130,12 +133,16 @@ test('starts observation with video and shows person fields or an empty connecti
   const stage = page.locator('.video-stage')
   const overlay = page.locator('.bbox-overlay')
   await expect(overlay).toBeVisible()
-  await expect.poll(() => page.locator('canvas.video-frame').evaluate((source: HTMLCanvasElement) => {
-    const dest = document.createElement('canvas')
-    const ctx = dest.getContext('2d')!
-    ctx.drawImage(source, 0, 0)
-    return ctx.getImageData(0, 0, 1, 1).data[0]
-  })).toBeGreaterThan(240)
+  await expect
+    .poll(() =>
+      page.locator('canvas.video-frame').evaluate((source: HTMLCanvasElement) => {
+        const dest = document.createElement('canvas')
+        const ctx = dest.getContext('2d')!
+        ctx.drawImage(source, 0, 0)
+        return ctx.getImageData(0, 0, 1, 1).data[0]
+      }),
+    )
+    .toBeGreaterThan(240)
   await expect(overlay.locator('.bbox-target')).toHaveCount(0)
   await expect(overlay.locator('.bbox-empty')).toContainText('暂未检测到人员')
   await page.evaluate(async () => {

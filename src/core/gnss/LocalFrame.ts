@@ -30,7 +30,7 @@ export function createLocalFrame(origin: GeodeticPosition, ecef = llhToEcef(orig
   const cosLatitude = Math.cos(latitude)
   const sinLongitude = Math.sin(longitude)
   const cosLongitude = Math.cos(longitude)
-  function fromEcef([x, y, z]: readonly number[]): [number,number,number] {
+  function fromEcef([x, y, z]: readonly number[]): [number, number, number] {
     const dx = x - x0
     const dy = y - y0
     const dz = z - z0
@@ -40,11 +40,11 @@ export function createLocalFrame(origin: GeodeticPosition, ecef = llhToEcef(orig
       cosLatitude * cosLongitude * dx + cosLatitude * sinLongitude * dy + sinLatitude * dz,
     ]
   }
-  function project(point:GeodeticPosition): [number,number,number] {
+  function project(point: GeodeticPosition): [number, number, number] {
     // A pure height change is exactly parallel to the local ellipsoid normal.
     if (point.latitude === origin.latitude && point.longitude === origin.longitude)
-      return [0,0,(point.height ?? 0) - (origin.height ?? 0)]
+      return [0, 0, (point.height ?? 0) - (origin.height ?? 0)]
     return fromEcef(llhToEcef(point))
   }
-  return {origin,fromEcef,project}
+  return { origin, fromEcef, project }
 }

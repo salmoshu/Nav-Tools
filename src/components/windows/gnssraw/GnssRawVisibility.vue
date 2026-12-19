@@ -13,7 +13,9 @@
       <div ref="timelineChartRef" class="chart timeline-chart"></div>
       <div v-if="summary" class="sampling">
         <span>{{ t('gnssRaw.visibility.epochCount') }}: {{ summary.sampling.epochCount }}</span>
-        <span>{{ t('gnssRaw.visibility.span') }}: {{ formatDuration(summary.sampling.spanS) }}</span>
+        <span
+          >{{ t('gnssRaw.visibility.span') }}: {{ formatDuration(summary.sampling.spanS) }}</span
+        >
         <span>
           {{ t('gnssRaw.visibility.medianInterval') }}:
           {{ summary.sampling.medianIntervalS.toFixed(2) }} s
@@ -41,7 +43,9 @@
                 {{ satLabel(sat.sys, sat.prn, GNSS_SYS_NAME) }}
               </td>
               <td class="num">{{ sat.epochs }}</td>
-              <td class="num">{{ formatTimeOfDay(sat.firstS) }}–{{ formatTimeOfDay(sat.lastS) }}</td>
+              <td class="num">
+                {{ formatTimeOfDay(sat.firstS) }}–{{ formatTimeOfDay(sat.lastS) }}
+              </td>
               <td class="num" :class="{ bad: sat.presenceRatio < 0.5 }">
                 {{ (sat.presenceRatio * 100).toFixed(0) }}%
               </td>

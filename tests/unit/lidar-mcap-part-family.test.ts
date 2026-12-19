@@ -1,10 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import {
-  collectPartFamily,
-  MCAP_PART_PATTERN,
-  mcapPartIndex,
-} from '@/core/lidar/McapPartFamily'
+import { collectPartFamily, MCAP_PART_PATTERN, mcapPartIndex } from '@/core/lidar/McapPartFamily'
 
 const playerSource = readFileSync('src/composables/useMcapPlayer.ts', 'utf8')
 const lidarIpcSource = readFileSync('electron/main/lidarIpc.ts', 'utf8')

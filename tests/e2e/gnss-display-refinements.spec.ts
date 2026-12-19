@@ -91,7 +91,7 @@ test('deviation keeps only the current Float status in small windows and restore
   await expect(card.locator('.status-card-metric')).toHaveCount(3)
   const rms = card.locator('.status-card-metric-rms')
   await expect(rms.locator('span').last()).toHaveText(/^2×H /)
-  await expect(rms.locator('span').last()).toHaveAttribute('title',/^HRMS = /)
+  await expect(rms.locator('span').last()).toHaveAttribute('title', /^HRMS = /)
   expect(
     await rms.evaluate((row) => {
       const label = row.firstElementChild!.getBoundingClientRect()

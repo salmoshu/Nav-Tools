@@ -28,7 +28,7 @@ const sources = shallowRef<readonly StatusSourceDefinition[]>([])
 /** 幂等注册：同 id 替换并保持原位置，便于 HMR 与重复加载 */
 export function registerStatusSource(definition: StatusSourceDefinition): void {
   const list = sources.value
-  const index = list.findIndex(source => source.id === definition.id)
+  const index = list.findIndex((source) => source.id === definition.id)
   if (index === -1) {
     sources.value = [...list, definition]
     return
@@ -39,7 +39,7 @@ export function registerStatusSource(definition: StatusSourceDefinition): void {
 }
 
 export function unregisterStatusSource(id: string): void {
-  sources.value = sources.value.filter(source => source.id !== id)
+  sources.value = sources.value.filter((source) => source.id !== id)
 }
 
 export function getStatusSources(): readonly StatusSourceDefinition[] {

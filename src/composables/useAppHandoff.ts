@@ -145,8 +145,11 @@ export function useAppHandoff() {
     target: AppHandoffTargetRegistration,
     artifact: AppHandoffArtifact,
   ): Promise<boolean> {
-    if(artifact.files[0]?.format==='nmea-rtcm3'){
-      return device.loadTextFileHandoff(singleRecordingFileForHandoff(artifact),target.applicationId)
+    if (artifact.files[0]?.format === 'nmea-rtcm3') {
+      return device.loadTextFileHandoff(
+        singleRecordingFileForHandoff(artifact),
+        target.applicationId,
+      )
     }
     switch (target.loader) {
       case 'gnss-solution': {

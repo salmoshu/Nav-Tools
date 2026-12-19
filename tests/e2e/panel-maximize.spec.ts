@@ -39,7 +39,5 @@ test('double-clicking a docked header maximizes the card and Escape restores it'
   await expect(card).not.toHaveClass(/full-screen-card/)
   await expect(header).toBeVisible()
   await expect(card.locator('.el-card__body')).toBeVisible()
-  await expect
-    .poll(async () => Math.round((await card.boundingBox())!.height))
-    .toBe(originalHeight)
+  await expect.poll(async () => Math.round((await card.boundingBox())!.height)).toBe(originalHeight)
 })

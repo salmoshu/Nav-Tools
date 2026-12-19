@@ -15,7 +15,10 @@ import {
   type RtkNaviStartRequest,
   type RtkNaviStatus,
 } from '../../../src/core/gnsslib/RtkNavi'
-import { inspectStarRtkOgConfig, type StarRtkSolutionFormat } from '../../../src/core/gnsslib/StarRtkOgConfig'
+import {
+  inspectStarRtkOgConfig,
+  type StarRtkSolutionFormat,
+} from '../../../src/core/gnsslib/StarRtkOgConfig'
 import { RtkSolutionParser } from '../../../src/core/gnsslib/RtkSolution'
 import { parseNmeaHeading } from '../../../src/core/data/NmeaHeading'
 import { gnssSolverTasks } from './GnssSolverTasks'
@@ -89,11 +92,18 @@ export class RtkNaviService {
         request.starRtkConfigContent = await fs.readFile(request.starRtkConfigPath, 'utf8')
       }
       if (!starRtkRealtimeRequiresBase(request)) request.inputs = request.inputs.slice(0, 1)
-      const { runtime, parameters } = inspectStarRtkOgConfig(request.starRtkConfigContent ?? '', 'realtime')
+      const { runtime, parameters } = inspectStarRtkOgConfig(
+        request.starRtkConfigContent ?? '',
+        'realtime',
+      )
       // The rtcm CLI appends -o to the YAML streams and rejects duplicate targets.
-      for (const file of starRtkRealtimeOutputs(runtime, request.starRtkConfigPath, { ...parameters, ...request.starRtkParameters })) {
+      for (const file of starRtkRealtimeOutputs(runtime, request.starRtkConfigPath, {
+        ...parameters,
+        ...request.starRtkParameters,
+      })) {
         const output = path.resolve(file.path)
-        if (request.outputPath && comparablePath(request.outputPath) !== comparablePath(output)) continue
+        if (request.outputPath && comparablePath(request.outputPath) !== comparablePath(output))
+          continue
         request.outputPath = output
         request.starRtkSolutionFormat = file.format
         nativeOutput = true
@@ -101,7 +111,7 @@ export class RtkNaviService {
       }
     }
     const engineName = starRtk ? 'StarRTK-OG' : 'rtkrcv'
-    const solutionFormat = starRtk ? request.starRtkSolutionFormat ?? 'pos' : 'pos'
+    const solutionFormat = starRtk ? (request.starRtkSolutionFormat ?? 'pos') : 'pos'
     const outputPath =
       request.outputPath ||
       path.join(this.workspace, 'results', `${request.runId}.${solutionFormat}`)
@@ -123,12 +133,19 @@ export class RtkNaviService {
       const generatedConfig = buildRtkNaviConfig(request, outputPath, baseConfig)
       if (starRtk) {
         const profile = await prepareStarRtkProfile(
-          request.starRtkConfigPath, generatedConfig, configPath, 'realtime',
+          request.starRtkConfigPath,
+          generatedConfig,
+          configPath,
+          'realtime',
         )
         configPath = profile.path
         cleanupProfile = profile.cleanup
       } else {
-        await fs.writeFile(configPath, `${baseConfig.trimEnd()}${baseConfig ? '\n' : ''}${generatedConfig}`, 'utf8')
+        await fs.writeFile(
+          configPath,
+          `${baseConfig.trimEnd()}${baseConfig ? '\n' : ''}${generatedConfig}`,
+          'utf8',
+        )
       }
       const previousOutput = await fs.stat(outputPath).catch((error: { code?: string }) => {
         if (error.code !== 'ENOENT') throw error
@@ -145,7 +162,10 @@ export class RtkNaviService {
         ? buildStarRtkRtcmArgs(request, configPath, nativeOutput ? '' : outputPath)
         : ['-nc', '-o', configPath]
       const child = this.spawnProcess(executable, args, {
-        cwd: starRtk && request.starRtkConfigPath ? path.dirname(request.starRtkConfigPath) : runDirectory,
+        cwd:
+          starRtk && request.starRtkConfigPath
+            ? path.dirname(request.starRtkConfigPath)
+            : runDirectory,
         windowsHide: true,
         shell: false,
       })
@@ -406,8 +426,7 @@ function watchSolution(
           if (sentence === 'RMC') {
             acceptHeading = false
             nmeaBlock = [line]
-          }
-          else if (nmeaBlock.length) nmeaBlock.push(line)
+          } else if (nmeaBlock.length) nmeaBlock.push(line)
           if (sentence !== 'GGA') continue
           acceptHeading = false
           record = nmeaBlock.join('\n')

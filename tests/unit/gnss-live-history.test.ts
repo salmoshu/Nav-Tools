@@ -53,10 +53,16 @@ describe('stopped GNSS live history', () => {
     history.discard()
   })
 
-  it('bounds live text without truncating numeric epochs or resetting the clock',async()=>{
-    history=createGnssLiveHistory({data,messages,timeline,generation:()=>useGnssStore().trackResetToken,maxMessageRows:4})
-    history.start('stream','nmea')
-    for(let i=0;i<7;i++) ingest(packet(i))
+  it('bounds live text without truncating numeric epochs or resetting the clock', async () => {
+    history = createGnssLiveHistory({
+      data,
+      messages,
+      timeline,
+      generation: () => useGnssStore().trackResetToken,
+      maxMessageRows: 4,
+    })
+    history.start('stream', 'nmea')
+    for (let i = 0; i < 7; i++) ingest(packet(i))
     expect(await history.stop()).toBe(true)
     expect(messages.historyTruncated.value).toBe(true)
     expect(messages.totalCount.value).toBeLessThanOrEqual(4)

@@ -1,4 +1,4 @@
-import { readBytes,openBinarySource } from '../file/BinarySource'
+import { readBytes, openBinarySource } from '../file/BinarySource'
 import { RtcmSppSession, type SppBatch, type SppObservations } from './RtcmSppSession'
 
 interface BinarySource {
@@ -98,13 +98,17 @@ export async function solveRtcmSppFile(
     session = new RtcmSppSession()
     await session.request({ type: 'start', captureTimeS: referenceTime, scan: true })
     const embeddedTime = await scanOrSolve(session, false, true)
-    if (!input.captureTimeS && !taggedTime && embeddedTime &&
-        Math.abs(embeddedTime - referenceTime) > 12 * 60 * 60) {
+    if (
+      !input.captureTimeS &&
+      !taggedTime &&
+      embeddedTime &&
+      Math.abs(embeddedTime - referenceTime) > 12 * 60 * 60
+    ) {
       await session.request({ type: 'start', captureTimeS: embeddedTime, scan: true })
       await scanOrSolve(session, false)
     }
     for (const navigation of input.navigation ?? []) {
-      const bytes=(await readBytes(await openBinarySource(navigation))).buffer
+      const bytes = (await readBytes(await openBinarySource(navigation))).buffer
       await session.request({ type: 'navigation', bytes })
     }
     await session.request({ type: 'replay' })

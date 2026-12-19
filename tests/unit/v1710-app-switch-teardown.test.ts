@@ -26,7 +26,9 @@ describe('v1.7.10 app-switch connection teardown regressions', () => {
   it('cancels the reconnect timer before closing the NETWORK connection', () => {
     const body = functionBody(deviceSource, 'const closeCurrDevice', 'const loadSingleFileHandoff')
     expect(body).toContain('cancelNetworkReconnect()')
-    expect(body.indexOf('cancelNetworkReconnect()')).toBeLessThan(body.indexOf('networkService.close()'))
+    expect(body.indexOf('cancelNetworkReconnect()')).toBeLessThan(
+      body.indexOf('networkService.close()'),
+    )
   })
 
   it('invalidates in-flight NETWORK attempts on remove/close so a late open() cannot resurrect connected', () => {
@@ -34,12 +36,20 @@ describe('v1.7.10 app-switch connection teardown regressions', () => {
     // 若不作废尝试序号, 会把 connected 重新置为 true(socket 实际已被销毁) —— 假「已连接」
     const body = functionBody(deviceSource, 'const closeCurrDevice', 'const loadSingleFileHandoff')
     expect(body).toContain('networkOpenAttempt++')
-    expect(body.indexOf('networkOpenAttempt++')).toBeLessThan(body.indexOf('networkService.close()'))
+    expect(body.indexOf('networkOpenAttempt++')).toBeLessThan(
+      body.indexOf('networkService.close()'),
+    )
   })
 
   it('keeps the late-callback attempt guard in openNetworkDevice', () => {
-    const openBody = functionBody(deviceSource, 'function openNetworkDevice', 'function routeIncomingData')
+    const openBody = functionBody(
+      deviceSource,
+      'function openNetworkDevice',
+      'function routeIncomingData',
+    )
     expect(openBody).toContain('const attempt = ++networkOpenAttempt')
-    expect(openBody.match(/if \(attempt !== networkOpenAttempt(?: \|\| [^)]+)?\) return/g)?.length).toBe(2)
+    expect(
+      openBody.match(/if \(attempt !== networkOpenAttempt(?: \|\| [^)]+)?\) return/g)?.length,
+    ).toBe(2)
   })
 })

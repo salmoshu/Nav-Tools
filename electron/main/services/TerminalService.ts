@@ -29,10 +29,7 @@ import {
   shellFamilyFor,
   type ShellFamily,
 } from '../../../src/core/terminal/ShellQuote'
-import {
-  isTerminalPreviewSupported,
-  mimeFromPath,
-} from '../../../src/core/terminal/FileMime'
+import { isTerminalPreviewSupported, mimeFromPath } from '../../../src/core/terminal/FileMime'
 import type { TerminalPortForwarder, TerminalServiceHost } from './TerminalServiceHost'
 
 const MAX_SCROLLBACK_CHARS = 1_000_000
@@ -261,7 +258,10 @@ export class TerminalService {
     return session ? { ...session.info, scrollback: session.scrollback } : undefined
   }
 
-  public async create(request: TerminalCreateRequest,credential?:(profile:SshConnectionProfile)=>Promise<SshConnectionSecrets|undefined>): Promise<TerminalSessionInfo> {
+  public async create(
+    request: TerminalCreateRequest,
+    credential?: (profile: SshConnectionProfile) => Promise<SshConnectionSecrets | undefined>,
+  ): Promise<TerminalSessionInfo> {
     if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows)) {
       throw new Error('Terminal dimensions are invalid')
     }
@@ -269,11 +269,14 @@ export class TerminalService {
     const controller = new AbortController()
     if (request.requestId) this.pendingCreates.set(request.requestId, controller)
     try {
-      if(request.sshSecrets?.useStored){
-        const secrets=request.sshProfile&&await credential?.(request.sshProfile)
-        if(controller.signal.aborted)throw new Error('SSH connection cancelled')
-        if(!secrets)throw new Error('Please re-enter credentials for this SSH endpoint')
-        request={...request,sshSecrets:{...secrets,jumpSecret:request.sshSecrets.jumpSecret}}
+      if (request.sshSecrets?.useStored) {
+        const secrets = request.sshProfile && (await credential?.(request.sshProfile))
+        if (controller.signal.aborted) throw new Error('SSH connection cancelled')
+        if (!secrets) throw new Error('Please re-enter credentials for this SSH endpoint')
+        request = {
+          ...request,
+          sshSecrets: { ...secrets, jumpSecret: request.sshSecrets.jumpSecret },
+        }
       }
       return await this.createSshSession(request, controller.signal)
     } finally {
@@ -961,11 +964,9 @@ export class TerminalService {
   /** 用系统 tar 从流中提取(Windows 10+ 自带 bsdtar;WSL 场景宿主必有 tar) */
   private async extractTarToDirectory(tarPath: string, destDir: string): Promise<void> {
     await this.host.fileSystem.mkdir(destDir, { recursive: true })
-    await this.host.executeFile(
-      'tar',
-      ['-xf', tarPath, '-C', destDir],
-      { maxBuffer: WSL_OUTPUT_MAX_BYTES },
-    )
+    await this.host.executeFile('tar', ['-xf', tarPath, '-C', destDir], {
+      maxBuffer: WSL_OUTPUT_MAX_BYTES,
+    })
   }
 
   public async startForward(sessionId: string, rule: PortForwardRule): Promise<void> {
@@ -1081,7 +1082,10 @@ export class TerminalService {
     if (profile.proxyJump.trim()) {
       const jumpProfile = await this.resolveJumpProfile(profile.proxyJump, profile)
       // ProxyJump is a separate endpoint. Never forward the destination password to it.
-      const jumpSecrets=jumpProfile.authMethod==='private-key'?{passphrase:secrets.jumpSecret}:{password:secrets.jumpSecret}
+      const jumpSecrets =
+        jumpProfile.authMethod === 'private-key'
+          ? { passphrase: secrets.jumpSecret }
+          : { password: secrets.jumpSecret }
       jumpClient = await this.connectClient(jumpProfile, jumpSecrets, undefined, signal)
       try {
         sock = await openForwardSocket(jumpClient, profile, signal)
@@ -1345,7 +1349,9 @@ export class TerminalService {
     const firstPowerShellPrompt =
       session.type === 'pty' &&
       session.startupTimer !== undefined &&
-      POWERSHELL_PROMPT_PATTERN.test(session.scrollback.slice(-POWERSHELL_PROMPT_TAIL_LENGTH) + data)
+      POWERSHELL_PROMPT_PATTERN.test(
+        session.scrollback.slice(-POWERSHELL_PROMPT_TAIL_LENGTH) + data,
+      )
     session.scrollback = (session.scrollback + data).slice(-MAX_SCROLLBACK_CHARS)
     this.trackCwd(session, data)
     if (firstPowerShellPrompt) {

@@ -154,9 +154,7 @@ test('opens the default Camera application and its RTSP player', async ({ page }
   const dataSourceDialog = page.getByRole('dialog', { name: '相机视频连接' })
   await expect(dataSourceDialog).toBeVisible()
   await expect(dataSourceDialog.getByRole('textbox', { name: '端口' })).toHaveValue('8554')
-  await expect(dataSourceDialog.getByRole('textbox', { name: '路径后缀' })).toHaveValue(
-    'rgbstream',
-  )
+  await expect(dataSourceDialog.getByRole('textbox', { name: '路径后缀' })).toHaveValue('rgbstream')
   await page.screenshot({ path: 'test-results/ui-audit-camera-source.png' })
   await dataSourceDialog.getByRole('button', { name: '保存配置' }).click()
   await expect(dataSourceDialog).toBeHidden()
@@ -182,24 +180,18 @@ test('opens the default Camera application and its RTSP player', async ({ page }
   await page.locator('.toolbar-btn[title="相机视频"]').click()
   await expect(page.locator('.full-screen-card')).toHaveCount(0)
   await expect(page.locator('.app-header .context-panel-title')).toHaveCount(0)
-  await expect(page.locator('.card-header .title').filter({ hasText: '相机视频' })).toHaveCount(
-    2,
-  )
+  await expect(page.locator('.card-header .title').filter({ hasText: '相机视频' })).toHaveCount(2)
 
   await page.getByTitle('全屏展示').first().click()
   await page.getByTitle('Auto').click()
   await expect(page.locator('.full-screen-card')).toHaveCount(0)
-  await expect(page.locator('.card-header .title').filter({ hasText: '相机视频' })).toHaveCount(
-    2,
-  )
+  await expect(page.locator('.card-header .title').filter({ hasText: '相机视频' })).toHaveCount(2)
 
   await page.getByTitle('全屏展示').first().click()
   await page.getByTitle('Reset').click()
   await expect(page.locator('.full-screen-card')).toHaveCount(0)
   await expect(page.locator('.app-header .context-panel-title')).toHaveCount(0)
-  await expect(page.locator('.card-header .title').filter({ hasText: '相机视频' })).toHaveCount(
-    1,
-  )
+  await expect(page.locator('.card-header .title').filter({ hasText: '相机视频' })).toHaveCount(1)
 })
 
 test('offers TCP and UDP network inputs in a compact dialog', async ({ page }) => {

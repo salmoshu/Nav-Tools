@@ -315,7 +315,9 @@ export class ApplicationStorage {
       this.storage.readRaw(ENABLED_DEFAULTS_V2_KEY) === null &&
       stored.length === PREVIOUS_ENABLED_DEFAULT_IDS.length &&
       PREVIOUS_ENABLED_DEFAULT_IDS.every((id) => stored.includes(id))
-    return this.saveEnabledDefaultApplicationIds(previousDefault ? DEFAULT_ENABLED_APPLICATION_IDS : stored)
+    return this.saveEnabledDefaultApplicationIds(
+      previousDefault ? DEFAULT_ENABLED_APPLICATION_IDS : stored,
+    )
   }
 
   public saveEnabledDefaultApplicationIds(ids: readonly string[]): string[] {

@@ -144,7 +144,9 @@ for (const mode of ['loaded', 'replay'] as const) {
         const longitude = (11_628.2 + index * 0.0006).toFixed(4)
         return (
           sentence(`GPRMC,${time},A,3958.8,N,${longitude},E,${5 + index / 10},0.0,260424,,,R`) +
-          sentence(`GPGGA,${time},3958.8,N,${longitude},E,1,${12 + Math.floor(index / 10)},0.9,545.4,M,46.9,M,,`)
+          sentence(
+            `GPGGA,${time},3958.8,N,${longitude},E,1,${12 + Math.floor(index / 10)},0.9,545.4,M,46.9,M,,`,
+          )
         )
       })
       data.processRawData(sentences.join(''))
