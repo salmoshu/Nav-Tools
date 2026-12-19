@@ -393,6 +393,7 @@ test('manages references in a non-modal popover without renumbering the remainin
     page.waitForEvent('filechooser'),
     page.getByTestId('replace-reference-reference3').click(),
   ])
+  expect(picker.isMultiple()).toBe(false)
   await picker.setFiles(file(6))
   await expect(page.getByTestId('reference-manager-row-reference3')).toContainText(
     'reference-6.pos',
@@ -404,6 +405,7 @@ test('manages references in a non-modal popover without renumbering the remainin
   )
   await expect(page.getByTestId('show-track-difference')).toHaveText('Main − Ref3')
 
+  await expect(manager).toBeVisible()
   await page.getByTestId('remove-reference-reference3').click()
   await expect(manager.locator('.reference-manager-row')).toHaveCount(3)
   await expect(page.getByTestId('select-reference-reference')).toHaveAttribute(

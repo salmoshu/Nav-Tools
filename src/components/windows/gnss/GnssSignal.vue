@@ -97,7 +97,7 @@
         </el-tooltip>
 
         <el-select
-          v-show="currentView === 'persat'"
+          v-if="currentView === 'persat'"
           v-model="selectedSatKeys"
           multiple
           filterable
@@ -172,7 +172,7 @@
 
       <div v-show="currentView === 'table'" class="snr-table-container">
         <el-table
-          :data="filteredSatelliteData"
+          :data="tableRows"
           :row-key="(row) => snrHistoryKey(row.constellation, row.prn)"
           style="width: 100%"
           height="100%"
@@ -289,7 +289,7 @@
             :style="{ minWidth: `${Math.max(260, barLayout.slots.length * 38 + 64)}px` }"
           ></div>
         </div>
-        <div v-if="!chartData.length" class="signal-bar-empty">
+        <div v-if="currentView === 'chart' && !chartData.length" class="signal-bar-empty">
           {{ t(frequencyBand === 'strongest' ? 'gnss.signal.barEmpty' : 'gnss.signal.bandEmpty') }}
         </div>
         <div class="signal-bar-legend">
@@ -315,7 +315,7 @@
         @dblclick="resetPerSatViewport"
       >
         <div ref="perSatChartRef" class="snr-chart-container persat-chart"></div>
-        <div v-if="perSatEmpty" class="persat-empty">
+        <div v-if="currentView === 'persat' && perSatEmpty" class="persat-empty">
           <div class="persat-empty-title">{{ perSatEmptyTitle }}</div>
           <div class="persat-empty-sub">{{ t('gnss.signal.perSatEmptyHint') }}</div>
         </div>
@@ -429,11 +429,12 @@ let perSatUpdateTimer = null
 const nsatSlidingWindow = ref(false)
 
 // Keep the menu based on detected satellites, independent of the selected band or scope.
-const constellationFilters = computed(() => {
+const constellationFilters = computed((previous) => {
   const detected = new Set(satelliteSnrData.value.map((satellite) => satellite.constellation))
-  return Object.keys(SIGNAL_CONSTELLATIONS)
-    .filter((value) => detected.has(value))
-    .map((value) => ({ text: value, value }))
+  const keys = Object.keys(SIGNAL_CONSTELLATIONS).filter((value) => detected.has(value))
+  if (previous?.length === keys.length && keys.every((key, i) => previous[i].value === key))
+    return previous
+  return keys.map((value) => ({ text: value, value }))
 })
 const chartConstellationOptions = computed(() => [
   { text: t('gnss.signal.allConstellations'), value: 'all' },
@@ -481,6 +482,24 @@ function getLatestSatelliteData() {
 // 过滤后的卫星数据（现在显示所有星座的数据）
 const filteredSatelliteData = computed(() => {
   return getLatestSatelliteData()
+})
+
+// Keep the table mounted for its sort and filter state, without rendering off-screen rows.
+const tableRows = shallowRef([])
+let tableTimer = null
+function updateTable() {
+  if (tableTimer !== null) clearTimeout(tableTimer)
+  tableTimer = null
+  tableRows.value = currentView.value === 'table' ? filteredSatelliteData.value : []
+}
+watch([currentView, satelliteScope], updateTable, { immediate: true })
+watch(satelliteSnrData, () => {
+  if (currentView.value !== 'table') return
+  if (!tableRows.value.length || !satelliteSnrData.value.length || fileTimeline.active.value) {
+    updateTable()
+  } else if (tableTimer === null) {
+    tableTimer = window.setTimeout(updateTable, DATA_UPDATE_INTERVAL_MS)
+  }
 })
 
 const constellationSamples = computed(() => {
@@ -542,6 +561,7 @@ const signalHistory = computed(() => {
 })
 
 const barLayout = computed(() => {
+  if (currentView.value !== 'chart') return { slots: [], groups: [] }
   const history = signalHistory.value
   const peaks = new Map()
   for (const sat of chartData.value) {
@@ -893,7 +913,7 @@ function updateChart() {
 }
 
 function scheduleDataUpdate() {
-  if (dataUpdateTimer !== null) return
+  if (currentView.value !== 'chart' || dataUpdateTimer !== null) return
   dataUpdateTimer = window.setTimeout(() => {
     dataUpdateTimer = null
     updateChart()
@@ -1221,11 +1241,15 @@ watch(selectedSatKeys, () => {
 })
 
 // 卫星滑出滚动窗口后，同步移除失效的选中项
-watch(perSatOptions, (options) => {
-  const available = new Set(options.map((option) => option.key))
-  const kept = selectedSatKeys.value.filter((key) => available.has(key))
-  if (kept.length !== selectedSatKeys.value.length) selectedSatKeys.value = kept
-})
+watch(
+  () => (currentView.value === 'persat' ? perSatOptions.value : null),
+  (options) => {
+    if (!options) return
+    const available = new Set(options.map((option) => option.key))
+    const kept = selectedSatKeys.value.filter((key) => available.has(key))
+    if (kept.length !== selectedSatKeys.value.length) selectedSatKeys.value = kept
+  },
+)
 
 // 监听主题变化
 function scheduleThemeRefresh() {
@@ -1245,8 +1269,9 @@ function scheduleThemeRefresh() {
 watch(resolvedTheme, scheduleThemeRefresh)
 
 // 组件挂载时
+let mountTimer = null
 onMounted(() => {
-  setTimeout(() => {
+  mountTimer = window.setTimeout(() => {
     if (currentView.value === 'chart') {
       initChart()
     } else if (currentView.value === 'persat') {
@@ -1257,6 +1282,8 @@ onMounted(() => {
 
 // 组件卸载时
 onUnmounted(() => {
+  if (mountTimer !== null) clearTimeout(mountTimer)
+  if (tableTimer !== null) clearTimeout(tableTimer)
   stopPerSatZoomDrag()
   if (dataUpdateTimer !== null) {
     clearTimeout(dataUpdateTimer)

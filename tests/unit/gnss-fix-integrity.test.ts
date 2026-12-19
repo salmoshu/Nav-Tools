@@ -233,6 +233,25 @@ describe('fix integrity across GNSS entry points', () => {
     expect(receiver.positionEpochHistory.value.length).toBe(2)
   })
 
+  it('matches GGA and RTKLIB solution quality for PPP and dead reckoning', () => {
+    const data =
+      [
+        line('GNRMC,010101.00,A,3100.000,N,12100.000,E,0,0,010124,,,A'),
+        gga('010101.00', 0, 3),
+        gga('010102.00', 0, 6),
+      ].join('\r\n') + '\r\n'
+    const receiver = useNmea()
+    receiver.processRawData(data)
+    const solver = createGnssSolverSession()
+    solver.begin('test', 'post')
+    solver.append(data)
+    expect(primary().map((point) => point.quality)).toEqual([6, 9])
+    expect(parseTrackFile(data)!.points.map((point) => point.quality)).toEqual([6, 9])
+    expect(solver.display.data.deviationPoints.value.map((point: number[]) => point[2])).toEqual([
+      6, 9,
+    ])
+  })
+
   it('keeps POS invalid positions out of all three paths and displays PPP and DR consistently', () => {
     const text =
       '% UTC latitude(deg) longitude(deg) height(m) Q ns\n' +

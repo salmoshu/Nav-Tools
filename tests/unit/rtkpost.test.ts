@@ -134,6 +134,7 @@ describe('RTKPOST command line', () => {
 
   it('derives .pos and .nmea output names from rover observations', () => {
     expect(defaultRtkPostOutputPath('C:\\data\\rover.obs', 'llh')).toBe('C:\\data\\rover.pos')
+    expect(defaultRtkPostOutputPath('/data/my-rover.obs', 'llh')).toBe('/data/my-rover.pos')
     expect(defaultRtkPostOutputPath('/data/rover.obs.gz', 'nmea')).toBe('/data/rover.nmea')
     expect(defaultRtkPostOutputPath('/data/rover.obs', 'nmea', 'starrtk')).toBe(
       '/data/rover.starrtk.nmea',

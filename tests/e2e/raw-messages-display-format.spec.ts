@@ -47,7 +47,11 @@ test('converts all existing messages to HEX without double-encoding later input'
   await expect(content.nth(0)).toHaveText('Hello')
   await expect(content.nth(1)).toHaveText('A')
 
-  await page.getByRole('button', { name: 'Show HEX', exact: true }).click()
+  const encoding = page.getByRole('button', { name: 'HEX', exact: true })
+  await expect(encoding).toHaveAttribute('title', 'Show HEX')
+  await expect(encoding).toHaveAttribute('aria-pressed', 'false')
+  await encoding.click()
+  await expect(encoding).toHaveAttribute('aria-pressed', 'true')
   await expect(content.nth(0)).toHaveText('48656C6C6F')
   await expect(content.nth(1)).toHaveText('41')
 
@@ -55,7 +59,9 @@ test('converts all existing messages to HEX without double-encoding later input'
   await expect(content).toHaveCount(3)
   await expect(content.nth(2)).toHaveText('42')
 
-  await page.getByRole('button', { name: 'Show HEX', exact: true }).click()
+  await expect(encoding).toHaveAttribute('title', 'Show ASCII')
+  await encoding.click()
+  await expect(encoding).toHaveAttribute('aria-pressed', 'false')
   await expect(content.nth(0)).toHaveText('Hello')
   await expect(content.nth(1)).toHaveText('A')
   await expect(content.nth(2)).toHaveText('B')

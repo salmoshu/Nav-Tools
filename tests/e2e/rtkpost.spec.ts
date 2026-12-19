@@ -13,7 +13,7 @@ test('preserves both engine configurations when switching modes and reloading th
   const output = panel.locator('.file-row').filter({ hasText: 'Solution file' }).locator('input')
   await rover.fill('/data/my-rover.obs')
   await rover.press('Tab')
-  await expect(output).toHaveValue('/data/rover.pos')
+  await expect(output).toHaveValue('/data/my-rover.pos')
   await output.fill('/data/my-solution.pos')
   await panel.locator('.add-nav').click()
   await panel.getByRole('tab', { name: 'Options', exact: true }).click()

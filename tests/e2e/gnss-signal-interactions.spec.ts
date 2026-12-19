@@ -34,6 +34,33 @@ async function openSignals(page: Page): Promise<void> {
   await page.goto(`/#card/${payload}`)
 }
 
+test('stops updating hidden table rows and restores the latest satellite snapshot on demand', async ({
+  page,
+}) => {
+  await openSignals(page)
+  const select = page.locator('.view-select')
+  const rows = page.locator('.snr-table-container .el-table__body tbody tr')
+  const feed = (body: string) =>
+    page.evaluate(async (data) => {
+      const { useNmea } = await import('/src/composables/gnss/useNmea.ts')
+      useNmea().processRawData(data)
+    }, body)
+  await expect(select).toContainText('Sat Num')
+  await feed(signalEpoch(1, 32))
+  await expect(rows).toHaveCount(0)
+  await select.click()
+  await page.getByRole('option', { name: 'Table View', exact: true }).click()
+  await expect(rows).toHaveCount(24)
+  await select.click()
+  await page.getByRole('option', { name: 'Sat Num', exact: true }).click()
+  await feed(signalEpoch(2, 46))
+  await expect(rows).toHaveCount(0)
+  await select.click()
+  await page.getByRole('option', { name: 'Table View', exact: true }).click()
+  await expect(rows).toHaveCount(24)
+  await expect(rows.filter({ hasText: '46' }).first()).toBeVisible()
+})
+
 async function perSatOption(page: Page) {
   return page.evaluate(() => {
     const element = document.querySelector('.persat-chart') as HTMLElement & {

@@ -35,6 +35,13 @@ test('routes NMEA status fields only within the GNSS application', async ({ page
   const latitude = page.locator('.status-item').filter({
     has: page.locator('.status-label[title="latitude"]'),
   })
+  // Switching workspaces detaches the previous device. Display only the new receiver's data.
+  await expect(longitude.locator('.status-indicator')).toHaveText('—')
+  await expect(latitude.locator('.status-indicator')).toHaveText('—')
+  await page.evaluate(async (data) => {
+    const { routeDataToWindow } = await import('/src/hooks/useDevice.ts')
+    routeDataToWindow(data, 'gnss-deviation')
+  }, sentence)
   await expect(longitude.locator('.status-indicator')).toHaveText('11.516667')
   await expect(latitude.locator('.status-indicator')).toHaveText('48.117300')
   await expect(longitude.locator('.status-field-icon svg')).toBeVisible()
@@ -129,7 +136,8 @@ for (const theme of ['light', 'dark']) {
       [5, 'Float', 'rgb(255, 165, 0)'],
       [2, 'DGNSS', 'rgb(0, 0, 255)'],
       [1, 'Single Point', 'rgb(255, 0, 0)'],
-      [6, 'PPP', 'rgb(128, 0, 128)'],
+      [3, 'PPP', 'rgb(128, 0, 128)'],
+      [6, 'Dead reckoning', 'rgb(0, 139, 139)'],
       [0, 'Invalid', 'rgb(128, 128, 128)'],
     ] as const) {
       await page.evaluate(
@@ -149,16 +157,17 @@ for (const theme of ['light', 'dark']) {
           .filter({ has: page.locator('.status-label[title="fixMode"]') })
           .locator('.status-field-icon'),
       ).toHaveCSS('color', color)
-      await expect(
-        page
-          .locator('.status-item')
-          .filter({ has: page.locator('.status-label[title="longitude"]') })
-          .locator('.status-field-icon'),
-      ).toHaveCSS('color', theme === 'light' ? 'rgb(23, 131, 255)' : 'rgb(26, 136, 255)')
       const row = page
         .locator('.status-item')
         .filter({ has: page.locator('.status-label[title="longitude"]') })
         .locator('.status-value-row')
+      const primary = theme === 'light' ? 'rgb(23, 131, 255)' : 'rgb(26, 136, 255)'
+      const muted = theme === 'light' ? 'rgba(0, 0, 0, 0.45)' : 'rgba(255, 255, 255, 0.42)'
+      await expect(row.locator('.status-indicator')).toHaveText(quality === 0 ? '—' : '11.516667')
+      await expect(row.locator('.status-field-icon')).toHaveCSS(
+        'color',
+        quality === 0 ? muted : primary,
+      )
       const icon = (await row.locator('.status-field-icon').boundingBox())!
       const value = (await row.locator('.status-indicator').boundingBox())!
       expect(Math.abs(icon.y + icon.height / 2 - value.y - value.height / 2)).toBeLessThan(1)

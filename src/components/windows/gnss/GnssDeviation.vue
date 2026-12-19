@@ -1378,12 +1378,21 @@ async function pickDesktopReferenceTracks(multi: boolean): Promise<ReferenceTrac
   return (paths ?? []).map(desktopReference)
 }
 
+function openReferencePicker() {
+  const input = referenceTrackInputRef.value
+  if (!input) return
+  // A synthetic click on the hidden input outside the popover also dismisses the manager.
+  input.multiple = replacementTarget.value === null
+  if (typeof input.showPicker === 'function') input.showPicker()
+  else input.click()
+}
+
 async function chooseReferenceTrack(): Promise<void> {
   const desktop = window.electronAPI
   const ipc = window.ipcRenderer
   replacementTarget.value = null
   if (!desktop?.openFileDialog || !ipc?.invoke) {
-    referenceTrackInputRef.value?.click()
+    openReferencePicker()
     return
   }
   await loadReferenceTracks(() => pickDesktopReferenceTracks(true))
@@ -1495,7 +1504,7 @@ async function replaceReferenceTrack(track: string): Promise<void> {
   const ipc = window.ipcRenderer
   if (!desktop?.openFileDialog || !ipc?.invoke) {
     replacementTarget.value = track
-    referenceTrackInputRef.value?.click()
+    openReferencePicker()
     return
   }
   await loadReferenceTracks(() => pickDesktopReferenceTracks(false), track)
