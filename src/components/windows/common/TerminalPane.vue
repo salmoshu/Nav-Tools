@@ -458,6 +458,7 @@
 </template>
 
 <script setup lang="ts">
+import {ElMessage} from 'element-plus'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
   ArrowDownBold,
@@ -925,16 +926,16 @@ async function launchSsh(
   )
   if (!connected) return
   try {
-    if (remember) {
+    if (remember&&!secrets.useStored&&(secrets.password||secrets.passphrase)) {
       await window.ipcRenderer.invoke('terminal-credential-save', {
-        profileId: profile.id,
-        secrets,
+        profile,
+        secrets:{password:secrets.password,passphrase:secrets.passphrase},
       })
-    } else {
+    } else if(!remember&&secrets.forgetStored){
       await window.ipcRenderer.invoke('terminal-credential-remove', profile.id)
     }
   } catch {
-    // The live SSH session is still valid when secure credential storage is unavailable.
+    ElMessage.warning(t('common.terminal.secretSaveFailed'))
   }
   sshDialogVisible.value = false
 }
@@ -1044,20 +1045,19 @@ async function silentSshReconnect(
 ): Promise<boolean> {
   const profile = launch.sshProfile
   if (!profile) return false
-  const secrets = await window.ipcRenderer
-    .invoke('terminal-credential-load', profile.id)
+  const plainProfile = JSON.parse(JSON.stringify(profile)) as SshConnectionProfile
+  const flags = await window.ipcRenderer
+    .invoke('terminal-credential-status', plainProfile)
     .catch(() => undefined)
-  if (profile.authMethod === 'password' && !secrets?.password) return false
+  if (profile.authMethod === 'password' && !flags?.hasPassword) return false
+  const useStored=profile.authMethod==='password'||profile.authMethod==='private-key'&&flags?.hasPassphrase
   if (props.pane.sessionId) {
     await window.ipcRenderer
       .invoke('terminal-session-close', props.pane.sessionId)
       .catch(() => undefined)
   }
-  // launch 里的 profile 是 Vue 响应式代理,直接过 IPC 会报 "An object could not be cloned",
-  // 序列化一次去掉代理
-  const plainProfile = JSON.parse(JSON.stringify(profile)) as SshConnectionProfile
   await createSession(
-    { kind: 'ssh', sshProfile: plainProfile, sshSecrets: secrets ?? {} },
+    { kind: 'ssh', sshProfile: plainProfile, sshSecrets: useStored?{useStored:true}:{} },
     `${profile.username}@${profile.host}:${profile.port}`,
     launch,
   )

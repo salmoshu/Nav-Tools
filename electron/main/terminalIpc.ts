@@ -23,7 +23,7 @@ export function registerTerminalIpc(
     service.attach(sessionId),
   )
   ipcMain.handle('terminal-session-create', (_event, request: TerminalCreateRequest) =>
-    service.create(request),
+    service.create(request,profile=>credentials.load(profile)),
   )
   ipcMain.handle('terminal-session-create-cancel', (_event, requestId: string) =>
     service.cancelCreate(requestId),
@@ -49,13 +49,13 @@ export function registerTerminalIpc(
       service.respondToHostKey(request.requestId, request.accepted),
   )
   ipcMain.handle('terminal-ssh-config-list', () => service.listSshConfigProfiles())
-  ipcMain.handle('terminal-credential-load', (_event, profileId: string) =>
-    credentials.load(profileId),
+  ipcMain.handle('terminal-credential-status', (_event, profile?:SshConnectionProfile) =>
+    credentials.status(profile),
   )
   ipcMain.handle(
     'terminal-credential-save',
-    (_event, request: { profileId: string; secrets: SshConnectionSecrets }) =>
-      credentials.save(request.profileId, request.secrets),
+    (_event, request: { profile:SshConnectionProfile; secrets: SshConnectionSecrets }) =>
+      credentials.save(request.profile, request.secrets),
   )
   ipcMain.handle('terminal-credential-remove', (_event, profileId: string) =>
     credentials.remove(profileId),

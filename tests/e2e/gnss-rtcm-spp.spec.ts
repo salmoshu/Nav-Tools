@@ -22,11 +22,11 @@ test.beforeEach(async ({ page }) => {
         listeners.get(channel)?.delete(listener)
       },
       send() {},
-      invoke: async () => undefined,
+      invoke: async (channel:string) => channel==='open-network-connection'?{connectionId:1}:undefined,
     })
     Reflect.set(window, '__emitSppBytes', (bytes: Uint8Array) => {
       for (const listener of listeners.get('source-data-bytes') ?? [])
-        listener(null, 'network', bytes)
+        listener(null, 'network', bytes,1)
     })
   })
   await page.goto('/#app/gnss')
@@ -109,8 +109,12 @@ test('detects the binary network stream and flushes its final SPP epoch on disco
         protocol: 'tcp',
         host: '127.0.0.1',
         port: 8123,
-        connected: true,
+        connected: false,
       }
+      const device=useDevice()
+      device.openCurrDevice()
+      await new Promise(resolve=>setTimeout(resolve,0))
+      if(!device.deviceConnected.value)throw new Error('Mock connection failed')
       const emit = Reflect.get(window, '__emitSppBytes') as (bytes: Uint8Array) => void
       for (let i = 0; i < bytes.length; i += 83) emit(new Uint8Array(bytes.slice(i, i + 83)))
     },

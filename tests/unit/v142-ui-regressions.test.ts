@@ -22,6 +22,6 @@ describe('v1.4.2 UI regressions', () => {
     expect(dialog).toContain('cancel: []')
     expect(dialog).toContain("emit('cancel')")
     expect(dialog).toContain('v-model="rememberCredentials"')
-    expect(dialog).toContain("'terminal-credential-load'")
+    expect(dialog).toContain("'terminal-credential-status'")
   })
 })

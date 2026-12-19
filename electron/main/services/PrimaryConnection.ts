@@ -7,6 +7,8 @@ export interface PrimarySession {
   readonly connectionId: number
   readonly transport: Transport
   readonly path: string
+  readonly openToken?:string
+  onNavigation(event:{isMainFrame:boolean;isSameDocument:boolean}):void
   ready: boolean
   opening?: Promise<unknown>
   closing?: Promise<void>
@@ -34,15 +36,20 @@ export class PrimaryConnection {
     transport: Transport,
     path: string,
     connect: (session: PrimarySession) => Promise<unknown>,
+    openToken?:string,
   ): Promise<{ connectionId: number }> {
     if (this.session?.closing) await this.session.closing
     if (this.quitting || owner.isDestroyed()) throw new Error('窗口正在关闭')
     if (this.session) throw new Error(`主连接 ${this.session.path} 已被占用，请先在原窗口断开`)
     const session: PrimarySession = {
-      owner, transport, path, connectionId: ++this.nextId, ready: false,
+      owner, transport, path, openToken,connectionId: ++this.nextId, ready: false,
       onDestroyed: () => this.disconnected(session),
+      onNavigation:({isMainFrame,isSameDocument})=>{
+        if(isMainFrame&&!isSameDocument)this.disconnected(session)
+      },
     }
     this.session = session
+    owner.on('did-start-navigation',session.onNavigation)
     owner.once('destroyed', session.onDestroyed)
     owner.once('render-process-gone', session.onDestroyed)
     try {
@@ -75,6 +82,7 @@ export class PrimaryConnection {
       if (!session.ready) this.cancelOpen(session)
       await session.opening?.catch(() => undefined)
       await this.stop(session)
+      session.owner.removeListener('did-start-navigation',session.onNavigation)
       session.owner.removeListener('destroyed', session.onDestroyed)
       session.owner.removeListener('render-process-gone', session.onDestroyed)
       if (this.session === session) this.session = undefined

@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { safeStorage } from 'electron'
+import {canProtectPassword} from './CredentialStorage'
+export {canProtectPassword} from './CredentialStorage'
 import type { CameraMeasurementAccess } from './CameraSshMeasurementChannel'
 
 type Endpoint = Omit<CameraMeasurementAccess,'password'>
@@ -11,14 +13,6 @@ interface StoredAccess extends Partial<Endpoint> {
 
 function matches(access: Partial<Endpoint>, requested:Endpoint) {
   return access.host===requested.host && access.port===requested.port && access.username===requested.username
-}
-
-export function canProtectPassword(storage: Pick<typeof safeStorage,'isEncryptionAvailable'|'getSelectedStorageBackend'>,platform=process.platform) {
-  try{
-    if(!storage.isEncryptionAvailable())return false
-    if(platform!=='linux')return true
-    return ['gnome_libsecret','kwallet','kwallet5','kwallet6'].includes(storage.getSelectedStorageBackend())
-  }catch{return false}
 }
 
 /** Only the main process reads secrets. Previously unprotected passwords must be re-entered. */

@@ -184,6 +184,8 @@ const props = withDefaults(
     xScrollbar: true,
     referencePoints: () => [],
     referenceTimeOffset: 0,
+    sourceOverride: null,
+    sourceRevision: 0,
     referenceColor: '#004080',
     referenceColors: () => ({}),
     referenceLabel: 'Reference',

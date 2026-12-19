@@ -26,6 +26,7 @@ export class NetworkConnectionService {
   private currentOptions: NetworkConnectionOptions | undefined
   private lastUdpRemote: RemoteInfo | undefined
   private dataFormat: NetworkDataFormat = 'ascii'
+  private decoder=new TextDecoder()
   private intentionalClose = false
   private readonly rawDataListeners = new Set<(data: Uint8Array) => void>()
 
@@ -40,6 +41,7 @@ export class NetworkConnectionService {
 
   public async open(options: NetworkConnectionOptions, callbacks: NetworkCallbacks): Promise<void> {
     if (this.tcpSocket || this.udpSocket) await this.close()
+    this.decoder=new TextDecoder()
     this.currentOptions = { ...options, host: options.host.trim() }
     this.intentionalClose = false
     this.connecting = true
@@ -250,6 +252,6 @@ export class NetworkConnectionService {
   private formatData(data: Uint8Array): string {
     return this.dataFormat === 'hex'
       ? Array.from(data, (byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join('')
-      : Buffer.from(data).toString('utf8')
+      : this.decoder.decode(data,{stream:this.currentOptions?.protocol==='tcp'})
   }
 }

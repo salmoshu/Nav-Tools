@@ -57,6 +57,7 @@ async function openCameraConnections(
               ) {
                 return new Promise(() => undefined)
               }
+              if(channel==='open-network-connection')return {connectionId:1}
             }
             if (channel === 'network-connect-cancel') {
               Reflect.get(window, '__networkCalls').push(channel)

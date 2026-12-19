@@ -376,7 +376,7 @@ let awaitingSecondProtocol=false
 let streamProbe: Uint8Array[] = []
 let streamProbeLength = 0
 let streamPendingText: Array<{ display: string; decoded: string }> = []
-let streamDecodedQueue: string[] = []
+let streamDecodedText:string|undefined
 let streamDecoder = new TextDecoder()
 let streamRawSeen = false
 let streamProbeFinished = false
@@ -475,7 +475,7 @@ function resetStreamDetection(): void {
   streamProbe = []
   streamProbeLength = 0
   streamPendingText = []
-  streamDecodedQueue = []
+  streamDecodedText=undefined
   streamDecoder = new TextDecoder()
   streamRawSeen = false
   streamProbeFinished = false
@@ -557,7 +557,7 @@ function resolveProbe(source:'serial'|'network'){
   clearStreamProbeTimer()
   if(result && !result.disabled && (result.format==='rtcm3'||result.format==='nmea-rtcm3')){
     if(recordingDraft)recordingDraft.format=result.format
-    streamDecodedQueue=[]
+    streamDecodedText=undefined
     if(result.format==='nmea-rtcm3'){
       beginMixedStream(source)
       for(const part of streamProbe)appendMixedStream(part)
@@ -614,7 +614,8 @@ function inspectStreamBytes(source: 'serial' | 'network', bytes: Uint8Array): vo
 }
 function receiveStreamText(source: 'serial' | 'network', data: string): void {
   if (globalDevice.value.type !== source || globalDevice.value.connected !== true) return
-  const decoded = streamDecodedQueue.shift() ?? data
+  const decoded = streamDecodedText ?? data
+  streamDecodedText=undefined
   if (streamRtcm||streamMixed) return
   if (dataSourceSettings[source].format === 'auto' && !streamProbeFinished) {
     streamPendingText.push({ display: data, decoded })
@@ -624,12 +625,16 @@ function receiveStreamText(source: 'serial' | 'network', data: string): void {
   }
   routeIncomingData(data, decoded)
 }
-ipc.on('source-data-bytes', (_event, source, data) => {
+ipc.on('source-data-bytes', (_event, source, data,id) => {
   if ((source !== 'serial' && source !== 'network') || !(data instanceof Uint8Array)) return
-  if (globalDevice.value.type !== source || globalDevice.value.connected !== true) return
-  streamRawSeen = true
-  if (!streamRtcm&&!streamMixed) streamDecodedQueue.push(streamDecoder.decode(data, { stream: true }))
-  inspectStreamBytes(source, data)
+  const inbox=source==='serial'?serialService.inbox:networkService.inbox
+  inbox.receive(id,data.length,()=>{
+    if (globalDevice.value.type !== source || globalDevice.value.connected !== true) return
+    streamRawSeen=true
+    // Camera responses can coalesce several TCP chunks. Never queue unmatched display strings.
+    if(!streamRtcm&&!streamMixed&&flowDisplayFormat.value==='hex')streamDecodedText=streamDecoder.decode(data,{stream:true})
+    inspectStreamBytes(source,data)
+  })
 })
 watch(
   () => `${currentApplication.value?.id ?? ''}:${allowedFormats().join(',')}`,
@@ -773,6 +778,7 @@ function openNetworkDevice(): void {
       globalDevice.value.connecting = false
       globalDevice.value.connected = true
       activeDataTransport.activate('network', connectionId)
+      if(networkService.inbox.activate(connectionId))ElMessage.warning(t('data.openBufferOverflow'))
     })
     .catch((error) => {
       if (attempt !== networkOpenAttempt) return
@@ -2229,6 +2235,7 @@ export function useDevice() {
             globalDevice.value.connecting = false
             globalDevice.value.connected = true
             activeDataTransport.activate('serial', connectionId)
+            if(serialService.inbox.activate(connectionId))ElMessage.warning(t('data.openBufferOverflow'))
           })
           .catch((error) => {
             if (attempt !== serialOpenAttempt || globalDevice.value !== device) return
@@ -2318,9 +2325,9 @@ export function useDevice() {
     device.connecting = false
     pendingDeviceClose = closing.then(() => {
       if (globalDevice.value !== device) return
-      device.connected = false
       if (device.type === 'serial' || device.type === 'network') {
         finishStreamDetection()
+        device.connected=false
         activeDataTransport.clear(device.type)
         stopLiveGnssHistory()
       }

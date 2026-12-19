@@ -104,7 +104,7 @@ export async function exportMixed(kind:MixedProtocol|'rinex'){
       const files=await store.convertToRnx()
       if(!valid())return
       if(!files.length)throw new Error('没有生成有效的 RINEX 文件')
-      for(const file of files) download(file.name,new Blob([file.data as BlobPart],{type:'text/plain'}))
+      for(const file of files) download(file.name,new Blob([file.data as Uint8Array<ArrayBuffer>],{type:'text/plain'}))
       return
     }
     const chunks:Blob[]=[]

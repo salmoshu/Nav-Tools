@@ -261,7 +261,7 @@ export class TerminalService {
     return session ? { ...session.info, scrollback: session.scrollback } : undefined
   }
 
-  public async create(request: TerminalCreateRequest): Promise<TerminalSessionInfo> {
+  public async create(request: TerminalCreateRequest,credential?:(profile:SshConnectionProfile)=>Promise<SshConnectionSecrets|undefined>): Promise<TerminalSessionInfo> {
     if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows)) {
       throw new Error('Terminal dimensions are invalid')
     }
@@ -269,6 +269,12 @@ export class TerminalService {
     const controller = new AbortController()
     if (request.requestId) this.pendingCreates.set(request.requestId, controller)
     try {
+      if(request.sshSecrets?.useStored){
+        const secrets=request.sshProfile&&await credential?.(request.sshProfile)
+        if(controller.signal.aborted)throw new Error('SSH connection cancelled')
+        if(!secrets)throw new Error('Please re-enter credentials for this SSH endpoint')
+        request={...request,sshSecrets:{...secrets,jumpSecret:request.sshSecrets.jumpSecret}}
+      }
       return await this.createSshSession(request, controller.signal)
     } finally {
       if (request.requestId && this.pendingCreates.get(request.requestId) === controller) {
@@ -1074,7 +1080,9 @@ export class TerminalService {
     let sock: ClientChannel | undefined
     if (profile.proxyJump.trim()) {
       const jumpProfile = await this.resolveJumpProfile(profile.proxyJump, profile)
-      jumpClient = await this.connectClient(jumpProfile, secrets, undefined, signal)
+      // ProxyJump is a separate endpoint. Never forward the destination password to it.
+      const jumpSecrets=jumpProfile.authMethod==='private-key'?{passphrase:secrets.jumpSecret}:{password:secrets.jumpSecret}
+      jumpClient = await this.connectClient(jumpProfile, jumpSecrets, undefined, signal)
       try {
         sock = await openForwardSocket(jumpClient, profile, signal)
       } catch (error) {

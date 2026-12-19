@@ -111,6 +111,49 @@ describe('TerminalService constructor dependencies', () => {
     expect(processHandle.kill).toHaveBeenCalledOnce()
   })
 
+  it('fails before attempting a connection when credentials do not match the target', async () => {
+    const createSshClient = vi.fn()
+    const service = new TerminalService('/data', () => undefined, createHost({ createSshClient }))
+    await expect(
+      service.create({ ...sshRequest(), sshSecrets: { useStored: true } }, async () => undefined),
+    ).rejects.toThrow(/re-enter/)
+    expect(createSshClient).not.toHaveBeenCalled()
+  })
+
+  it('keeps the jump host credential separate from the stored destination password', async () => {
+    const jump = Object.assign(new EventEmitter(), {
+      connect: vi.fn(() => jump.emit('ready')),
+      forwardOut: vi.fn((_ip, _port, _host, _dest, done) => done(undefined, new EventEmitter())),
+      end: vi.fn(),
+      destroy: vi.fn(),
+    })
+    const remote = Object.assign(new EventEmitter(), {
+      connect: vi.fn(() => remote.emit('error', new Error('stop after checking credentials'))),
+      end: vi.fn(),
+      destroy: vi.fn(),
+    })
+    const clients = [jump, remote]
+    const service = new TerminalService(
+      '/data',
+      () => undefined,
+      createHost({ createSshClient: () => clients.shift() as unknown as Client }),
+    )
+    vi.spyOn(service, 'listSshConfigProfiles').mockResolvedValue([])
+    const request = sshRequest()
+    request.sshProfile!.proxyJump = 'transit@192.0.2.11:2222'
+    request.sshSecrets = { useStored: true, jumpSecret: 'gateway-one-use' }
+    await expect(
+      service.create(request, async () => ({ password: 'target-only' })),
+    ).rejects.toThrow(/stop after/)
+    expect(jump.connect).toHaveBeenCalledWith(
+      expect.objectContaining({ host: '192.0.2.11', port: 2222, password: 'gateway-one-use' }),
+    )
+    expect(remote.connect).toHaveBeenCalledWith(
+      expect.objectContaining({ host: '192.0.2.10', password: 'target-only' }),
+    )
+    expect(jump.end).toHaveBeenCalled()
+  })
+
   it('creates SSH clients and port forwarders only through injected factories', async () => {
     const stream = Object.assign(new EventEmitter(), {
       stderr: new EventEmitter(),

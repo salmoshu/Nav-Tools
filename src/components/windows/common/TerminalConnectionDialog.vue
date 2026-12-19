@@ -80,6 +80,7 @@
           >
             <el-input
               v-model="password"
+              :placeholder="hasSaved?t('common.terminal.savedSecret'):''"
               type="password"
               show-password
               autocomplete="current-password"
@@ -101,7 +102,7 @@
             :label="t('common.terminal.passphrase')"
             class="col-2"
           >
-            <el-input v-model="passphrase" type="password" show-password autocomplete="off" />
+            <el-input v-model="passphrase" :placeholder="hasSaved?t('common.terminal.savedSecret'):''" type="password" show-password autocomplete="off" />
           </el-form-item>
         </div>
       </section>
@@ -111,6 +112,9 @@
           <div class="ssh-grid advanced-grid">
             <el-form-item label="ProxyJump" class="col-3">
               <el-input v-model="form.proxyJump" placeholder="user@jump-host:22" />
+            </el-form-item>
+            <el-form-item v-if="form.proxyJump.trim()" :label="t('common.terminal.jumpSecret')" class="col-3">
+              <el-input v-model="jumpSecret" type="password" show-password autocomplete="off" />
             </el-form-item>
             <el-form-item :label="t('common.terminal.initialDirectory')" class="col-3">
               <el-input v-model="form.initialDirectory" placeholder="~" />
@@ -216,8 +220,8 @@
           >
             {{ t('common.terminal.saveConnection') }}
           </el-checkbox>
-          <el-checkbox v-model="rememberCredentials" :disabled="connecting">
-            {{ t('common.terminal.rememberCredentialsSecurely') }}
+          <el-checkbox v-model="rememberCredentials" :disabled="connecting||!canSave">
+            {{ t(canSave?'common.terminal.rememberCredentialsSecurely':'common.terminal.noSecureStorage') }}
           </el-checkbox>
         </div>
         <div class="dialog-footer__actions">
@@ -257,6 +261,7 @@ import {
   type SshConnectionSecrets,
 } from '@/core/terminal/TerminalTypes'
 import { createSshProfile } from '@/core/terminal/TerminalProfileStorage'
+import { sshCredentialScope } from '@/core/terminal/SshCredentialScope'
 
 const t = useTerminalTranslate()
 
@@ -290,6 +295,33 @@ const password = ref('')
 const passphrase = ref('')
 const saveConnection = ref(true)
 const rememberCredentials = ref(true)
+const canSave=ref(true)
+const savedScope=ref('')
+const jumpSecret=ref('')
+const hasSaved=computed(()=>!!savedScope.value&&savedScope.value===sshCredentialScope(form))
+const clearInputSecrets=()=>{
+  password.value=''
+  passphrase.value=''
+  jumpSecret.value=''
+}
+watch(()=>sshCredentialScope(form),clearInputSecrets,{flush:'sync'})
+let credentialRequest=0
+async function readSaved(profile?:SshConnectionProfile){
+  const revision=++credentialRequest
+  const scope=profile?sshCredentialScope(profile):''
+  savedScope.value=''
+  try{
+    const flags=await window.ipcRenderer.invoke('terminal-credential-status',profile?cloneProfile(profile):undefined)
+    if(credentialRequest!==revision)return
+    canSave.value=flags?.canSave===true
+    if(!canSave.value)rememberCredentials.value=false
+    if(profile&&flags&&(profile.authMethod==='password'?flags.hasPassword:profile.authMethod==='private-key'&&flags.hasPassphrase)){
+      savedScope.value=scope
+    }
+  }catch{
+    if(credentialRequest===revision){canSave.value=false;rememberCredentials.value=false}
+  }
+}
 const selectedProfile = computed(() =>
   props.profiles.find((profile) => profile.id === selectedId.value),
 )
@@ -297,7 +329,7 @@ const connectionTarget = computed(() => `${form.username || '…'}@${form.host |
 const valid = computed(() => {
   if (!form.name.trim() || !form.host.trim() || !form.username.trim()) return false
   if (form.port < 1 || form.port > 65535) return false
-  if (form.authMethod === 'password' && !password.value) return false
+  if (form.authMethod === 'password' && !password.value&&!hasSaved.value) return false
   if (form.authMethod === 'private-key' && !form.privateKeyPath.trim()) return false
   return form.forwards.every(
     (rule) =>
@@ -316,6 +348,8 @@ function reset(): void {
   saveConnection.value = true
   rememberCredentials.value = true
   expandedSections.value = []
+  clearInputSecrets()
+  void readSaved()
 }
 
 async function loadSelected(id: string): Promise<void> {
@@ -330,14 +364,8 @@ async function loadSelected(id: string): Promise<void> {
   rememberCredentials.value = true
   saveConnection.value = profile.source === 'nav-tools'
   expandedSections.value = profile.forwards.length ? ['forwarding'] : []
-  try {
-    const secrets = await window.ipcRenderer.invoke('terminal-credential-load', profile.id)
-    if (selectedId.value !== id || !secrets) return
-    password.value = typeof secrets.password === 'string' ? secrets.password : ''
-    passphrase.value = typeof secrets.passphrase === 'string' ? secrets.passphrase : ''
-  } catch {
-    // Secure storage can be unavailable on unsupported desktop sessions.
-  }
+  clearInputSecrets()
+  await readSaved(profile)
 }
 
 function addForward(kind: PortForwardKind): void {
@@ -359,7 +387,13 @@ function connect(): void {
   emit(
     'connect',
     profile,
-    { password: password.value || undefined, passphrase: passphrase.value || undefined },
+    {
+      ...(hasSaved.value&&!rememberCredentials.value?{forgetStored:true}:{}),
+      ...(hasSaved.value&&!password.value&&!passphrase.value?{useStored:true}:{}),
+      ...(form.authMethod==='password'&&password.value?{password:password.value}:{}),
+      ...(form.authMethod==='private-key'&&passphrase.value?{passphrase:passphrase.value}:{}),
+      ...(form.proxyJump.trim()&&jumpSecret.value?{jumpSecret:jumpSecret.value}:{})
+    },
     saveConnection.value,
     rememberCredentials.value,
   )
@@ -392,7 +426,12 @@ async function removeProfile(): Promise<void> {
 watch(
   () => props.modelValue,
   (open) => {
-    if (!open) return
+    if (!open){
+      ++credentialRequest
+      savedScope.value=''
+      clearInputSecrets()
+      return
+    }
     if (
       props.preferredProfileId &&
       props.profiles.some((profile) => profile.id === props.preferredProfileId)
@@ -402,6 +441,7 @@ watch(
       return
     }
     if (!selectedId.value) reset()
+    else void loadSelected(selectedId.value)
   },
 )
 watch(saveConnection, (enabled) => {

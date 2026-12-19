@@ -1,6 +1,7 @@
 import { TextLines } from '@/core/data/TextLines'
 import { ref, shallowRef, triggerRef, computed } from 'vue'
-import { describeNmeaSignal, nmeaSatelliteNumber, SYS } from 'open-gnss-wasm/signals.js'
+import { parseGsvFrame,parseGsaFrame,satelliteSystems } from '@/core/gnss/SatelliteSentences'
+import { nmeaSatelliteNumber, SYS } from 'open-gnss-wasm/signals.js'
 import type { SppSatellite } from 'open-gnss-wasm'
 import { useGnssStore } from '@/stores/gnss'
 import { createLocalFrame } from '@/core/gnss/LocalFrame'
@@ -15,7 +16,6 @@ import { recordingClockDifference } from '@/core/gnss/EpochSelection'
 import {
   SatelliteDetailEpochStore,
   type SatelliteDetailSample,
-  type SatelliteSignalSample,
 } from '@/core/gnss/SatelliteDetailEpochStore'
 import type { SppObservations } from '@/core/gnss/RtcmSppSession'
 import { SnrHistoryStore } from '@/core/gnss/SnrHistoryStore'
@@ -28,7 +28,7 @@ import { createGnssAttitude } from './useGnssAttitude'
 const MAX_NMEA_DATA = 12 * 3600
 const HISTORY_TRIM_SIZE = 3600
 const SATELLITE_TTL_MS = 3000
-const satelliteSystems = ['OTHER', 'GPS', 'GLONASS', 'GALILEO', 'BEIDOU', 'QZSS', 'SBAS', 'NAVIC']
+
 const nmeaData = shallowRef<NmeaData[]>([])
 const ggaData = shallowRef<GgaData[]>([])
 const deviationPoints = shallowRef<Array<[number, number, number]>>([])
@@ -174,13 +174,33 @@ function runInBatch<T>(callback: () => T): T {
   }
 }
 
+// A file import can contain millions of individual status writes. Commit the
+// final status once and keep all intermediate numeric epochs for replay.
+type ReceiverStatus=Pick<ReturnType<typeof useGnssStore>,'status'>
+let importStatus:ReceiverStatus|undefined
+let importing=false
+function receiverStatus():ReceiverStatus{
+  if(!importing)return useGnssStore()
+  return importStatus??={status:{...useGnssStore().status}}
+}
+
 function beginBulkImport(): void {
+  importing=true
   batchDepth += 1
 }
 
 function endBulkImport(): void {
   if (batchDepth === 0) return
   batchDepth -= 1
+  if(batchDepth===0){
+    importing=false
+    const snapshot=importStatus
+    importStatus=undefined
+    if(snapshot){
+      snapshot.status.fixMode=numberToQuality(snapshot.status.quality)
+      Object.assign(useGnssStore().status,snapshot.status)
+    }
+  }
   publishPendingData()
 }
 
@@ -386,7 +406,7 @@ function finiteStatusValue(value: unknown): number | null {
 
 function appendStatusEpoch(time: string, replaceLast = true): void {
   if (!time) return
-  const status = useGnssStore().status
+  const status = (importStatus??useGnssStore()).status
   const dateMatch = status.utcTime.match(/^(\d{4})\/(\d{2})\/(\d{2})/)
   const date = dateMatch
     ? Math.floor(
@@ -483,6 +503,12 @@ function addGgaData(data: GgaData) {
 function addSatelliteSnrData(data: SatelliteDetailSample) {
   const key = `${data.constellation}-${data.prn}`
   const previous = pendingSatelliteDetails.get(key)
+  if(!previous&&!data.signals&&!latestUsedSatellites.has(key)){
+    latestSatelliteData.set(key,data)
+    pendingSatelliteDetails.set(key,data)
+    satelliteDataDirty=true
+    return
+  }
   let readings = previous?.signals
   if (data.signals) {
     const signals = new Map((readings ?? []).map((signal) => [signal.id, signal]))
@@ -537,12 +563,16 @@ function commitSatelliteEpoch(rawGgaTime: string, observations?: readonly SppSat
   if (observations) applySppObservations(observations)
   const sample = satelliteEpochAssembler.commit(rawGgaTime)
   satelliteEpochHistory.value.append(sample)
-  if (sample.complete) useGnssStore().status.satsVisible = String(sample.total)
+  if (sample.complete) receiverStatus().status.satsVisible = String(sample.total)
   if (pendingGsa && !observations) {
     latestUsedSatellites = new Set(pendingUsedSatellites)
-    for (const prn of pendingUnscopedUsedPrns) {
-      const matching = [...pendingSatelliteDetails].filter(([, sat]) => Number(sat.prn) === prn)
-      if (matching.length === 1) latestUsedSatellites.add(matching[0][0])
+    if(pendingUnscopedUsedPrns.size){
+      const unique=new Map<number,string|null>()
+      for(const [key,sat] of pendingSatelliteDetails){
+        const prn=Number(sat.prn)
+        if(pendingUnscopedUsedPrns.has(prn))unique.set(prn,unique.has(prn)?null:key)
+      }
+      for(const key of unique.values())if(key)latestUsedSatellites.add(key)
     }
     for (const [key, satellite] of latestSatelliteData) {
       const usedInFix = latestUsedSatellites.has(key)
@@ -659,16 +689,6 @@ interface GgaData {
   dgpsStation: string
 }
 
-// GSA语句结构
-interface GsaData {
-  mode: string
-  fixType: string
-  selectedSatellites: string[]
-  pdop: string
-  hdop: string
-  vdop: string
-}
-
 // RMC语句结构
 interface RmcData {
   time: string
@@ -711,7 +731,7 @@ interface GstData {
 }
 
 // 添加卫星SNR数据接口
-const currentData = ref<NmeaData>({
+const currentData = shallowRef<NmeaData>({
   time: null,
   firstLatitude: null,
   firstLongitude: null,
@@ -734,7 +754,7 @@ const currentData = ref<NmeaData>({
   raw: ''
 })
 
-const currentGgaData = ref<GgaData>({
+const currentGgaData = shallowRef<GgaData>({
   time: '',
   latitude: 0,
   nsIndicator: '',
@@ -818,14 +838,10 @@ export function useNmea() {
 
 
   // 解析GGA语句
-  function parseGga(sentence: string, observations?: readonly SppSatellite[]): Partial<NmeaData> {
-    const gnssStore = useGnssStore()
+  function parseGga(sentence: string,parts:string[], ms:number, observations?: readonly SppSatellite[]): Partial<NmeaData> {
+    const gnssStore = receiverStatus()
 
-    const parts = sentence.split(',')
-    if (parts.length < 15) return {}
 
-    const ms = nmeaClockMs(parts[1])
-    if (ms === null) return {}
     const {utcTimeMs,timeMs} = calendar.advance(ms)
     const time = calendarLabel(timeMs, utcTimeMs !== null)
     const timeParts = calendarLabel(ms,false).replaceAll(':','')
@@ -870,7 +886,7 @@ export function useNmea() {
       quality: ggaQuality,
       satellites: data.satellites ? Number(data.satellites) : null,
     })
-    gnssStore.status.fixMode = numberToQuality(ggaQuality)
+    if(!importing)gnssStore.status.fixMode = numberToQuality(ggaQuality)
     gnssStore.status.quality = ggaQuality
     // Keep the current fix and replay snapshots at the track's full precision.
     // Coordinate formatting belongs to the status view, not the stored position.
@@ -968,65 +984,17 @@ export function useNmea() {
     appendStatusEpoch(solution.time)
   }
 
-  function parseGsv(sentence: string): Partial<NmeaData> {
-    hasGsvData.value = true
-    const gnssStore = useGnssStore()
-    const parts = sentence.split('*', 1)[0].split(',')
-    if (parts.length < 8) return {}
-
-    const [, totalMessages, messageNumber, satellitesInView] = parts
-    const talker = sentence.substring(1, 3)
-    const signal = (parts.length - 4) % 4 === 1 ? parts[parts.length - 1].trim().toUpperCase() : ''
-    const satellites: SatelliteDetailSample[] = []
-    const timestamp = new Date().toISOString()
-    for (let i = 4; i + 3 < parts.length; i += 4) {
-      const identity = nmeaSatelliteIdentity(talker, Number(parts[i]))
-      if (!identity) continue
-      const value = Number(parts[i + 3])
-      const snr = Number.isFinite(value) ? Math.max(0, value) : 0
-      let reading: SatelliteSignalSample | undefined
-      if (/^[1-9A-F]$/.test(signal)) {
-        const description = describeNmeaSignal(satelliteSystems.indexOf(identity.constellation), signal)
-        reading = {
-          id: `nmea:${signal}`,
-          label: description?.label ?? `Signal ${signal}`,
-          band: description?.band,
-          snr,
-        }
-      }
-      const satellite: SatelliteDetailSample = {
-        ...identity,
-        elevation: Number(parts[i + 1]) || 0,
-        azimuth: Number(parts[i + 2]) || 0,
-        snr,
-        ...(reading ? { signals: [reading] } : {}),
-        timestamp,
-        ...(parts[i + 1] === '' || parts[i + 2] === '' ? { positionKnown: false } : {}),
-      }
-      satellites.push(satellite)
-      addSatelliteSnrData(satellite)
-    }
-
-    satelliteEpochAssembler.addGsv({
-      source: `${talker}:${signal}`,
-      totalMessages: Number(totalMessages),
-      messageNumber: Number(messageNumber),
-      satellites,
-    })
-
-    gnssStore.status.satsVisible = satellitesInView
-
-    return {
-      satellites: Number(satellitesInView) || null,
-      raw: sentence
-    }
+  function parseGsv(sentence:string){
+    const frame=parseGsvFrame(sentence)
+    if(!frame)return
+    hasGsvData.value=true
+    for(const satellite of frame.satellites)addSatelliteSnrData(satellite)
+    satelliteEpochAssembler.addGsv(frame)
+    receiverStatus().status.satsVisible=frame.satellitesInView
   }
 
-  // 解析RMC语句
-  function parseRmc(sentence: string): Partial<NmeaData> {
-    const gnssStore = useGnssStore()
-    const parts = sentence.split(',')
-    if (parts.length < 12) return {}
+  function parseRmc(sentence: string,parts:string[], ms:number): Partial<NmeaData> {
+    const gnssStore = receiverStatus()
     
     const data: RmcData = {
       time: parts[1],
@@ -1043,8 +1011,6 @@ export function useNmea() {
       mode: parts[12]?.split('*')[0] || ''
     }
     
-    const ms = nmeaClockMs(data.time)
-    if (ms === null) return {}
     const day = nmeaDateMs(data.date)
     const {utcTimeMs,timeMs} = calendar.advance(ms,day)
     data.time = calendarLabel(ms,false).replaceAll(':','')
@@ -1066,7 +1032,7 @@ export function useNmea() {
       }
     } else {
       gnssStore.status.quality = rmcQuality
-      gnssStore.status.fixMode = numberToQuality(rmcQuality)
+      if(!importing)gnssStore.status.fixMode = numberToQuality(rmcQuality)
       gnssStore.status.altitude = ''
       gnssStore.status.altitudeMsl = ''
       gnssStore.status.longitude = coords && rmcQuality ? coords.longitude : ''
@@ -1102,7 +1068,7 @@ export function useNmea() {
 
   // 解析VTG语句
   function parseVtg(sentence: string): Partial<NmeaData> {
-    const gnssStore = useGnssStore()
+    const gnssStore = receiverStatus()
     const parts = sentence.split(',')
     if (parts.length < 9) return {}
     
@@ -1130,47 +1096,22 @@ export function useNmea() {
     }
   }
 
-  function parseGsa(sentence: string): Partial<NmeaData> {
-    const gnssStore = useGnssStore()
-    const parts = sentence.split('*', 1)[0].split(',')
-    if (parts.length < 18) return {}
-    const data: GsaData = {
-      mode: parts[1],
-      fixType: parts[2],
-      selectedSatellites: parts.slice(3, 15).filter(Boolean),
-      pdop: parts[15],
-      hdop: parts[16],
-      vdop: parts[17],
+  function parseGsa(sentence:string){
+    const frame=parseGsaFrame(sentence)
+    if(!frame)return
+    pendingGsa=true
+    for(const identity of frame.used){
+      if(identity.constellation==='UNKNOWN')pendingUnscopedUsedPrns.add(identity.prn)
+      else pendingUsedSatellites.add(identity.constellation+'-'+identity.prn)
     }
-    pendingGsa = true
-    const talker = sentence.substring(1, 3)
-    const systemTalkers: Record<string, string> = { 1: 'GP', 2: 'GL', 3: 'GA', 4: 'GB', 5: 'GQ', 6: 'GI' }
-    const systemTalker = talker === 'GN' ? systemTalkers[parts[18]] ?? talker : talker
-    if (Number(data.fixType) >= 2) {
-      for (const id of data.selectedSatellites) {
-        const identity = nmeaSatelliteIdentity(systemTalker, Number(id))
-        if (!identity) continue
-        if (identity.constellation === 'UNKNOWN') pendingUnscopedUsedPrns.add(identity.prn)
-        else pendingUsedSatellites.add(`${identity.constellation}-${identity.prn}`)
-      }
-    }
-    gnssStore.status.PDOP = data.pdop
-    gnssStore.status.HDOP = data.hdop
-    return {
-      mode: data.mode,
-      selectedSatellites: data.selectedSatellites,
-      pdop: parseFloat(data.pdop),
-      hdop: parseFloat(data.hdop),
-      vdop: parseFloat(data.vdop),
-      raw: sentence
-    }
+    const {status}=receiverStatus()
+    status.PDOP=frame.pdop
+    status.HDOP=frame.hdop
   }
 
   // 解析GST语句（定位误差统计）
-  function parseGst(sentence: string): Partial<NmeaData> {
-    const gnssStore = useGnssStore()
-    const parts = sentence.split(',')
-    if (parts.length < 9) return {}
+  function parseGst(sentence: string,parts:string[]): Partial<NmeaData> {
+    const gnssStore = receiverStatus()
 
     const data: GstData = {
       time: parts[1],
@@ -1215,9 +1156,12 @@ export function useNmea() {
     let parsedData: Partial<NmeaData> = {}
 
     const type = sentence.slice(3, 6)
+    let fields:string[]=[]
+    let clock:number|null=0
     if (type === 'GGA' || type === 'RMC' || type === 'GST') {
-      const fields = sentence.split('*',1)[0].split(',')
-      if (nmeaClockMs(fields[1]) === null || fields.length < (type === 'GGA' ? 15 : type === 'RMC' ? 12 : 9)) {
+      fields=sentence.slice(0,sentence.indexOf('*')).split(',')
+      clock=nmeaClockMs(fields[1])
+      if (clock === null || fields.length < (type === 'GGA' ? 15 : type === 'RMC' ? 12 : 9)) {
         parseErrors.value.malformed++
         return NmeaType.UNKNOWN
       }
@@ -1227,7 +1171,7 @@ export function useNmea() {
       return type === 'HDT' ? NmeaType.HDT : NmeaType.THS
     }
     if (type === 'GGA') {
-      parsedData = parseGga(sentence, observations)
+      parsedData = parseGga(sentence,fields,clock,observations)
       const newData = {
         ...currentData.value,
         ...parsedData,
@@ -1251,27 +1195,27 @@ export function useNmea() {
       return NmeaType.GGA
     } else if (type === 'RMC') {
       attitude.observeNmea(sentence)
-      parsedData = parseRmc(sentence)
+      parsedData = parseRmc(sentence,fields,clock)
       currentData.value = {
         ...currentData.value,
         ...parsedData,
       }
       return NmeaType.RMC
-    } else if (sentence.includes('VTG')) {
+    } else if (type==='VTG') {
       parsedData = parseVtg(sentence)
       currentData.value = {
         ...currentData.value,
         ...parsedData,
       }
       return NmeaType.VTG
-    } else if (sentence.includes('GSV')) {
-      parsedData = parseGsv(sentence)
+    } else if (type==='GSV') {
+      parseGsv(sentence)
       return NmeaType.GSV
-    } else if (sentence.includes('GSA')) {
-      parsedData = parseGsa(sentence)
+    } else if (type==='GSA') {
+      parseGsa(sentence)
       return NmeaType.GSA
-    } else if (sentence.includes('GST')) {
-      parsedData = parseGst(sentence)
+    } else if (type==='GST') {
+      parseGst(sentence,fields)
       return NmeaType.GST
     } else {
       return NmeaType.UNKNOWN
@@ -1305,6 +1249,8 @@ export function useNmea() {
 
   // 清除数据
   function clearData() {
+    importing=false
+    importStatus=undefined
     batchDepth = 0
     nmeaDataDirty = false
     ggaDataDirty = false
@@ -1409,6 +1355,7 @@ export function useNmea() {
   function processRawData(rawData: string, observations?: SppObservations): void {
     runInBatch(() => {
       let index = 0
+      const dropped=streamParser.dropped
       for (const sentence of streamParser.push(rawData)) {
         const line = sentence.trim()
         const satellites = observations?.[index]
@@ -1422,7 +1369,7 @@ export function useNmea() {
           parseErrors.value.malformed++
         }
       }
-      parseErrors.value.dropped = streamParser.dropped
+      parseErrors.value.dropped += streamParser.dropped-dropped
     })
   }
 
@@ -1464,43 +1411,6 @@ export function useNmea() {
     streamParser.clear()
     if (resetParser) rtkSolutionParser.reset()
     rtkSolutionBuffer.reset()
-  }
-  
-  // 根据Talker ID判断星座类型
-  function nmeaSatelliteIdentity(talker: string, rawPrn: number) {
-    if (!Number.isInteger(rawPrn) || rawPrn < 1) return undefined
-    if (['GQ', 'GP', 'GN'].includes(talker) && rawPrn >= 193 && rawPrn <= 202)
-      return { constellation: 'QZSS', prn: rawPrn - 192 }
-    if (talker === 'GP' && rawPrn >= 33 && rawPrn <= 64)
-      return { constellation: 'SBAS', prn: rawPrn }
-    if (talker === 'GN' && rawPrn >= 65 && rawPrn <= 96)
-      return { constellation: 'GLONASS', prn: rawPrn - 64 }
-    const constellation = getConstellationFromTalkerId(talker)
-    const prn = constellation === 'GLONASS' && rawPrn > 64 ? rawPrn - 64 : rawPrn
-    if (constellation === 'QZSS' && prn > 10) return undefined
-    return { constellation, prn }
-  }
-
-  function getConstellationFromTalkerId(talkerId: string): string {
-    switch (talkerId) {
-      case 'GP':
-        return 'GPS'
-      case 'GL':
-        return 'GLONASS'
-      case 'GA':
-        return 'GALILEO'
-      case 'GB':
-      case 'BD':
-        return 'BEIDOU'
-      case 'GQ':
-        return 'QZSS'
-      case 'GI':
-        return 'NAVIC'
-      case 'GS':
-        return 'SBAS'
-      default:
-        return 'UNKNOWN'
-    }
   }
   
     return {

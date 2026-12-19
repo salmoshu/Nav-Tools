@@ -7,7 +7,8 @@ test.beforeEach(async ({ page }) => {
     localStorage.setItem('nav-tools:locale', 'en-US')
     const listeners = new Map<string, Set<(...args: unknown[]) => void>>()
     Reflect.set(window, '__emitSource', (channel: string, ...args: unknown[]) => {
-      for (const listener of listeners.get(channel) ?? []) listener({}, ...args)
+      if(channel.endsWith('disconnected'))Object.assign(args[0] as object,{connectionId:1})
+      for (const listener of listeners.get(channel) ?? []) listener({}, ...args,1)
     })
     Reflect.set(window, 'ipcRenderer', {
       on(channel: string, listener: (...args: unknown[]) => void) {

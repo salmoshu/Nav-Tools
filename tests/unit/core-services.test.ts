@@ -34,8 +34,16 @@ describe('SerialService', () => {
   it('delivers serial data through a removable subscription', () => {
     const ipc = new MockIpc()
     const listener = vi.fn()
-    const remove = new SerialService(ipc).onData(listener)
-    ipc.listeners.get('serial-data-to-renderer')?.({}, 'payload')
+    const service=new SerialService(ipc)
+    const remove=service.onData(listener)
+    service.inbox.begin()
+    const incoming=ipc.listeners.get('serial-data-to-renderer')!
+    incoming({},'stale',3)
+    incoming({},'payload',4)
+    expect(listener).not.toHaveBeenCalled()
+    service.inbox.activate(4)
+    incoming({},'stale after reopen',3)
+    expect(listener).toHaveBeenCalledTimes(1)
     expect(listener).toHaveBeenCalledWith('payload')
     remove()
     expect(ipc.listeners.has('serial-data-to-renderer')).toBe(false)
@@ -49,10 +57,29 @@ describe('NetworkService', () => {
     const options = { protocol: 'udp' as const, host: '0.0.0.0', port: 9000 }
     expect(validateNetworkOptions(options)).toBeUndefined()
     expect(validateNetworkOptions({ ...options, port: 70000 })).toContain('65535')
+    ipc.invoke.mockResolvedValueOnce({connectionId:1} as never)
     await service.open(options)
-    expect(ipc.invoke).toHaveBeenCalledWith('open-network-connection', options, 'ascii')
+    expect(ipc.invoke).toHaveBeenCalledWith('open-network-connection', options, 'ascii',expect.any(String))
   })
 
+  it('closes a cancelled network connection if its success acknowledgement is late',async()=>{
+    const ipc=new MockIpc()
+    const net=new NetworkService(ipc)
+    let complete!:(id:never)=>void
+    ipc.invoke.mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve}))
+    const options={host:'localhost',port:2000,protocol:'tcp' as const}
+    const first=net.open(options)
+    const token=ipc.invoke.mock.calls[0][3]
+    await net.cancelPending()
+    expect(ipc.invoke).toHaveBeenCalledWith('network-connect-cancel',token)
+    ipc.invoke.mockResolvedValueOnce({connectionId:92} as never)
+    expect(await net.open(options)).toBe(92)
+    complete({connectionId:91} as never)
+    await expect(first).rejects.toThrow('取消')
+    expect(ipc.invoke).toHaveBeenCalledWith('close-network-connection',91)
+    await net.close()
+    expect(ipc.invoke).toHaveBeenLastCalledWith('close-network-connection',92)
+  })
   it('binds outgoing requests to the active connection', () => {
     const transport = new ActiveDataTransport()
     expect(() => transport.message('AA','hex')).toThrow()

@@ -160,7 +160,7 @@ for (const source of ['serial', 'network'] as const) {
       localStorage.setItem('nav-tools:locale', 'en-US')
       const listeners = new Map<string, Set<(...args: unknown[]) => void>>()
       Reflect.set(window, '__emitReceiver', (channel: string, payload: unknown) => {
-        for (const listener of listeners.get(channel) ?? []) listener({}, payload)
+        for (const listener of listeners.get(channel) ?? []) listener({},channel.endsWith('disconnected')?{...(payload as object),connectionId:1}:payload,1)
       })
       Reflect.set(window, 'ipcRenderer', {
         on(channel: string, listener: (...args: unknown[]) => void) {

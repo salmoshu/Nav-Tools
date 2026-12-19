@@ -1,4 +1,5 @@
 export default {
+  openBufferOverflow: 'Input overflow during connection setup. Some initial messages were lost. Reconnect or lower the output rate.',
   mixedTitle: "Mixed frames and export",
   mixedNmea: "Valid NMEA sentences",
   mixedRtcm: "Valid RTCM3 frames",

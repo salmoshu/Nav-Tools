@@ -32,6 +32,7 @@ for (const pending of [false, true]) {
             trace.push('open:TCP')
             if (serialOpen) throw new Error('Serial handle leaked across source switch')
             tcpOpen = true
+            return {connectionId:2}
           }
           if (channel === 'close-network-connection') {
             trace.push('close:TCP')

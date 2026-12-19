@@ -89,7 +89,7 @@ async function seedSession(page: Page, kind: 'local' | 'wsl' | 'ssh'): Promise<v
             if (channel === 'terminal-session-list') return [session]
             if (channel === 'terminal-session-attach') return { ...session, scrollback: '' }
             if (channel === 'terminal-ssh-config-list') return []
-            if (channel === 'terminal-credential-load') return { password: 'stored-password' }
+            if (channel === 'terminal-credential-status') return { canSave:true,hasPassword:true }
             if (channel === 'terminal-session-create') {
               const request = payload as {
                 kind: 'local' | 'wsl' | 'ssh'
@@ -180,7 +180,17 @@ test('reconfigures a WSL tab with its current distribution and directory', async
   expect(await invocations(page, 'terminal-session-close')).toContain('wsl-old-session')
 })
 
-test('reconfigures an SSH tab with the saved profile and credentials', async ({ page }) => {
+test('reconnects to the original SSH host without copying saved secrets into the form',async ({page})=>{
+  await seedSession(page,'ssh')
+  const dialog=await openConfiguration(page)
+  await expect(dialog.locator('input[type="password"]').first()).toHaveValue('')
+  await dialog.getByRole('button',{name:'Connect',exact:true}).click()
+  const created=await invocations(page,'terminal-session-create')
+  expect(created[0]).toMatchObject({kind:'ssh',sshProfile:{host:'192.0.2.10'},sshSecrets:{useStored:true}})
+  expect((created[0] as {sshSecrets:unknown}).sshSecrets).not.toHaveProperty('password')
+})
+
+test('requires a fresh password when redirecting a saved session to a different SSH host', async ({ page }) => {
   await seedSession(page, 'ssh')
   const dialog = await openConfiguration(page)
   await expect(dialog.getByLabel('Host', { exact: true })).toHaveValue('192.0.2.10')
@@ -190,6 +200,8 @@ test('reconfigures an SSH tab with the saved profile and credentials', async ({ 
   )
 
   await dialog.getByLabel('Host', { exact: true }).fill('192.0.2.20')
+  await expect(dialog.getByRole('button',{name:'Connect',exact:true})).toBeDisabled()
+  await dialog.locator('input[type="password"]').first().fill('replacement-secret')
   await dialog.getByLabel('Remote Initial Directory', { exact: true }).fill('/srv/new')
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
 
@@ -197,7 +209,7 @@ test('reconfigures an SSH tab with the saved profile and credentials', async ({ 
   expect(created[0]).toMatchObject({
     kind: 'ssh',
     sshProfile: { host: '192.0.2.20', initialDirectory: '/srv/new' },
-    sshSecrets: { password: 'stored-password' },
+    sshSecrets: { password:'replacement-secret' },
   })
   expect(await invocations(page, 'terminal-session-close')).toContain('ssh-old-session')
 })

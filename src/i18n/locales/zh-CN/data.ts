@@ -1,4 +1,5 @@
 export default {
+  openBufferOverflow: '连接初始化时接收量过大，首批报文有丢失。请重连或降低设备输出速率。',
   mixedTitle: "混合报文统计与导出",
   mixedNmea: "NMEA 有效语句",
   mixedRtcm: "RTCM3 有效帧",

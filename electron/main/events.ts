@@ -58,7 +58,7 @@ function forwardPrimaryBytes(source: Transport, data: Uint8Array): void {
   if (active?.transport !== source) return
   logRecordingService.write(active.owner.id, data)
   dataInjectionService.receivePrimary(data)
-  active.owner.send('source-data-bytes', source, data)
+  active.owner.send('source-data-bytes', source, data,active.connectionId)
 }
 serialService.onRawData((data) => forwardPrimaryBytes('serial', data))
 networkService.onRawData((data) => forwardPrimaryBytes('network', data))
@@ -270,7 +270,7 @@ function openSerialPort(event: IpcMainInvokeEvent, options: SerialPortOptions, f
     serialService.setDataFormat(format)
     return serialService.open(options, {
       onData: (data) => {
-        if (primary.current === session) session.owner.send('serial-data-to-renderer', data)
+        if (primary.current === session) session.owner.send('serial-data-to-renderer', data,session.connectionId)
       },
       onDisconnected: (path) => {
         if (primary.current !== session) return
@@ -294,12 +294,12 @@ function changeSerialDataFormat(event: IpcMainEvent, format: string, connectionI
   else networkService.setDataFormat(format)
 }
 
-function openNetworkConnection(event: IpcMainInvokeEvent, options: NetworkConnectionOptions, format = 'ascii') {
+function openNetworkConnection(event: IpcMainInvokeEvent, options: NetworkConnectionOptions, format = 'ascii',openToken?:string) {
   const label = `${options.protocol.toUpperCase()} ${options.host}:${options.port}`
   return primary.open(event.sender, 'network', label, (session) => {
     networkService.setDataFormat(format)
     const framer = new CameraResponseFramer((text) => {
-      if (primary.current === session) session.owner.send('network-data-to-renderer', text)
+      if (primary.current === session) session.owner.send('network-data-to-renderer', text,session.connectionId)
     })
     controlResponseFramer = framer
     return networkService.open(options, {
@@ -310,12 +310,13 @@ function openNetworkConnection(event: IpcMainInvokeEvent, options: NetworkConnec
         session.owner.send('network-disconnected', { ...connection, reason, connectionId: session.connectionId })
       },
     })
-  })
+  },openToken)
 }
 
-async function cancelNetworkConnect(event: IpcMainInvokeEvent) {
+async function cancelNetworkConnect(event: IpcMainInvokeEvent,openToken:string) {
   const session = primary.current
-  if (session?.transport === 'network' && session.owner.id === event.sender.id && !session.ready)
+  // The TCP handshake may have completed while its invoke result was still in flight.
+  if (openToken&&session?.transport === 'network' && session.owner.id === event.sender.id && session.openToken===openToken)
     await primary.close(session)
 }
 
