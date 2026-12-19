@@ -77,6 +77,7 @@ export default {
     connectCancel: 'Abort current connection',
     fileConnectionDisabled: 'File playback does not use a device connection',
     recordLog: 'Record raw serial or network bytes',
+    recordSourceRequired: 'Connect a serial port or network source before recording',
     stopRecord: 'Stop Recording',
     stopRecordPath: 'Stop Recording: {v}',
     dataInputTitle: 'Data Source',

@@ -272,6 +272,7 @@ const selectedFileCount = computed(() =>
 )
 const serialPorts = ref<SerialPortEntry[]>([])
 const logRecordingActive = ref(false)
+const logRecordingPending = ref(false)
 const logRecordingPath = ref('')
 const recordingHandoff = ref<AppHandoffArtifact | null>(null)
 let recordingDraft:
@@ -330,6 +331,15 @@ const deviceConnected = computed(() => {
 const deviceConnecting = computed(() => {
   return globalDevice.value.connecting === true
 })
+
+const logRecordingAvailable = computed(
+  () =>
+    !logRecordingPending.value &&
+    (logRecordingActive.value ||
+      (deviceConnected.value &&
+        !deviceConnecting.value &&
+        (globalDevice.value.type === 'serial' || globalDevice.value.type === 'network'))),
+)
 
 const dataFormatSession = computed(() => ({
   source: activeSource.value,
@@ -1055,12 +1065,17 @@ logRecordingService.onStatus((status) => {
 })
 
 async function toggleLogRecording(): Promise<void> {
+  if (!logRecordingAvailable.value) return
+  logRecordingPending.value = true
   try {
     if (logRecordingActive.value) {
       await logRecordingService.stop()
       return
     }
-    await logRecordingService.start(activeDataTransport.connectionId, filePositionBytes.value)
+    const connectionId = activeDataTransport.connectionId
+    if (connectionId === undefined || activeDataTransport.current !== globalDevice.value.type)
+      throw new Error(t('app.toolbar.recordSourceRequired'))
+    await logRecordingService.start(connectionId, filePositionBytes.value)
   } catch (error) {
     ElMessage({
       message: t('data.logRecordOpFailed', {
@@ -1070,6 +1085,8 @@ async function toggleLogRecording(): Promise<void> {
       placement: 'bottom-right',
       offset: 50,
     })
+  } finally {
+    logRecordingPending.value = false
   }
 }
 
@@ -2888,6 +2905,7 @@ export function useDevice() {
     deviceConnecting,
     activeSource,
     logRecordingActive,
+    logRecordingAvailable,
     logRecordingPath,
     recordingHandoff,
     globalDevice,

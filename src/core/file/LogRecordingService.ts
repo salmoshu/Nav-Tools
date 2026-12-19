@@ -14,10 +14,7 @@ export interface LogRecordingStatus {
 export class LogRecordingService {
   public constructor(private readonly ipc: IpcTransport) {}
 
-  public start(
-    connectionId: number | undefined,
-    positionBytes: 4 | 8,
-  ): Promise<LogRecordingResult> {
+  public start(connectionId: number, positionBytes: 4 | 8): Promise<LogRecordingResult> {
     return this.ipc.invoke<LogRecordingResult>('log-recording-start', connectionId, positionBytes)
   }
 

@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 
-function gga(second: number, longitudeMinutes = 31, latitudeMinutes = 7.038): string {
+function gga(second: number, longitudeMinutes = 31, latitudeMinutes = 7.038, quality = 4): string {
   const longitude = `011${longitudeMinutes.toFixed(6).padStart(9, '0')}`
   const latitude = `48${latitudeMinutes.toFixed(6).padStart(9, '0')}`
-  const body = `GNGGA,1235${String(second).padStart(2, '0')},${latitude},N,${longitude},E,4,18,0.9,545.4,M,46.9,M,,`
+  const body = `GNGGA,1235${String(second).padStart(2, '0')},${latitude},N,${longitude},E,${quality},18,0.9,545.4,M,46.9,M,,`
   const checksum = [...body].reduce((sum, character) => sum ^ character.charCodeAt(0), 0)
   return `$${body}*${checksum.toString(16).toUpperCase().padStart(2, '0')}\r\n`
 }
@@ -84,6 +84,67 @@ test.beforeEach(async ({ page }) => {
   await inject(page, gga(0))
   await page.getByRole('button', { name: 'Show or hide position status' }).click()
   await expect(page.locator('.status-card-summary')).toHaveText('Fixed')
+})
+
+test('clears the current marker on loss of fix and restores it on recovery', async ({ page }) => {
+  await page.getByRole('button', { name: 'Map', exact: true }).click()
+  const marker = page.locator('.map-view path[stroke-width="2"]')
+  await expect(marker).toHaveCount(1)
+  await inject(page, gga(1, 31, 7.038, 0))
+  await expect(marker).toHaveCount(0)
+  await inject(page, gga(2, 31, 65, 4))
+  await expect(marker).toHaveCount(0)
+  await inject(page, gga(3, 31.0001))
+  await expect(marker).toHaveCount(1)
+})
+
+test('the plotted point budget never changes the daily fix rate or horizontal statistics', async ({
+  page,
+}) => {
+  test.setTimeout(120000)
+  const lengths = await page.evaluate(async () => {
+    const { useNmea } = await import('/src/composables/gnss/useNmea.ts')
+    const { calculateNmeaChecksum } = await import('/src/core/data/NmeaStreamParser.ts')
+    const receiver = useNmea()
+    receiver.clearData()
+    receiver.beginBulkImport()
+    try {
+      for (let chunk = 0; chunk < 86400; chunk += 600) {
+        let text = ''
+        for (let i = chunk; i < chunk + 600; i++) {
+          const time = new Date(i * 1000).toISOString().slice(11, 19).replaceAll(':', '')
+          const point = i % 10 === 9 ? '12100.006280,E,1' : '12100.000000,E,4'
+          const body = '$GNGGA,' + time + ',3100.000000,N,' + point + ',18,0.9,15,M,0,M,,'
+          text += body + '*' + calculateNmeaChecksum(body) + '\r\n'
+        }
+        receiver.processRawData(text)
+      }
+      receiver.rebuildMapTrackFromPositionHistory()
+      receiver.rebuildDeviationFromPositionHistory()
+    } finally {
+      receiver.endBulkImport()
+    }
+    return {
+      all: receiver.positionEpochHistory.value.length,
+      plotted: receiver.deviationPoints.value.length,
+    }
+  })
+  expect(lengths.all).toBe(86400)
+  expect(lengths.plotted).toBeLessThanOrEqual(43200)
+  await page.locator('.tracking-switch').click()
+  const bottom = page.getByTestId('deviation-bottom-status')
+  await expect(bottom).toContainText('N = 86400')
+  await expect(bottom.locator('[data-quality="4"]')).toHaveText('Fix:77760 (90.00%)')
+  await expect(bottom.locator('[data-quality="1"]')).toHaveText('Single:8640 (10.00%)')
+  const card = page.locator('.deviation-status-card')
+  const east = async (row: number) =>
+    Number(
+      (await card.locator('.status-card-metric').nth(row).locator('span').nth(1).innerText()).split(
+        /\s+/,
+      )[1],
+    )
+  expect(await east(0)).toBeCloseTo(1, 2)
+  expect(await east(2)).toBeCloseTo(Math.sqrt(10), 2)
 })
 
 test('keeps the scale unchanged when switching repeatedly between grid and map', async ({

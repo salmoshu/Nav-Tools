@@ -45,7 +45,21 @@ describe('measurement secrets', () => {
       expect(() => store.resolve({ ...request, ...changes })).toThrow(/SSH/)
     mock.file = JSON.stringify({ ...JSON.parse(mock.file), host: 'camera-two' })
     expect(() => store.resolve({ ...request, host: 'camera-two' })).toThrow()
+    expect(store.load().hasPassword).toBe(false)
   })
+  it('requires re-entry when the endpoint was not inside the protected value', () => {
+    mock.sealed.set('legacy', 'old-value')
+    mock.file = JSON.stringify({
+      ...request,
+      passwordEncrypted: Buffer.from('legacy').toString('base64'),
+    })
+    expect(store.load().hasPassword).toBe(false)
+    expect(() => store.resolve(request)).toThrow(/SSH/)
+    store.save(access)
+    mock.sealed.clear()
+    expect(store.load().hasPassword).toBe(false)
+  })
+
   it('does not reuse or create unprotected storage, even if keychain access changes', () => {
     mock.file = JSON.stringify({
       ...request,

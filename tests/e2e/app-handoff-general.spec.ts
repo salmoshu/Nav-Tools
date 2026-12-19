@@ -54,6 +54,7 @@ async function installDesktop(
         send: () => undefined,
         async invoke(channel: string, value: unknown) {
           if (channel === 'log-recording-start') {
+            if (value !== 42) throw new Error('Expected current live connection id')
             const path = '/data/recording.pos'
             emit('log-recording-status', { state: 'recording', path })
             return { started: true, path }
@@ -188,6 +189,28 @@ test('opens an existing RINEX file group in GNSS-Lib without running the solver'
   expect(errors).toEqual([])
 })
 
+async function recordFromLiveConnection(page: Page) {
+  const record = page.locator('.log-record-button')
+  await expect(record).toBeDisabled()
+  await page.evaluate(async () => {
+    const { useDevice } = await import('/src/hooks/useDevice.ts')
+    const { activeDataTransport } = await import('/src/core/device/ActiveDataTransport.ts')
+    activeDataTransport.activate('serial', 42)
+    useDevice().globalDevice.value = { type: 'serial', path: 'COM42', connected: true }
+  })
+  await record.click()
+  await expect(record).toHaveAttribute('aria-pressed', 'true')
+  await record.click()
+  await expect(record).toHaveAttribute('aria-pressed', 'false')
+  await page.evaluate(async () => {
+    const { useDevice } = await import('/src/hooks/useDevice.ts')
+    const { activeDataTransport } = await import('/src/core/device/ActiveDataTransport.ts')
+    activeDataTransport.clear()
+    useDevice().globalDevice.value.connected = false
+  })
+  await expect(record).toBeDisabled()
+}
+
 test('opens a stopped recording in GNSS, returns and opens it again', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -232,18 +255,7 @@ test('opens a stopped recording in GNSS, returns and opens it again', async ({ p
   })
   await page.goto('/#app/serial')
   await expect(page.locator('.context-app-name')).toHaveText('Serial')
-  await page.evaluate(async () => {
-    const { useDevice } = await import('/src/hooks/useDevice.ts')
-    useDevice().globalDevice.value = {
-      type: 'file',
-      path: '/data/source.pos',
-      connected: false,
-    }
-  })
-  await page.locator('.log-record-button').click()
-  await expect(page.locator('.log-record-button')).toHaveAttribute('aria-pressed', 'true')
-  await page.locator('.log-record-button').click()
-  await expect(page.locator('.log-record-button')).toHaveAttribute('aria-pressed', 'false')
+  await recordFromLiveConnection(page)
   await page.locator('.handoff-open').click()
   await page.getByRole('menuitem', { name: '在 GNSS Check 中打开', exact: true }).click()
 
@@ -309,18 +321,7 @@ test('projects a JSON recording into Serial instead of the source panels', async
     )
   })
   await page.goto('/#app/capture')
-  await page.evaluate(async () => {
-    const { useDevice } = await import('/src/hooks/useDevice.ts')
-    useDevice().globalDevice.value = {
-      type: 'file',
-      path: '/data/source.json',
-      connected: false,
-    }
-  })
-  await page.locator('.log-record-button').click()
-  await expect(page.locator('.log-record-button')).toHaveAttribute('aria-pressed', 'true')
-  await page.locator('.log-record-button').click()
-  await expect(page.locator('.log-record-button')).toHaveAttribute('aria-pressed', 'false')
+  await recordFromLiveConnection(page)
   await page.locator('.handoff-open').click()
   await page.getByRole('menuitem', { name: '在 Serial 中打开', exact: true }).click()
 

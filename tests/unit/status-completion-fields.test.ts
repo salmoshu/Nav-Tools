@@ -8,7 +8,7 @@ describe('StatusView formula field completions', () => {
   it('replaces completion fields whenever numeric candidates change', () => {
     expect(statusView).toContain('setMonacoFieldWords(newFields)')
     expect(statusView).toMatch(
-      /watch\(availableFields,[\s\S]*?setMonacoFieldWords\(newFields\)[\s\S]*?immediate:\s*true/,
+      /watch\(\s*availableFields,\s*\(newFields\)\s*=>\s*\{\s*setMonacoFieldWords\(newFields\)\s*\},\s*\{\s*immediate:\s*true/,
     )
   })
 

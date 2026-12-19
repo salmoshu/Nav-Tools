@@ -14,8 +14,12 @@ function functionBody(source: string, startMarker: string, endMarker: string): s
 describe('v1.7.10 app-switch connection teardown regressions', () => {
   it('removes the current device when switching applications', () => {
     // 应用切换 → 移除当前设备（连接断开 + 循环重连停止）
-    expect(dashboardSource).toContain('watch(currentApplicationId')
-    expect(dashboardSource).toContain('device.removeCurrDevice({ clearWorkspace: true })')
+    const watcher = dashboardSource.match(
+      /watch\(\s*currentApplicationId,\s*\(next,\s*previous\)\s*=>\s*\{([\s\S]*?)\},\s*\{\s*flush:\s*'sync'/,
+    )
+    expect(watcher).not.toBeNull()
+    expect(watcher![1]).toContain('!shouldPreserveDeviceForHandoff(previous, next)')
+    expect(watcher![1]).toContain('device.removeCurrDevice({ clearWorkspace: true })')
     const removeBody = functionBody(deviceSource, 'const removeCurrDevice', 'const closeCurrDevice')
     expect(removeBody).toContain('const closing = closeCurrDevice()')
     expect(removeBody).toContain('globalDevice.value = { connected: null }')

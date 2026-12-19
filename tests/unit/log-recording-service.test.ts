@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile, readdir } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -23,6 +23,24 @@ afterEach(async () => {
 })
 
 describe('LogRecordingService', () => {
+  it.each(['', '.tag'])(
+    'prevents overwriting an existing capture or its sidecar (%s)',
+    async (suffix) => {
+      const dir = await mkdtemp(path.join(os.tmpdir(), 'nav-tools-preserve-'))
+      tempDirectories.push(dir)
+      const file = path.join(dir, 'existing.log')
+      await writeFile(file + suffix, 'preserved')
+      const service = new LogRecordingService()
+      await expect(service.start(1, file, { isDestroyed: () => false, send() {} })).rejects.toThrow(
+        /已存在/,
+      )
+      expect(await readFile(file + suffix, 'utf8')).toBe('preserved')
+      expect(await readdir(dir)).toEqual(['existing.log' + suffix])
+      await service.start(1, path.join(dir, 'new.log'), { isDestroyed: () => false, send() {} })
+      await service.stopAll()
+    },
+  )
+
   it('captures binary bytes in arrival order, regardless of display encoding or caller buffer reuse', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'nav-tools-binary-'))
     tempDirectories.push(directory)

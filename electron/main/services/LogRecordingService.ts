@@ -1,4 +1,4 @@
-import { open, type FileHandle } from 'node:fs/promises'
+import { open, unlink, type FileHandle } from 'node:fs/promises'
 
 const TIME_TAG_RECORDS_OFFSET = 76
 
@@ -102,10 +102,15 @@ export class LogRecordingService {
     sender: RecordingSender,
     positionBytes: 4 | 8,
   ): Promise<{ ok: true }> {
-    const dataHandle = await open(filePath, 'w')
+    if (sender.isDestroyed()) throw new Error('录制窗口已关闭')
+    let dataHandle: FileHandle | undefined
     let tagHandle: FileHandle | undefined
+    const tagPath = filePath + '.tag'
     try {
-      tagHandle = await open(`${filePath}.tag`, 'w')
+      // The native dialog confirms the chosen file only. A pre-existing sidecar
+      // can belong to another capture, so reserve both names exclusively.
+      dataHandle = await open(filePath, 'wx')
+      tagHandle = await open(tagPath, 'wx')
       const header = createRtklibTimeTagHeader(Date.now())
       header.write(`TIMETAG RTKLIB Nav-Tools end${positionBytes * 8}`, 0, 'ascii')
       await writeAll(tagHandle, header, 0)
@@ -129,8 +134,17 @@ export class LogRecordingService {
       return { ok: true }
     } catch (error) {
       this.sessions.delete(ownerId)
-      await dataHandle.close().catch(() => undefined)
-      await tagHandle?.close().catch(() => undefined)
+      // Only these newly created placeholders can reach this path, before any data is accepted.
+      if (tagHandle) {
+        await tagHandle.close().catch(() => undefined)
+        await unlink(tagPath).catch(() => undefined)
+      }
+      if (dataHandle) {
+        await dataHandle.close().catch(() => undefined)
+        await unlink(filePath).catch(() => undefined)
+      }
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'EEXIST')
+        throw new Error('日志或同名 .tag 已存在，请选择新文件名')
       throw error
     }
   }

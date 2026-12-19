@@ -36,36 +36,45 @@ export class CameraMeasurementAccessStore {
   }
 
   load() {
-    const { host, port, username, passwordEncrypted } = this.read()
+    const stored = this.read()
+    const { host, port, username } = stored
+    const canSavePassword = canProtectPassword(safeStorage)
     return {
       host,
       port,
       username,
-      hasPassword: Boolean(passwordEncrypted && canProtectPassword(safeStorage)),
-      canSavePassword: canProtectPassword(safeStorage),
+      hasPassword: canSavePassword && Boolean(this.password(stored)),
+      canSavePassword,
     }
   }
 
   resolve(access: CameraMeasurementAccess): CameraMeasurementAccess {
     if (access.password) return access
     const stored = this.read()
-    if (matches(stored, access) && stored.passwordEncrypted && canProtectPassword(safeStorage)) {
-      try {
-        const decrypted = safeStorage.decryptString(Buffer.from(stored.passwordEncrypted, 'base64'))
-        if (stored.version === undefined && decrypted) return { ...access, password: decrypted }
-        const bound = JSON.parse(decrypted)
-        if (
-          stored.version === 2 &&
-          matches(bound, access) &&
-          typeof bound.password === 'string' &&
-          bound.password
-        )
-          return { ...access, password: bound.password }
-      } catch {
-        /* A keychain change requires fresh input. */
-      }
-    }
+    const password =
+      matches(stored, access) && canProtectPassword(safeStorage) ? this.password(stored) : undefined
+    if (password) return { ...access, password }
     throw new Error('请为当前主机、端口和用户名重新输入 SSH 密码')
+  }
+
+  private password(stored: StoredAccess): string | undefined {
+    if (
+      stored.version !== 2 ||
+      !stored.passwordEncrypted ||
+      !stored.host ||
+      !stored.username ||
+      !Number.isInteger(stored.port)
+    )
+      return
+    try {
+      const bound = JSON.parse(
+        safeStorage.decryptString(Buffer.from(stored.passwordEncrypted, 'base64')),
+      )
+      if (matches(stored, bound) && typeof bound.password === 'string' && bound.password)
+        return bound.password
+    } catch {
+      // Unreadable secrets and pre-binding formats require re-entry.
+    }
   }
 
   save(access: CameraMeasurementAccess) {

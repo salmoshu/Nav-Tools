@@ -61,12 +61,15 @@
       <button
         class="toolbar-btn log-record-button"
         :class="{ 'is-recording': logRecordingActive }"
+        :disabled="!logRecordingAvailable"
         :title="
           logRecordingActive
             ? logRecordingPath
               ? t('app.toolbar.stopRecordPath', { v: logRecordingPath })
               : t('app.toolbar.stopRecord')
-            : t('app.toolbar.recordLog')
+            : logRecordingAvailable
+              ? t('app.toolbar.recordLog')
+              : t('app.toolbar.recordSourceRequired')
         "
         :aria-pressed="logRecordingActive"
         :aria-label="t('app.toolbar.recordLog')"
@@ -971,6 +974,7 @@ const {
   searchSerialPorts,
   handleInputSubmit,
   logRecordingActive,
+  logRecordingAvailable,
   logRecordingPath,
   toggleLogRecording,
 } = deviceInstance
@@ -1489,6 +1493,11 @@ onUnmounted(() => {
 
 .log-record-button {
   color: var(--app-text-muted);
+}
+
+.log-record-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .log-record-button.is-recording {
