@@ -1,3 +1,4 @@
+import {scanMixedFile,protocolBlock,type MixedObserver} from '../data/MixedGnss'
 import { binaryBlocks, MAX_MATERIALIZED_BYTES, readBytes } from '../file/BinarySource'
 import type {LoadedRtcmBytes} from './RtcmFileAccess'
 import type {GnssRawDataset,GnssRawKind,GnssStreamStats} from './types'
@@ -34,13 +35,21 @@ export class GnssFileDecode{
     }
   }
 
-  async decode(kind:GnssRawKind,items:LoadedRtcmBytes[]):Promise<GnssRawDataset>{
+  async decode(kind:GnssRawKind,items:LoadedRtcmBytes[],mixed?:MixedObserver):Promise<GnssRawDataset>{
     const valid=()=>!this.cancelled
     if(kind==='rtcm'){
       const source=items[0].source
       await this.request({type:'stream-start',file:true,buffers:[]})
       let done=0
-      for await(const block of binaryBlocks(source,0,source.size,valid)){
+      if(mixed){
+        await scanMixedFile(source,async(frames,summary)=>{
+          mixed(frames,summary)
+          const block=protocolBlock(frames,'rtcm3')
+          if(!block.length)return
+          const response=await this.request({type:'stream-push',file:true,buffers:[block.buffer]})
+          this.progress(summary.totalBytes,source.size,response.stats)
+        },valid)
+      }else for await(const block of binaryBlocks(source,0,source.size,valid)){
         done+=block.byteLength
         const response=await this.request({type:'stream-push',file:true,buffers:[block.buffer]})
         this.progress(done,source.size,response.stats)

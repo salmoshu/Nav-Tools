@@ -1,6 +1,8 @@
 // RTCM/RINEX 解码 Worker：WASM 解码 + 列式数据集构建都在 Worker 线程，
 // 主线程只收进度与最终数据集（结构化克隆）。
 // 另支持一次性 RTCM→RINEX 转换（convert），与解码互不干扰。
+import {alignRinexObservation} from './ObservationCalendar'
+import {hasEphemeris,type MixedSummary} from '../data/MixedGnss'
 import { RtcmDecoder, rtcm2rnx } from 'open-gnss-wasm'
 import { GnssRawDatasetBuilder } from './dataset'
 import type { GnssEvent, GnssRawKind } from './types'
@@ -17,6 +19,7 @@ export interface RtcmWorkerRequest {
   buffers: ArrayBuffer[]
   /** convert：输出文件基名 */
   base?: string
+  mixed?:MixedSummary
 }
 
 let busy = false
@@ -134,7 +137,14 @@ async function decode(message: RtcmWorkerRequest): Promise<void> {
 }
 
 async function convert(message: RtcmWorkerRequest): Promise<void> {
-  const files = await rtcm2rnx(new Uint8Array(message.buffers[0]), message.base ?? 'output')
+  let files = await rtcm2rnx(new Uint8Array(message.buffers[0]), message.base ?? 'output')
+  if(message.mixed){
+    const summary=message.mixed
+    files=files.filter(file=>/\.obs$/i.test(file.name)||hasEphemeris(summary))
+    const obs=files.find(file=>/\.obs$/i.test(file.name))
+    if(!obs)throw new Error('未找到可导出的 RINEX 观测历元')
+    alignRinexObservation(obs.data,summary)
+  }
   self.postMessage(
     { type: 'converted', files },
     { transfer: files.map((file) => file.data.buffer as ArrayBuffer) },

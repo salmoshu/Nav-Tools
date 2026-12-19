@@ -37,8 +37,9 @@ export async function* binaryBlocks(source:BinarySource,offset=0,length=source.s
     const block=await source.read(offset,n)
     if(!valid())throw new Error('读取已取消')
     if(!block.byteLength || block.byteLength>n)throw new Error('文件在读取过程中发生变化')
-    yield new Uint8Array(block)
+    // Transfer to a worker detaches the buffer while the generator is suspended.
     offset+=block.byteLength
+    yield new Uint8Array(block)
   }
 }
 

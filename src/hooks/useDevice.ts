@@ -32,6 +32,9 @@ import {
 import emitter from '@/hooks/useMitt'
 import { useMcapPlayer } from '@/composables/useMcapPlayer'
 import { useGnssRaw } from '@/composables/useGnssRaw'
+import { createMixedImport, clearMixedGnss, mixedFile, mixedSummary, mixedReady } from '@/composables/gnss/useMixedGnss'
+import { openBinarySource } from '@/core/file/BinarySource'
+import { MixedGnssParser, protocolBlock, solutionText, type MixedFrame } from '@/core/data/MixedGnss'
 import { RecentInputFiles } from '@/core/file/RecentInputFiles'
 import { mcapBasename } from '@/core/lidar/McapFileAccess'
 import { mcapPartIndex } from '@/core/lidar/McapPartFamily'
@@ -78,6 +81,7 @@ const {
   addMessage: addFlowConsole,
   finishMessages:finishFlowConsole,
   addRtcmMessages,
+  addMixedFrame,
   beginFileReplayMessages,
   addFileReplayData,
   endFileReplayMessages,
@@ -237,7 +241,7 @@ let recordingDraft:
       path: string
       producerAppId: string
       runId: string
-      format: TextDataParser | 'rtcm3'
+      format: TextDataParser | 'rtcm3' | 'nmea-rtcm3'
       regexPattern?: string
     }
   | undefined
@@ -298,7 +302,7 @@ const activeDataParser = computed<TextDataParser>(() => {
   const type = globalDevice.value.type
   if (type === 'serial' || type === 'network' || type === 'file') {
     const format = effectiveFormat(type)
-    if (format === 'rtcm3' && useRtcmSppHere()) return 'nmea'
+    if (format==='nmea-rtcm3' || (format === 'rtcm3' && useRtcmSppHere())) return 'nmea'
     return isTextFormat(format) ? format : 'raw'
   }
   return 'raw'
@@ -339,7 +343,7 @@ function liveGnssContext(): {
     device.type, device.path, device.baudRate, device.dataBits, device.stopBits,
     device.parity, device.protocol, device.host, device.port, format, parser,
   ])
-  return { key, parser, captureTextMessages: format !== 'rtcm3' }
+  return { key, parser, captureTextMessages: format !== 'rtcm3' && format !== 'nmea-rtcm3' }
 }
 
 function beginLiveGnssHistory(): void {
@@ -366,6 +370,9 @@ function stopLiveGnssHistory(): void {
   })
 }
 
+let streamMixed: MixedGnssParser|undefined
+let mixedStreamRaw=false
+let awaitingSecondProtocol=false
 let streamProbe: Uint8Array[] = []
 let streamProbeLength = 0
 let streamPendingText: Array<{ display: string; decoded: string }> = []
@@ -431,12 +438,40 @@ function routeLiveRtcmMessages(records: RtcmConsoleMessage[]): void {
   ipc.send('broadcast-incoming-data', '', undefined, records)
 }
 
+function beginMixedStream(source:'serial'|'network'){
+  streamMixed=new MixedGnssParser()
+  mixedStreamRaw=currentApplicationId.value==='gnssraw'||currentWindows.value.some(w=>w.id.startsWith('gnssraw-'))
+  if(mixedStreamRaw)useGnssRaw().startStream(globalDevice.value.path??source,streamMixed.summary)
+  beginLiveGnssHistory()
+}
+
+function appendMixedStream(bytes?:Uint8Array){
+  if(!streamMixed)return
+  const frames:MixedFrame[]=[]
+  const collect=(frame:MixedFrame)=>frames.push(frame)
+  if(bytes)streamMixed.push(bytes,collect)
+  else streamMixed.finish(collect)
+  if(!frames.length)return
+  mixedSummary.value={...streamMixed.summary}
+  if(isWindowActive('raw-messages'))for(const frame of frames)addMixedFrame(frame)
+  ipc.send('broadcast-incoming-data','',undefined,{mixed:frames})
+  const text=solutionText(frames)
+  if(text)routeIncomingData(text,text,undefined,'mixed')
+  if(mixedStreamRaw){
+    const rtcm=protocolBlock(frames,'rtcm3')
+    if(rtcm.length)useGnssRaw().appendStream(rtcm)
+  }
+}
+
 function clearStreamProbeTimer(): void {
   if (streamProbeTimer !== undefined) clearTimeout(streamProbeTimer)
   streamProbeTimer = undefined
 }
 function resetStreamDetection(): void {
   clearStreamProbeTimer()
+  streamMixed=undefined
+  mixedStreamRaw=false
+  awaitingSecondProtocol=false
   streamProbe = []
   streamProbeLength = 0
   streamPendingText = []
@@ -455,6 +490,7 @@ function resetStreamDetection(): void {
 function beginStreamDetection(source: 'serial' | 'network'): void {
   const previous = detectedFormats[source]
   let resumed = false
+  clearMixedGnss()
   resetStreamDetection()
   if (dataSourceSettings[source].format === 'auto' && previous && (previous.format === 'nmea' || previous.format === 'rtklib-pos')) {
     const context = liveGnssContext()
@@ -470,7 +506,11 @@ function beginStreamDetection(source: 'serial' | 'network'): void {
   }
   detectedFormats[source] = undefined
   formatAttempted[source] = false
-  if (dataSourceSettings[source].format === 'rtcm3') {
+  if(dataSourceSettings[source].format==='nmea-rtcm3'){
+    beginMixedStream(source)
+    streamProbeFinished=true
+    formatAttempted[source]=true
+  }else if (dataSourceSettings[source].format === 'rtcm3') {
     beginRtcmStream(source)
     streamProbeFinished = true
     formatAttempted[source] = true
@@ -478,6 +518,14 @@ function beginStreamDetection(source: 'serial' | 'network'): void {
 }
 function finishStreamDetection(): void {
   clearStreamProbeTimer()
+  const source=globalDevice.value.type
+  if(!streamProbeFinished&&streamProbe.length&&(source==='serial'||source==='network'))resolveProbe(source)
+  if(streamMixed){
+    appendMixedStream()
+    if(mixedStreamRaw)useGnssRaw().stopStream()
+    streamMixed=undefined
+    mixedStreamRaw=false
+  }
   if (streamRtcmMessages) routeLiveRtcmMessages(streamRtcmMessages.finish())
   streamRtcmMessages = undefined
   if (streamRtcm === 'raw') useGnssRaw().stopStream()
@@ -501,50 +549,73 @@ function finishStreamDetection(): void {
   streamRtcm = undefined
   streamProbeFinished = true
 }
+function resolveProbe(source:'serial'|'network'){
+  if(streamProbeFinished||globalDevice.value.type!==source)return
+  const result=detectedFormats[source]
+  streamProbeFinished=true
+  formatAttempted[source]=true
+  clearStreamProbeTimer()
+  if(result && !result.disabled && (result.format==='rtcm3'||result.format==='nmea-rtcm3')){
+    if(recordingDraft)recordingDraft.format=result.format
+    streamDecodedQueue=[]
+    if(result.format==='nmea-rtcm3'){
+      beginMixedStream(source)
+      for(const part of streamProbe)appendMixedStream(part)
+    }else{
+      beginRtcmStream(source)
+      for(const part of streamProbe)appendRtcmStream(part)
+    }
+  }else{
+    beginLiveGnssHistory()
+    if(recordingDraft)recordingDraft.format=activeDataParser.value
+    for (const pending of streamPendingText) routeIncomingData(pending.display, pending.decoded)
+  }
+  streamPendingText=[]
+  streamProbe=[]
+}
+
 function inspectStreamBytes(source: 'serial' | 'network', bytes: Uint8Array): void {
-  if (globalDevice.value.type !== source || globalDevice.value.connected !== true) return
+  if (globalDevice.value.type !== source || globalDevice.value.connected !== true || !bytes.length) return
+  if (streamMixed) { appendMixedStream(bytes); return }
   if (streamRtcm) { appendRtcmStream(bytes); return }
   if (streamProbeFinished || dataSourceSettings[source].format !== 'auto') return
-  if (streamProbeTimer === undefined) streamProbeTimer = setTimeout(() => {
-    streamProbeTimer = undefined
-    if (streamProbeFinished || globalDevice.value.type !== source) return
-    streamProbeFinished = true
-    formatAttempted[source] = true
-    for (const pending of streamPendingText) routeIncomingData(pending.display, pending.decoded)
-    streamPendingText = []
-    streamProbe = []
-  }, 5000)
+  if (streamProbeTimer === undefined) streamProbeTimer=setTimeout(()=>resolveProbe(source),5000)
+  const previous=streamProbeLength
   streamProbe.push(bytes.slice())
-  streamProbeLength += bytes.length
-  const sample = new Uint8Array(streamProbeLength)
-  let offset = 0
-  for (const part of streamProbe) { sample.set(part, offset); offset += part.length }
-  const result = inspectFormat(sample, '', 'auto')
-  if (result?.disabled && streamProbeLength < 64 * 1024) {
-    detectedFormats[source] = result
-    formatAttempted[source] = true
-    return
+  streamProbeLength+=bytes.length
+  const full=streamProbeLength>=64*1024
+  // Avoid repeated rescans on byte-at-a-time transports. Always inspect new lines and the final buffer.
+  if(!full && streamProbeLength>1024 && (previous>>10)===(streamProbeLength>>10) && !bytes.includes(10))return
+  const sample=new Uint8Array(Math.min(64*1024,streamProbeLength))
+  let offset=0
+  for(const part of streamProbe){
+    const length=Math.min(part.length,sample.length-offset)
+    sample.set(part.subarray(0,length),offset)
+    offset+=length
   }
-  if (!result && streamProbeLength < 64 * 1024) return
-  detectedFormats[source] = result
-  formatAttempted[source] = true
-  streamProbeFinished = true
-  clearStreamProbeTimer()
-  if (result?.format === 'rtcm3' && !result.disabled) {
-    beginRtcmStream(source)
-    for (const part of streamProbe) appendRtcmStream(part)
-    streamPendingText = []
-  } else {
-    beginLiveGnssHistory()
-    for (const pending of streamPendingText) routeIncomingData(pending.display, pending.decoded)
-    streamPendingText = []
+  const result=inspectFormat(sample,'','auto')
+  if(result){
+    detectedFormats[source]=result
+    formatAttempted[source]=true
   }
-  streamProbe = []
+  if(!full){
+    if(!result||result.disabled)return
+    // A receiver may deliver its first GGA and first MSM in different serial packets.
+    if(streamRawSeen && (result.format==='nmea'||result.format==='rtcm3') && allowedFormats().includes('nmea-rtcm3')){
+      if(!awaitingSecondProtocol){
+        awaitingSecondProtocol=true
+        clearStreamProbeTimer()
+        streamProbeTimer=setTimeout(()=>resolveProbe(source),1200)
+      }
+      return
+    }
+  }
+  resolveProbe(source)
 }
 function receiveStreamText(source: 'serial' | 'network', data: string): void {
   if (globalDevice.value.type !== source || globalDevice.value.connected !== true) return
   const decoded = streamDecodedQueue.shift() ?? data
-  if (streamRtcm) return
+  if (streamRtcm||streamMixed) return
   if (dataSourceSettings[source].format === 'auto' && !streamProbeFinished) {
     streamPendingText.push({ display: data, decoded })
     // Browser/test transports can supply text without the native byte channel.
@@ -557,7 +628,7 @@ ipc.on('source-data-bytes', (_event, source, data) => {
   if ((source !== 'serial' && source !== 'network') || !(data instanceof Uint8Array)) return
   if (globalDevice.value.type !== source || globalDevice.value.connected !== true) return
   streamRawSeen = true
-  if (!streamRtcm) streamDecodedQueue.push(streamDecoder.decode(data, { stream: true }))
+  if (!streamRtcm&&!streamMixed) streamDecodedQueue.push(streamDecoder.decode(data, { stream: true }))
   inspectStreamBytes(source, data)
 })
 watch(
@@ -733,7 +804,7 @@ function routeIncomingData(
   data: string,
   decodedData = data,
   observations?: SppObservations,
-  route?: 'spp',
+  route?: 'spp'|'mixed',
 ): void {
   if (globalDevice.value.connected !== true) return
   if (globalDevice.value.type === 'serial' || globalDevice.value.type === 'network') {
@@ -753,7 +824,7 @@ function routeIncomingData(
     dataParser: activeDataParser.value,
     gnssData: decodedData,
     observations,
-    suppressRawMessages: route === 'spp',
+    suppressRawMessages: route === 'spp'||route==='mixed',
   })
   // 只有持有已配置设备的渲染进程（即主窗口）才把原始数据广播给独立窗口
   if (globalDevice.value.connected !== null) {
@@ -771,6 +842,10 @@ export function routeDataToWindow(
   route?: RtcmMessageRoute,
 ): void {
   const windowDefinition = getWindowsByIds([windowId])[0]
+  if (route && typeof route==='object' && 'mixed' in route){
+    if(windowDefinition?.id==='raw-messages')for(const frame of route.mixed)addMixedFrame(frame)
+    return
+  }
   if (Array.isArray(route)) {
     if (windowDefinition?.id === 'raw-messages') addRtcmMessages(route)
     return
@@ -779,9 +854,9 @@ export function routeDataToWindow(
     activeDataModes: [windowDefinition?.funcMode ?? 'general'],
     activeWindowIds: [windowId],
     displayFormat: 'ascii',
-    dataParser: activeDataParser.value,
+    dataParser: route==='mixed'?'nmea':activeDataParser.value,
     observations,
-    suppressRawMessages: route === 'spp',
+    suppressRawMessages: route === 'spp'||route==='mixed',
   })
 }
 
@@ -877,7 +952,8 @@ logRecordingService.onStatus((status) => {
             path: status.path,
             producerAppId,
             runId: crypto.randomUUID(),
-            format: globalDevice.value.type && effectiveFormat(globalDevice.value.type) === 'rtcm3'
+            format: globalDevice.value.type && effectiveFormat(globalDevice.value.type)==='nmea-rtcm3'
+              ? 'nmea-rtcm3':globalDevice.value.type && effectiveFormat(globalDevice.value.type) === 'rtcm3'
               ? 'rtcm3' : activeDataParser.value,
             ...(activeDataParser.value === 'regex'
               ? { regexPattern: activeRegexPattern.value }
@@ -966,6 +1042,7 @@ async function loadGnssTimelineSource(
   readSource: GnssTimelineReader,
   parser?: 'nmea' | 'rtklib-pos',
   textMessages = true,
+  mixed?:ReturnType<typeof createMixedImport>,
 ): Promise<void> {
   const generation = workspaceDataGeneration
   gnssLiveHistory.discard()
@@ -1038,13 +1115,18 @@ async function loadGnssTimelineSource(
     }
   }
 
-  const attached = fileTimeline.attachTimeline(statusEpochHistory.value, {
+  const attached = fileTimeline.attachTimeline(mixed?.timeline??statusEpochHistory.value, {
     mode: timelineMode,
     speed: fileReplaySpeed.value,
     startElapsedMilliseconds: timelineMode === 'replay' ? fileStartOffset.value * 1000 : 0,
-    applyEpoch: applyTimelineEpoch,
+    applyEpoch: mixed?(index:number)=>{
+      const statuses=statusEpochHistory.value
+      if(statuses.length)applyTimelineEpoch(statuses.findNearestElapsedTime(mixed.timeline.measurementElapsed(index)))
+      if(mixedReady.value)mixed.seek(index)
+    }:applyTimelineEpoch,
   })
   if (!attached) throw new Error(t('data.noGnssEpochs'))
+  if(mixed)await mixed.showPage(fileTimeline.cursorIndex.value)
 }
 
 async function streamFileContent(
@@ -1424,6 +1506,55 @@ export function useDevice() {
     }
   }
 
+  const loadMixedSelection = async (
+    path:string,
+    primary:File|string,
+    mode:FileTimelineMode,
+    target=currentApplicationId.value
+  ):Promise<boolean>=>{
+    if(fileInputLoading.value)return false
+    const generation=workspaceDataGeneration
+    fileInputLoading.value=true
+    const report=(error:unknown)=>ElMessage.error(t('data.dataLoadFailed',{error:error instanceof Error?error.message:String(error)}))
+    try{
+      if(globalDevice.value.type==='serial'||globalDevice.value.type==='network')await closeCurrDevice()
+      if(generation!==workspaceDataGeneration)return false
+      if(window.ipcRenderer)await filePlaybackService.stop()
+      const source=await openBinarySource(primary)
+      const checkpoints=await checkpointReader(path)?.()
+      if(generation!==workspaceDataGeneration)return false
+      clearMixedGnss()
+      dataSourceSettings.activeSource='file'
+      globalDevice.value={type:'file',path,connected:false}
+      filePath.value=path
+      saveDataSourceSettings()
+      const name=typeof primary==='string'?rtcmBasename(path):primary.name
+      const input={source,name,path:window.ipcRenderer?path:undefined}
+      mixedFile.value=input
+      const windows=applications.value.find(app=>app.id===target)?.windowIds??currentWindows.value.map(w=>w.id)
+      const mixed=createMixedImport(input,{
+        checkpoints,sampleInterval:fileSampleInterval.value,
+        decodeRaw:target==='gnssraw'||windows.some(id=>id.startsWith('gnssraw-')),
+        showMessages:windows.includes('raw-messages'),onError:report
+      })
+      await loadGnssTimelineSource(mode,mixed.read,'nmea',false,mixed)
+      if(generation!==workspaceDataGeneration||mixedFile.value!==input)return false
+      mixedReady.value=true
+      recentInputFilesStore.record({path,name,sizeBytes:source.size})
+      return true
+    }catch(error){
+      if(generation!==workspaceDataGeneration)return false
+      clearMixedGnss()
+      fileTimeline.clearTimeline()
+      clearGnssData()
+      clearFlowConsole()
+      report(error)
+      return false
+    }finally{
+      if(generation===workspaceDataGeneration)fileInputLoading.value=false
+    }
+  }
+
   const loadRtcmSppSelection = async (
     path: string,
     inputs: Array<File | string>,
@@ -1534,6 +1665,18 @@ export function useDevice() {
         }
         if (generation !== workspaceDataGeneration) return
       }
+      if(files.length===1&&inspected[0].format==='nmea-rtcm3'){
+        const primary=files[0]
+        const path=window.electronAPI?.getPathForFile?.(primary)||primary.name
+        selectedFiles.value=[primary]
+        selectedPaths.value=[]
+        selectedFilePath.value=path
+        detectedFormats.file=inspected[0].detected
+        formatAttempted.file=true
+        await loadMixedSelection(path,primary,'loaded')
+        return
+      }
+      clearMixedGnss()
       const sppIndex = sppSelectionIndex(files.map((file) => file.name), inspected.map((item) => item.format))
       if (sppIndex >= 0) {
         const primary = files[sppIndex]
@@ -1832,7 +1975,7 @@ export function useDevice() {
       fileInput.type = 'file'
       fileInput.accept = acceptGnssText
         ? ''
-        : '.txt,.csv,.dat,.log,.nmea,.pos,.mcap,.rtcm3,.rtcm,.rtc,.rt3,.rnx,.obs,.nav,.glo'
+        : '.txt,.csv,.dat,.log,.nmea,.nmea&rtcm,.nmea&rtcm3,.pos,.mcap,.rtcm3,.rtcm,.rtc,.rt3,.rnx,.obs,.nav,.glo'
       fileInput.multiple = !solutionParserSelected || useRtcmSppHere()
       fileInput.style.display = 'none'
       document.body.appendChild(fileInput)
@@ -1877,6 +2020,8 @@ export function useDevice() {
                 'dat',
                 'log',
                 'nmea',
+                'nmea&rtcm',
+                'nmea&rtcm3',
                 'pos',
                 'mcap',
                 'rtcm3',
@@ -2120,6 +2265,7 @@ export function useDevice() {
     }
 
     ++workspaceDataGeneration
+    clearMixedGnss()
     globalDevice.value = { connected: null }
     activeDataTransport.clear()
     resetStreamDetection()
@@ -2196,7 +2342,7 @@ export function useDevice() {
     const generation = workspaceDataGeneration
     if (!window.ipcRenderer || !file.path) throw new Error(t('app.handoff.loadUnavailable'))
     const format = file.format
-    if (!isTextFormat(format)) throw new Error('INVALID_HANDOFF_FORMAT')
+    if (format!=='nmea-rtcm3'&&!isTextFormat(format)) throw new Error('INVALID_HANDOFF_FORMAT')
     if (logRecordingActive.value) {
       ElMessage.warning(t('app.handoff.recordingActive'))
       return false
@@ -2257,7 +2403,9 @@ export function useDevice() {
       if (previousDevice.type === 'file' && previousDevice.path) {
         const reader: GnssTimelineReader = (onChunk, onProgress) =>
           textFileStreamService.read(previousDevice.path!, { onChunk, onProgress })
-        if (isGnssSolutionParser(activeDataParser.value)) {
+        if(effectiveFormat('file')==='nmea-rtcm3'){
+          await loadMixedSelection(previousDevice.path,previousSelectedFiles[0]??previousDevice.path,'loaded')
+        }else if (isGnssSolutionParser(activeDataParser.value)) {
           await loadGnssTimelinePath(previousDevice.path, 'loaded')
         } else if (isTextFormat(previousSettings.file.format)) {
           await loadTextTimelineSource(reader)
@@ -2276,7 +2424,7 @@ export function useDevice() {
     fileStartOffset.value = 0
     dataSourceSettings.activeSource = 'file'
     dataSourceSettings.file.format = format
-    dataSourceSettings.file.parser = format
+    dataSourceSettings.file.parser = format==='nmea-rtcm3'?'nmea':format
     if (format === 'regex' && file.regexPattern) {
       dataSourceSettings.file.regexPattern = file.regexPattern
     }
@@ -2286,7 +2434,10 @@ export function useDevice() {
     saveDataSourceSettings()
 
     try {
-      if (loader === 'gnss') {
+      clearMixedGnss()
+      if(format==='nmea-rtcm3'){
+        if(!await loadMixedSelection(file.path,file.path,'loaded',targetAppId))throw new Error('HANDOFF_LOAD_FAILED')
+      }else if (loader === 'gnss') {
         await loadGnssTimelinePath(file.path, 'loaded')
       } else {
         const target = applications.value.find((application) => application.id === targetAppId)
@@ -2343,6 +2494,7 @@ export function useDevice() {
       const detected = await detectSelectedFile(file, path)
       if (generation !== workspaceDataGeneration) return
       const chosen = dataSourceSettings.file.format
+      if(effectiveFormat('file')!=='nmea-rtcm3')clearMixedGnss()
       if (chosen !== 'auto' && chosen !== 'raw' && chosen !== 'regex' && detected && detected.format !== chosen)
         ElMessage.warning(t('data.formatMismatch', { selected: FORMAT_LABELS[chosen], detected: FORMAT_LABELS[detected.format] }))
       if (globalDevice.value.type === 'serial' || globalDevice.value.type === 'network')
@@ -2391,6 +2543,12 @@ export function useDevice() {
       const files = selectedFilePath.value === path ? selectedFiles.value : []
       const pathList = selectedFilePath.value === path ? selectedPaths.value : []
       const format = effectiveFormat('file')
+      if(format==='nmea-rtcm3'&&path){
+        dataSourceChangesCommitted=true
+        showInputDialog.value=false
+        await loadMixedSelection(path,files[0]??path,fileTimeTag.value?'replay':'loaded')
+        return
+      }
       if (format === 'rtcm3' && useRtcmSppHere() && path) {
         const recent = recentInputFilesStore.list().find((item) => item.path === path)
         const inputs = files.length ? files : pathList.length ? pathList : recent?.paths ?? [path]

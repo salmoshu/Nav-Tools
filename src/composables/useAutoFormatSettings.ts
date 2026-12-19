@@ -4,11 +4,11 @@ import { defaultFormatsForPanels } from '@/core/panels/PanelDataContract'
 
 const STORAGE_KEY = 'nav-tools:auto-format-settings'
 const defaults: Record<string, DetectableFormat[]> = {
-  gnss: ['nmea', 'rtklib-pos', 'rtcm3'],
-  gnssraw: ['rtcm3', 'rinex'],
+  gnss: ['nmea', 'rtklib-pos', 'rtcm3','nmea-rtcm3'],
+  gnssraw: ['rtcm3', 'rinex','nmea-rtcm3'],
   gnsslib: ['nmea', 'rtklib-pos'],
   lidar: ['mcap'],
-  serial: ['nmea', 'rtklib-pos', 'json', 'csv'],
+  serial: ['nmea', 'rtklib-pos', 'json', 'csv','nmea-rtcm3'],
 }
 
 function readSettings(): Record<string, DetectableFormat[]> {

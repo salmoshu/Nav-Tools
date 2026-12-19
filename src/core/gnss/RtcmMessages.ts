@@ -5,7 +5,7 @@ export interface RtcmConsoleMessage {
   valid: boolean
 }
 
-export type RtcmMessageRoute = 'spp' | RtcmConsoleMessage[]
+export type RtcmMessageRoute = 'spp' | 'mixed' | RtcmConsoleMessage[] | {mixed:import('../data/MixedGnss').MixedFrame[]}
 
 const HEX = Array.from({ length: 256 }, (_, byte) =>
   byte.toString(16).padStart(2, '0').toUpperCase(),

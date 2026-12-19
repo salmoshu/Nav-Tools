@@ -54,7 +54,7 @@ export function dataFormatOptions(source: 'file' | 'serial' | 'network') {
     item('auto', t('data.formatAuto')),
     item('raw', t('data.formatRaw')),
     { value: 'protocol', label: t('data.parserGroupProtocol'), children: [
-      item('rtcm3'), ...(source === 'file' ? [item('rinex')] : []), item('nmea'), item('rtklib-pos'),
+      item('rtcm3'), item('nmea-rtcm3'), ...(source === 'file' ? [item('rinex')] : []), item('nmea'), item('rtklib-pos'),
     ] },
     { value: 'structured', label: t('data.parserGroupStructured'), children: [item('json'), item('csv')] },
     { value: 'custom', label: t('data.parserGroupCustom'), children: [item('regex', t('app.toolbar.regexPattern'))] },

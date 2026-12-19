@@ -16,7 +16,7 @@
           </el-select>
           <button v-else type="button" class="data-parser-badge" :title="t('common.rawMessages.parserBadgeTitle')" @click="openParserConfig">
             <el-icon aria-hidden="true"><DataAnalysis /></el-icon>
-            <strong>{{ dataFormat === 'rtcm3' ? 'RTCM3' : parserLabel(activeDataParser) }}</strong>
+            <strong>{{ mixedMessages?'NMEA + RTCM3': dataFormat === 'rtcm3' ? 'RTCM3' : parserLabel(activeDataParser) }}</strong>
           </button>
           <el-select
             class="message-view-select panel-control-select"
@@ -237,7 +237,7 @@
             <span v-if="dataTimestamp" class="timestamp">{{ item.timestamp }}: </span>
             <span
               :class="[
-                (item.isValid && item.dataType === dataFormat) ? 'valid-message' : 'invalid-message',
+                (item.isValid && (mixedMessages || item.dataType === dataFormat)) ? 'valid-message' : 'invalid-message',
                 'message-content'
               ]"
               v-html="highlightSearch(item.raw, searchQuery)"
@@ -462,6 +462,7 @@ const solverSession = inject(gnssSolverSessionKey, null)
 const {
   messages,
   validMsgCount,
+  mixedMessages,
   historyTruncated,
   skippedLines,
   dataFormat,

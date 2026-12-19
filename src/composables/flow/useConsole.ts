@@ -1,5 +1,6 @@
 import { ref, shallowRef, computed } from "vue";
 import type { Ref } from "vue";
+import type {MixedFrame} from '@/core/data/MixedGnss'
 import {TextLines} from '@/core/data/TextLines'
 import {validateNmeaChecksum} from '@/core/data/NmeaStreamParser'
 import { activeDataTransport } from '@/core/device/ActiveDataTransport'
@@ -22,6 +23,7 @@ export interface ConsoleMessage {
   key: string;
   sourceFormat?: 'ascii' | 'hex';
   fileElapsedMilliseconds?: number;
+  fileFrameIndex?:number
 }
 
 /**
@@ -77,6 +79,8 @@ export interface ConsoleState {
   // 方法
   addMessage: (rawData: string) => void
   finishMessages: () => void
+  mixedMessages: Ref<boolean>
+  addMixedFrame: (frame:MixedFrame,index?:number,elapsed?:number)=>void
   skippedLines: Ref<number>
   historyTruncated: Ref<boolean>
   addMessages: (rawData: string) => void;
@@ -130,6 +134,7 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
   const fileTimeline = timeline;
   const hasFileReplayMessages = ref(false);
   const fileReplayBuffer = new TextLines(1024*1024)
+  const mixedMessages=ref(false)
   const skippedLines = ref(0)
   const historyTruncated = ref(false)
   let fileReplayFirstClock: number | null = null;
@@ -162,6 +167,10 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
         (fileTimeline.active.value && fileTimeline.mode.value === 'replay'));
     if (!shouldProjectReplay) return messages.value;
 
+    if(mixedMessages.value && fileTimeline.active.value){
+      const last=fileTimeline.cursorIndex.value
+      return messages.value.filter(item=>item.fileFrameIndex===undefined||item.fileFrameIndex<=last)
+    }
     const cutoff = Math.max(0, fileTimeline.elapsedMilliseconds.value);
     return messages.value.filter(
       (message) =>
@@ -173,7 +182,7 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
   const filteredMessages = computed(() => {
     const visibleMessages = dataFilter.value
       ? timelineMessages.value.filter(
-          (msg) => msg.dataType === dataFormat.value && msg.isValid
+          (msg) => (mixedMessages.value||msg.dataType===dataFormat.value) && msg.isValid
         )
       : timelineMessages.value;
     return visibleMessages.map((message) => {
@@ -188,6 +197,7 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
   });
   const validMsgCount = computed(() => {
     if (!hasFileReplayMessages.value) {
+      if(mixedMessages.value)return validNmeaCount.value+validRtcmCount.value
       switch (dataFormat.value) {
         case 'nmea': return validNmeaCount.value;
         case 'json': return validJsonCount.value;
@@ -198,7 +208,7 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
       }
     }
     return timelineMessages.value.filter(
-      (message) => message.dataType === dataFormat.value && message.isValid,
+      (message) => (mixedMessages.value||message.dataType===dataFormat.value) && message.isValid,
     ).length;
   });
 
@@ -269,6 +279,23 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
     for (const message of messages.value.slice(0, excess)) updateValidCount(message, -1);
     messages.value = messages.value.slice(excess);
   };
+
+  const base16=Array.from({length:256},(_,i)=>i.toString(16).toUpperCase().padStart(2,'0'))
+  const ascii=new TextDecoder('ascii')
+  function addMixedFrame(frame:MixedFrame,index?:number,elapsed?:number) {
+    if(isPaused.value && index===undefined)return
+    mixedMessages.value=true
+    const binary=frame.kind!=='nmea' && frame.kind!=='bad-nmea'
+    const valid=frame.kind==='nmea'||frame.kind==='rtcm3'
+    const timestamp=index===undefined?generateTimestamp():new Date(elapsed??frame.elapsedMs).toISOString().slice(11,23)
+    const dataType=frame.kind==='unknown'?'none':binary?'rtcm3':'nmea'
+    // Keep an exact byte view for valid frames. Unknown spans are summarized, never decoded as text.
+    const raw=frame.kind==='unknown'?'@'+frame.offset+' · '+frame.bytes.length+' B':
+      binary?Array.from(frame.bytes,b=>base16[b]).join(' '):ascii.decode(frame.bytes).trimEnd()
+    appendConsoleMessage({raw,timestamp,key:generateKey(timestamp),dataType,isValid:valid,
+      sourceFormat:binary&&frame.kind!=='unknown'?'hex':'ascii',
+      fileElapsedMilliseconds:elapsed,fileFrameIndex:index})
+  }
 
   const addRtcmMessages = (records: readonly RtcmConsoleMessage[]) => {
     if (records.length === 0 || isPaused.value) return;
@@ -594,6 +621,7 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
     validRegexCount.value = 0;
     validCsvCount.value = 0;
     validRtcmCount.value = 0;
+    mixedMessages.value=false
     rawTail=''
     structured.reset()
     skippedLines.value=0
@@ -729,6 +757,8 @@ export function useConsole(useGlobal: boolean = true, timeline = useFileTimeline
 
     addMessage,
     finishMessages,
+    mixedMessages,
+    addMixedFrame,
     skippedLines,
     historyTruncated,
     addMessages,

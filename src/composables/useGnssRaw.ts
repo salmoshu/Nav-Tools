@@ -1,6 +1,8 @@
 // GNSS-Raw 全局单例状态（对齐 useMcapPlayer 的模块级单例模式）：
 // 持有解码 Worker、加载进度与列式数据集，所有 GNSS-Raw 面板共享。
 // 支持 RTCM 二进制流（单文件）与 RINEX 文本（obs/nav 多文件合并）。
+import {alignObservationTime} from '@/core/gnssraw/ObservationCalendar'
+import { readProtocol,type MixedInput,type MixedObserver,type MixedSummary } from '@/core/data/MixedGnss'
 import { GnssFileDecode } from '@/core/gnssraw/GnssFileDecode'
 import { readBytes,type BinarySource } from '@/core/file/BinarySource'
 import { ref, shallowRef } from 'vue'
@@ -51,6 +53,7 @@ let worker: Worker | null = null
 let loadSeq = 0
 let decoding:GnssFileDecode|undefined
 let sourceFile:BinarySource|null=null
+let mixedInput:MixedInput|undefined
 let cancelConversion:(()=>void)|undefined
 
 // new Worker(new URL(...)) 必须保持直接嵌套：Vite 构建期只识别这种模式来打包 Worker，
@@ -72,7 +75,7 @@ function teardownWorker(): void {
   cancelConversion=undefined
 }
 
-async function startLoad(loadKind: GnssRawKind, items: LoadedRtcmBytes[]): Promise<boolean> {
+async function startLoad(loadKind: GnssRawKind, items: LoadedRtcmBytes[],mixed?:{input:MixedInput,observer:MixedObserver}): Promise<boolean> {
   const seq = ++loadSeq
   teardownWorker()
   status.value = 'loading'
@@ -107,6 +110,7 @@ async function startLoad(loadKind: GnssRawKind, items: LoadedRtcmBytes[]): Promi
   liveStats.value = null
   dataset.value = null
   sourceFile = loadKind === 'rtcm' ? items[0].source : null
+  mixedInput=mixed?.input
   for (const item of items) {
     if (item.path) {
       recentStore.record({ path: item.path, name: item.name, sizeBytes: item.sizeBytes })
@@ -121,13 +125,17 @@ async function startLoad(loadKind: GnssRawKind, items: LoadedRtcmBytes[]): Promi
   })
   decoding=decoder
   try{
-    const result=await decoder.decode(loadKind,items)
+    const result=await decoder.decode(loadKind,items,mixed?.observer)
     if(seq!==loadSeq)return false
+    const summary=mixed?.input.summary
+    if(summary)summary.unresolvedWeek=!alignObservationTime(result,summary)
     dataset.value=result
     status.value='ready'
     return true
   }catch(error){
     if(seq!==loadSeq)return false
+    mixedInput=undefined
+    sourceFile=null
     status.value='error'
     errorText.value=error instanceof Error?error.message:String(error)
     return false
@@ -179,7 +187,11 @@ async function loadItems(items: LoadedRtcmBytes[], forcedKind?: GnssRawKind): Pr
 }
 
 export function useGnssRaw() {
-  function startStream(name: string): void {
+  async function loadMixed(input:MixedInput,observer:MixedObserver){
+    return startLoad('rtcm',[{name:input.name,path:input.path,sizeBytes:input.source.size,source:input.source,head:new Uint8Array()}],{input,observer})
+  }
+  function startStream(name: string,summary?:MixedSummary): void {
+    mixedInput=undefined
     const seq = ++loadSeq
     teardownWorker()
     status.value = 'loading'
@@ -196,8 +208,11 @@ export function useGnssRaw() {
       const message = event.data
       if (message?.type === 'stream-started') status.value = 'ready'
       else if (message?.type === 'stream-update' || message?.type === 'done') {
-        dataset.value = message.dataset as GnssRawDataset
+        const result=message.dataset as GnssRawDataset
+        if(summary)summary.unresolvedWeek=!alignObservationTime(result,summary)
+        dataset.value = result
         status.value = 'ready'
+        if(message.type==='done')teardownWorker()
       } else if (message?.type === 'error') {
         status.value = 'error'
         errorText.value = String(message.message ?? 'decode failed')
@@ -249,6 +264,7 @@ export function useGnssRaw() {
     if(cancelConversion)throw new Error('正在转换 RINEX')
     const seq=loadSeq
     const source=sourceFile
+    const mixed=mixedInput
     let cancelled=false
     let rejectWorker:((error:Error)=>void)|undefined
     const cancel=()=>{cancelled=true;rejectWorker?.(new Error('转换已取消'))}
@@ -257,7 +273,9 @@ export function useGnssRaw() {
       type: 'module',
     })
     try {
-      const buffer=(await readBytes(source,0,source.size,()=>!cancelled && loadSeq===seq)).buffer
+      const valid=()=>!cancelled&&loadSeq===seq
+      const buffer=mixed?await readProtocol(mixed,'rtcm3',valid):(await readBytes(source,0,source.size,valid)).buffer
+      if(!valid())throw new Error('转换已取消')
       return await new Promise<RnxOutputFile[]>((resolve, reject) => {
         rejectWorker=reject
         convertWorker.onmessage = (event: MessageEvent) => {
@@ -272,7 +290,7 @@ export function useGnssRaw() {
                 'RINEX 转换 Worker 启动失败，请刷新页面或重启应用后重试',
             ),
           )
-        convertWorker.postMessage({ type: 'convert', buffers: [buffer], base }, [buffer])
+        convertWorker.postMessage({ type: 'convert', buffers: [buffer], base, mixed:mixed?.summary }, [buffer])
       })
     } finally {
       if(cancelConversion===cancel)cancelConversion=undefined
@@ -282,6 +300,7 @@ export function useGnssRaw() {
 
   function reset(): void {
     loadSeq++
+    mixedInput=undefined
     teardownWorker()
     status.value = 'idle'
     errorText.value = ''
@@ -306,6 +325,8 @@ export function useGnssRaw() {
     liveStats,
     dataset,
     loadFromFile,
+    loadMixed,
+    usesMixedInput:(input:MixedInput)=>mixedInput===input && status.value==='ready',
     startStream,
     appendStream,
     stopStream,

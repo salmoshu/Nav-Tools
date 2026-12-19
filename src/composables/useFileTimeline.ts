@@ -13,6 +13,8 @@ export interface EpochTimelineSource {
   getElapsedTime(index: number): number
   findNearestElapsedTime(elapsedMilliseconds: number): number
   findPlaybackIndex?(elapsedMilliseconds: number): number
+  measurementElapsed?(index:number):number
+  measurementIndex?(elapsed:number):number
   formatTime(index: number): string
   getTimestamp?(index: number): number
 }
@@ -147,6 +149,12 @@ export function createFileTimeline() {
 
   function seekEpoch(epochSource: EpochTimelineSource, index: number): void {
     if (!source || index < 0 || index >= epochSource.length) return
+    if(source.measurementIndex && source!==epochSource){
+      pause()
+      setCursorIndex(source.measurementIndex(epochSource.getElapsedTime(index)))
+      seekRevision.value++
+      return
+    }
     const timestamp = epochSource.getTimestamp?.(0)
     const firstTimestamp = source.getTimestamp?.(0)
     seekElapsedTime(
@@ -158,6 +166,7 @@ export function createFileTimeline() {
 
   function elapsedFor(epochSource: EpochTimelineSource): number {
     if (!source || !epochSource.length) return elapsedMilliseconds.value
+    if(source.measurementElapsed && source!==epochSource)return source.measurementElapsed(cursorIndex.value)
     const base = source.getTimestamp?.(0)
     const targetBase = epochSource.getTimestamp?.(0)
     return base !== undefined && targetBase !== undefined

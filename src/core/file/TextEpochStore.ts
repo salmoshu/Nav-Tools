@@ -32,7 +32,7 @@ export function formatElapsedTime(milliseconds: number): string {
 
 export class TextEpochStore {
   /** 每个历元相对首历元的毫秒数，非递减。 */
-  private readonly timesMs: number[] = []
+  protected readonly timesMs: number[] = []
 
   public get length(): number {
     return this.timesMs.length

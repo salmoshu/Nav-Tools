@@ -8,7 +8,7 @@ import { useAutoFormatSettings } from '@/composables/useAutoFormatSettings'
 
 describe('panel data contracts', () => {
   it('unifies default formats across a custom application without dropping user overrides', () => {
-    const expected = ['rtcm3', 'rinex', 'nmea', 'rtklib-pos']
+    const expected = ['rtcm3','nmea-rtcm3', 'rinex', 'nmea', 'rtklib-pos']
     expect(defaultFormatsForPanels(['gnss-signals', 'gnssraw-frames'])).toEqual(expected)
     expect(
       useAutoFormatSettings().formatsFor('custom', ['gnss-signals', 'gnssraw-frames']),

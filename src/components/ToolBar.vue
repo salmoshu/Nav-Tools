@@ -77,6 +77,7 @@
       >
         <span class="log-record-icon" aria-hidden="true"></span>
       </button>
+      <MixedGnssControl />
 
       <span class="divider" aria-hidden="true"></span>
 
@@ -818,6 +819,7 @@ import { useFileTimeline } from '@/composables/useFileTimeline'
 import { useGnssSolverSession } from '@/composables/useGnssSolverSession'
 import FileTimelineControl from '@/components/FileTimelineControl.vue'
 import LidarTimelineControl from '@/components/LidarTimelineControl.vue'
+import MixedGnssControl from './MixedGnssControl.vue'
 import GnssRawLoadingControl from '@/components/GnssRawLoadingControl.vue'
 import DataInjectionPanel from '@/components/DataInjectionPanel.vue'
 import { useGnssRaw } from '@/composables/useGnssRaw'

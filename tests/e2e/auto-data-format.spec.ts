@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }) => {
       off(channel: string, listener: (...args: unknown[]) => void) {
         listeners.get(channel)?.delete(listener)
       },
-      invoke: async (channel: string) => (channel === 'search-serial-ports' ? [] : undefined),
+      invoke: async (channel: string) => (channel === 'search-serial-ports' ? [] : channel==='open-serial-port'||channel==='open-network-connection'?{connectionId:1}:undefined),
       send: () => undefined,
     })
   })
@@ -30,22 +30,23 @@ test('per-application format preferences are independent and persisted', async (
   await page.getByRole('button', { name: 'Automatic format detection', exact: true }).click()
   const gnss = page.locator('.format-settings-card[data-application-id="gnss"]')
   const raw = page.locator('.format-settings-card[data-application-id="gnssraw"]')
-  await expect(gnss.getByLabel('NMEA')).toBeChecked()
-  await expect(gnss.getByLabel('RTCM3')).not.toBeChecked()
-  await expect(raw.getByLabel('RTCM3')).toBeChecked()
+  await expect(gnss.getByLabel('NMEA',{exact:true})).toBeChecked()
+  await expect(gnss.getByLabel('RTCM3',{exact:true})).toBeChecked()
+  await expect(gnss.getByLabel('NMEA + RTCM3',{exact:true})).toBeChecked()
+  await expect(raw.getByLabel('RTCM3',{exact:true})).toBeChecked()
   await page.screenshot({ path: 'test-results/auto-format-settings.png', fullPage: true })
-  await raw.locator('.el-checkbox').filter({ hasText: 'RTCM3' }).click()
-  await expect(gnss.getByLabel('NMEA')).toBeChecked()
+  await raw.locator('.el-checkbox').filter({ hasText:/^\s*RTCM3\s*$/ }).click()
+  await expect(gnss.getByLabel('NMEA',{exact:true})).toBeChecked()
   expect(
     await page.evaluate(
       () => JSON.parse(localStorage.getItem('nav-tools:auto-format-settings')!).gnssraw,
     ),
-  ).toEqual(['rinex'])
+  ).toEqual(['nmea-rtcm3','rinex'])
   await page.reload()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Automatic format detection', exact: true }).click()
   await expect(
-    page.locator('.format-settings-card[data-application-id="gnssraw"]').getByLabel('RTCM3'),
+    page.locator('.format-settings-card[data-application-id="gnssraw"]').getByLabel('RTCM3',{exact:true}),
   ).not.toBeChecked()
 })
 
@@ -264,6 +265,9 @@ test('GNSS-Raw can detect RTCM after an NMEA sentence in a mixed stream', async 
       }),
     )
     .toBe(2)
+  await expect(page.getByTestId('mixed-summary')).toHaveCount(1)
+  const counts=await page.evaluate(async()=>{const p='/src/composables/gnss/useMixedGnss.ts'; const {mixedSummary}=await import(/* @vite-ignore */ p);return mixedSummary.value})
+  expect(counts).toMatchObject({nmea:1,rtcm3:2,unknownBytes:0})
 })
 
 test('changing application settings controls actual detection', async ({ page }) => {

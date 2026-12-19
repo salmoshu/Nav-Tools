@@ -41,6 +41,7 @@ describe('bounded binary file reading',()=>{
     const worker={onmessage:undefined as undefined|((m:unknown)=>void),
       postMessage({type,buffers}:{type:string,buffers:ArrayBuffer[]},transfer:ArrayBuffer[]){
         expect(buffers).toEqual(transfer)
+        if(transfer.length)structuredClone(buffers,{transfer})
         pending=true
         queueMicrotask(()=>{
           pending=false
